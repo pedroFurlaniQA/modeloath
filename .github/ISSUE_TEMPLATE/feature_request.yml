@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest a check, a model format or a workflow modelseal should support
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to prove or prevent? Who is the attacker, or what goes wrong by accident?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like modelseal to do
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered

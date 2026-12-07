@@ -1,0 +1,47 @@
+{
+  "manifest": {
+    "schema": 2,
+    "tool": "modelseal 0.2.0",
+    "created_at": "2026-12-07T00:31:06+00:00",
+    "exclude": [],
+    "sensitive": [],
+    "hmac_key_id": null,
+    "chunk_size": 4194304,
+    "file_count": 3,
+    "total_bytes": 302,
+    "merkle_root": "3d36bddf6bd2c5b8360417100a5ccdfd100bc72c0940a367b3c46e75b91fa38c",
+    "files": [
+      {
+        "path": "data/eval.jsonl",
+        "size": 91,
+        "kind": "dataset",
+        "sha256": "b6712afd118134fced4ad7c08f1392de52596cf490aeef6ee6a2d8fb90ea1ca3",
+        "findings": []
+      },
+      {
+        "path": "model/config.json",
+        "size": 38,
+        "kind": "other",
+        "sha256": "8d1cb1bd2133f9db997e1fbb9e55f15d1dc26568e5b482a3e6754a7298b8313c",
+        "findings": []
+      },
+      {
+        "path": "model/model.safetensors",
+        "size": 173,
+        "kind": "model",
+        "sha256": "0dcd78007fcd4c17b468859e6735e086ebf9fd8eb4aad71e64955914211f920a",
+        "tensors": {
+          "<header>": "fec90da8aaee272590b818b5c59f7800412f28b7367335e4086835364931543b",
+          "embed": "630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd",
+          "head": "36db1adc807ac50e4c85bd86a174b4aa260154e4f172a3659698945d7b16d084"
+        },
+        "findings": []
+      }
+    ]
+  },
+  "signature": {
+    "algorithm": "ed25519",
+    "key_id": "4591216d3792f644",
+    "value": "SOJt4iI2TUQY+RsqZGgYvJsQhWfEJQLza4yGUQJkTMuVBhosXPdjcSlHRnWQUCXqO+5blI+Jex+41njALqN1DQ=="
+  }
+}

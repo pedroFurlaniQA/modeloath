@@ -1,0 +1,130 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "ruff>=0.6"
+      - run: ruff check .
+      - run: ruff format --check .
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.10", "3.12"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[dev]"
+      - run: pytest -q
+
+  # Dogfooding: the action must pass on the sealed demo...
+  action-verifies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        with:
+          directory: examples/demo-release
+          pubkey: examples/keys/demo.pub
+
+  # ...and must fail once the demo dataset is tampered with.
+  action-detects-tampering:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Poison one evaluation answer
+        run: |
+          sed -i 's/"answer": "4"/"answer": "5"/' examples/demo-release/data/eval.jsonl
+      - id: tampered
+        uses: ./
+        continue-on-error: true
+        with:
+          directory: examples/demo-release
+          pubkey: examples/keys/demo.pub
+      - name: Require the tampering to be caught
+        if: steps.tampered.outcome != 'failure'
+        run: |
+          echo "modelseal did not detect the tampered dataset"
+          exit 1
+
+  # The pytest plugin gates a test run and writes signed evidence.
+  pytest-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - name: Throwaway runner key for this job
+        run: modelseal keygen --out-dir "$RUNNER_TEMP/keys" --name runner
+      - name: Run the example eval tests behind the gate
+        run: >
+          pytest examples/test_demo_eval.py -p no:cacheprovider
+          --modelseal-verify examples/demo-release --modelseal-pubkey examples/keys/demo.pub
+          --modelseal-ledger "$RUNNER_TEMP/runs.jsonl" --modelseal-run-key "$RUNNER_TEMP/keys/runner.key"
+      - name: Check the evidence ledger
+        run: modelseal ledger verify "$RUNNER_TEMP/runs.jsonl" --pubkey "$RUNNER_TEMP/keys/runner.pub"
+
+  # Real Sigstore round trip, no keys anywhere: seal with this workflow's own
+  # OIDC identity, verify it (CLI and action), and require a wrong identity
+  # and a tampered file to fail. Pushes only: fork PRs get no OIDC token.
+  keyless:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      IDENTITY: ${{ github.server_url }}/${{ github.workflow_ref }}
+      ISSUER: https://token.actions.githubusercontent.com
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ".[sigstore]"
+      - name: Seal keylessly as this workflow
+        run: modelseal seal examples/demo-release --sigstore --no-browser --out "$RUNNER_TEMP/keyless.json"
+      - name: Verify the workflow identity
+        run: >
+          modelseal verify examples/demo-release --manifest "$RUNNER_TEMP/keyless.json"
+          --cert-identity "$IDENTITY" --cert-oidc-issuer "$ISSUER"
+      - name: Verify through the action
+        uses: ./
+        with:
+          directory: examples/demo-release
+          manifest: ${{ runner.temp }}/keyless.json
+          cert-identity: ${{ env.IDENTITY }}
+          cert-oidc-issuer: ${{ env.ISSUER }}
+      - name: Another identity must be rejected (exit 2)
+        run: |
+          set +e
+          modelseal verify examples/demo-release --manifest "$RUNNER_TEMP/keyless.json" \
+            --cert-identity "https://github.com/someone/else/.github/workflows/ci.yml@refs/heads/main" \
+            --cert-oidc-issuer "$ISSUER"
+          test $? -eq 2
+      - name: A tampered file must be caught (exit 1)
+        run: |
+          sed -i 's/"answer": "4"/"answer": "5"/' examples/demo-release/data/eval.jsonl
+          set +e
+          modelseal verify examples/demo-release --manifest "$RUNNER_TEMP/keyless.json" \
+            --cert-identity "$IDENTITY" --cert-oidc-issuer "$ISSUER"
+          test $? -eq 1

@@ -1,0 +1,72 @@
+name: modelseal verify
+description: Fail the job unless AI datasets and models match their signed manifest
+branding:
+  icon: shield
+  color: green
+
+inputs:
+  directory:
+    description: Sealed directory to verify
+    required: true
+  pubkey:
+    description: Path to the trusted public key (PEM) of the approver. Or use cert-identity + cert-oidc-issuer
+    required: false
+    default: ""
+  cert-identity:
+    description: "Sigstore keyless: identity that must have signed (email, or https://github.com/OWNER/REPO/.github/workflows/FILE@REF)"
+    required: false
+    default: ""
+  cert-oidc-issuer:
+    description: "Sigstore keyless: OIDC issuer of that identity, e.g. https://token.actions.githubusercontent.com"
+    required: false
+    default: ""
+  manifest:
+    description: Manifest path, if not <directory>/modelseal.manifest.json
+    required: false
+    default: ""
+  hmac-key-file:
+    description: Path to the secret HMAC key, if the seal has sensitive files (write it from a secret first)
+    required: false
+    default: ""
+  python-version:
+    description: Python used to run modelseal
+    required: false
+    default: "3.12"
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install modelseal
+      shell: bash
+      env:
+        MODELSEAL_KEYLESS: ${{ inputs.cert-identity }}
+      run: |
+        if [ -n "$MODELSEAL_KEYLESS" ]; then
+          python -m pip install --quiet "$GITHUB_ACTION_PATH[sigstore]"
+        else
+          python -m pip install --quiet "$GITHUB_ACTION_PATH"
+        fi
+
+    # Inputs reach the script through env vars, never by ${{ }} expansion
+    # inside `run`, so a crafted directory name cannot inject shell code.
+    - name: Verify
+      shell: bash
+      env:
+        MODELSEAL_DIRECTORY: ${{ inputs.directory }}
+        MODELSEAL_PUBKEY: ${{ inputs.pubkey }}
+        MODELSEAL_MANIFEST: ${{ inputs.manifest }}
+        MODELSEAL_HMAC_KEY: ${{ inputs.hmac-key-file }}
+        MODELSEAL_CERT_IDENTITY: ${{ inputs.cert-identity }}
+        MODELSEAL_CERT_ISSUER: ${{ inputs.cert-oidc-issuer }}
+      run: |
+        args=(verify "$MODELSEAL_DIRECTORY" --summary-file "$GITHUB_STEP_SUMMARY")
+        if [ -n "$MODELSEAL_PUBKEY" ]; then args+=(--pubkey "$MODELSEAL_PUBKEY"); fi
+        if [ -n "$MODELSEAL_CERT_IDENTITY" ]; then args+=(--cert-identity "$MODELSEAL_CERT_IDENTITY"); fi
+        if [ -n "$MODELSEAL_CERT_ISSUER" ]; then args+=(--cert-oidc-issuer "$MODELSEAL_CERT_ISSUER"); fi
+        if [ -n "$MODELSEAL_MANIFEST" ]; then args+=(--manifest "$MODELSEAL_MANIFEST"); fi
+        if [ -n "$MODELSEAL_HMAC_KEY" ]; then args+=(--hmac-key "$MODELSEAL_HMAC_KEY"); fi
+        modelseal "${args[@]}"
