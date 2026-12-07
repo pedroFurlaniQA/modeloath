@@ -225,7 +225,9 @@ def test_any_single_bit_flip_is_detected(content, data):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "weights.bin").write_bytes(content)
-        envelope = seal_directory(root, _KEY)
+        # Integrity only: random bytes can start with a magic number the scanner
+        # refuses (lz4, zstd, Mach-O...), which is not what this test is about.
+        envelope = seal_directory(root, _KEY, allow_dangerous=True)
         flipped = bytearray(content)
         flipped[index] ^= 1 << bit
         (root / "weights.bin").write_bytes(bytes(flipped))
