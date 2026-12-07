@@ -1,0 +1,37 @@
+{
+  "manifest": {
+    "schema": 2,
+    "tool": "modelseal 0.2.0",
+    "created_at": "2026-12-07T11:53:42+00:00",
+    "exclude": [],
+    "sensitive": [
+      "pii/*"
+    ],
+    "hmac_key_id": "98fa1b7377534244",
+    "chunk_size": 4194304,
+    "file_count": 2,
+    "total_bytes": 50,
+    "merkle_root": "599bd71fe82f9380a7a19c78e67b203b411b4424e57a3e9de344e8a1a7493074",
+    "files": [
+      {
+        "path": "data/eval.jsonl",
+        "size": 35,
+        "kind": "dataset",
+        "sha256": "e621f39de20165e51d303732866f409d5c1d743938408f038d726f467776446c",
+        "findings": []
+      },
+      {
+        "path": "pii/cpf.txt",
+        "size": 15,
+        "kind": "other",
+        "hmac_sha256": "d229e95b74a62d3d84bb68a5cfea767d24cfb18ba8c89bc49747c5ac6d6059ee",
+        "findings": []
+      }
+    ]
+  },
+  "signature": {
+    "algorithm": "ed25519",
+    "key_id": "1311c60902b1307b",
+    "value": "z7e0TM2YEVHU0vTzzMn5dBTGNavuyzr8zGpklu49s49C4Q9GHswzUwTpuemt9dtO/8KxZf9N0TBotWzkysJVCg=="
+  }
+}

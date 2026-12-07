@@ -7,7 +7,7 @@ from collections import OrderedDict
 import pytest
 
 from conftest import EvilPayload, make_safetensors, make_torch_zip
-from modelseal.ai import DANGEROUS, INFO, WARNING, classify, scan_file, scan_pickle_bytes
+from modeloath.ai import DANGEROUS, INFO, WARNING, classify, scan_file, scan_pickle_bytes
 
 
 def severities(findings):

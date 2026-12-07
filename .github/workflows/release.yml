@@ -1,6 +1,6 @@
 name: release
 
-# Push a tag like v0.2.0 to release. modelseal seals its own wheel and sdist
+# Push a tag like v0.2.0 to release. modeloath seals its own wheel and sdist
 # with Sigstore keyless signing (this workflow's identity), verifies them,
 # and attaches the manifest to the GitHub release, so anyone can check the
 # files they downloaded came from this workflow on that tag.
@@ -30,19 +30,19 @@ jobs:
       - run: pytest -q
       - name: Tag must match the package version
         run: |
-          version="v$(python -c 'import modelseal; print(modelseal.__version__)')"
+          version="v$(python -c 'import modeloath; print(modeloath.__version__)')"
           test "$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != package $version"; exit 1; }
       - run: python -m build
-      - name: Seal the release files with modelseal itself
-        run: modelseal seal dist --sigstore --no-browser --out modelseal-release.manifest.json
+      - name: Seal the release files with modeloath itself
+        run: modeloath seal dist --sigstore --no-browser --out modeloath-release.manifest.json
       - name: Verify them before publishing
         run: >
-          modelseal verify dist --manifest modelseal-release.manifest.json
+          modeloath verify dist --manifest modeloath-release.manifest.json
           --cert-identity "$IDENTITY" --cert-oidc-issuer "$ISSUER"
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* modelseal-release.manifest.json --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" dist/* modeloath-release.manifest.json --generate-notes
       - uses: actions/upload-artifact@v7
         with:
           name: dist

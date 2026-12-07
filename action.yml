@@ -1,4 +1,4 @@
-name: modelseal verify
+name: modeloath verify
 description: Fail the job unless AI datasets and models match their signed manifest
 branding:
   icon: shield
@@ -21,7 +21,7 @@ inputs:
     required: false
     default: ""
   manifest:
-    description: Manifest path, if not <directory>/modelseal.manifest.json
+    description: Manifest path, if not <directory>/modeloath.manifest.json
     required: false
     default: ""
   hmac-key-file:
@@ -29,7 +29,7 @@ inputs:
     required: false
     default: ""
   python-version:
-    description: Python used to run modelseal
+    description: Python used to run modeloath
     required: false
     default: "3.12"
 
@@ -40,12 +40,12 @@ runs:
       with:
         python-version: ${{ inputs.python-version }}
 
-    - name: Install modelseal
+    - name: Install modeloath
       shell: bash
       env:
-        MODELSEAL_KEYLESS: ${{ inputs.cert-identity }}
+        MODELOATH_KEYLESS: ${{ inputs.cert-identity }}
       run: |
-        if [ -n "$MODELSEAL_KEYLESS" ]; then
+        if [ -n "$MODELOATH_KEYLESS" ]; then
           python -m pip install --quiet "$GITHUB_ACTION_PATH[sigstore]"
         else
           python -m pip install --quiet "$GITHUB_ACTION_PATH"
@@ -56,17 +56,17 @@ runs:
     - name: Verify
       shell: bash
       env:
-        MODELSEAL_DIRECTORY: ${{ inputs.directory }}
-        MODELSEAL_PUBKEY: ${{ inputs.pubkey }}
-        MODELSEAL_MANIFEST: ${{ inputs.manifest }}
-        MODELSEAL_HMAC_KEY: ${{ inputs.hmac-key-file }}
-        MODELSEAL_CERT_IDENTITY: ${{ inputs.cert-identity }}
-        MODELSEAL_CERT_ISSUER: ${{ inputs.cert-oidc-issuer }}
+        MODELOATH_DIRECTORY: ${{ inputs.directory }}
+        MODELOATH_PUBKEY: ${{ inputs.pubkey }}
+        MODELOATH_MANIFEST: ${{ inputs.manifest }}
+        MODELOATH_HMAC_KEY: ${{ inputs.hmac-key-file }}
+        MODELOATH_CERT_IDENTITY: ${{ inputs.cert-identity }}
+        MODELOATH_CERT_ISSUER: ${{ inputs.cert-oidc-issuer }}
       run: |
-        args=(verify "$MODELSEAL_DIRECTORY" --summary-file "$GITHUB_STEP_SUMMARY")
-        if [ -n "$MODELSEAL_PUBKEY" ]; then args+=(--pubkey "$MODELSEAL_PUBKEY"); fi
-        if [ -n "$MODELSEAL_CERT_IDENTITY" ]; then args+=(--cert-identity "$MODELSEAL_CERT_IDENTITY"); fi
-        if [ -n "$MODELSEAL_CERT_ISSUER" ]; then args+=(--cert-oidc-issuer "$MODELSEAL_CERT_ISSUER"); fi
-        if [ -n "$MODELSEAL_MANIFEST" ]; then args+=(--manifest "$MODELSEAL_MANIFEST"); fi
-        if [ -n "$MODELSEAL_HMAC_KEY" ]; then args+=(--hmac-key "$MODELSEAL_HMAC_KEY"); fi
-        modelseal "${args[@]}"
+        args=(verify "$MODELOATH_DIRECTORY" --summary-file "$GITHUB_STEP_SUMMARY")
+        if [ -n "$MODELOATH_PUBKEY" ]; then args+=(--pubkey "$MODELOATH_PUBKEY"); fi
+        if [ -n "$MODELOATH_CERT_IDENTITY" ]; then args+=(--cert-identity "$MODELOATH_CERT_IDENTITY"); fi
+        if [ -n "$MODELOATH_CERT_ISSUER" ]; then args+=(--cert-oidc-issuer "$MODELOATH_CERT_ISSUER"); fi
+        if [ -n "$MODELOATH_MANIFEST" ]; then args+=(--manifest "$MODELOATH_MANIFEST"); fi
+        if [ -n "$MODELOATH_HMAC_KEY" ]; then args+=(--hmac-key "$MODELOATH_HMAC_KEY"); fi
+        modeloath "${args[@]}"

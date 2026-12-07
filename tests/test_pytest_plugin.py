@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from modelseal.attest import verify_ledger
-from modelseal.cli import EXIT_AUTHENTICITY, EXIT_INTEGRITY
-from modelseal.manifest import MANIFEST_NAME, seal_directory, write_envelope
-from modelseal.signing import save_private_key, save_public_key
+from modeloath.attest import verify_ledger
+from modeloath.cli import EXIT_AUTHENTICITY, EXIT_INTEGRITY
+from modeloath.manifest import MANIFEST_NAME, seal_directory, write_envelope
+from modeloath.signing import save_private_key, save_public_key
 
 PASSING_TEST = """
 def test_ok():
@@ -19,7 +19,7 @@ def test_ok():
 @pytest.fixture
 def setup(tmp_path, model_dir, private_key, other_private_key, monkeypatch):
     """Sealed release + approver public key + runner key pair, as files."""
-    monkeypatch.delenv("MODELSEAL_KEY_PASSPHRASE", raising=False)
+    monkeypatch.delenv("MODELOATH_KEY_PASSPHRASE", raising=False)
     write_envelope(model_dir / MANIFEST_NAME, seal_directory(model_dir, private_key))
     keys = tmp_path / "keys"
     keys.mkdir()
@@ -35,9 +35,9 @@ def setup(tmp_path, model_dir, private_key, other_private_key, monkeypatch):
 
 
 def gate_args(s, ledger=False):
-    args = ["--modelseal-verify", str(s["release"]), "--modelseal-pubkey", str(s["approver_pub"])]
+    args = ["--modeloath-verify", str(s["release"]), "--modeloath-pubkey", str(s["approver_pub"])]
     if ledger:
-        args += ["--modelseal-ledger", str(s["ledger"]), "--modelseal-run-key", str(s["runner_key"])]
+        args += ["--modeloath-ledger", str(s["ledger"]), "--modeloath-run-key", str(s["runner_key"])]
     return args
 
 
@@ -50,14 +50,14 @@ def test_plugin_is_inert_without_options(pytester):
     result = pytester.runpytest()
     result.assert_outcomes(passed=1)
     out = result.stdout.str()
-    assert "modelseal:" not in out and "= modelseal =" not in out
+    assert "modeloath:" not in out and "= modeloath =" not in out
 
 
 def test_verified_release_runs_tests(pytester, setup):
     pytester.makepyfile(PASSING_TEST)
     result = pytester.runpytest(*gate_args(setup))
     result.assert_outcomes(passed=1)
-    result.stdout.fnmatch_lines(["modelseal: * verified (5 files, merkle *, signed by *)", "*unchanged during the run*"])
+    result.stdout.fnmatch_lines(["modeloath: * verified (5 files, merkle *, signed by *)", "*unchanged during the run*"])
 
 
 def test_tampered_release_blocks_all_tests(pytester, setup):
@@ -124,55 +124,55 @@ def test_ledger_chains_across_runs(pytester, setup):
 
 def test_fixture_exposes_manifests(pytester, setup):
     pytester.makepyfile("""
-        def test_cite(modelseal_manifests):
-            (m,) = modelseal_manifests.values()
+        def test_cite(modeloath_manifests):
+            (m,) = modeloath_manifests.values()
             assert m["file_count"] == 5
     """)
     pytester.runpytest(*gate_args(setup)).assert_outcomes(passed=1)
 
 
 def test_fixture_skips_without_gate(pytester):
-    pytester.makepyfile("def test_cite(modelseal_manifests): pass")
+    pytester.makepyfile("def test_cite(modeloath_manifests): pass")
     pytester.runpytest().assert_outcomes(skipped=1)
 
 
 def test_ini_configuration(pytester, setup):
     pytester.makeini(f"""
         [pytest]
-        modelseal_verify = {setup["release"]}
-        modelseal_pubkey = {setup["approver_pub"]}
+        modeloath_verify = {setup["release"]}
+        modeloath_pubkey = {setup["approver_pub"]}
     """)
     pytester.makepyfile(PASSING_TEST)
     result = pytester.runpytest()
     result.assert_outcomes(passed=1)
-    result.stdout.fnmatch_lines(["modelseal: * verified*"])
+    result.stdout.fnmatch_lines(["modeloath: * verified*"])
 
 
 @pytest.mark.parametrize(
     "extra,message",
     [
-        ([], "needs --modelseal-pubkey"),
-        (["--modelseal-pubkey", "missing.pub"], "cannot load public key"),
+        ([], "needs --modeloath-pubkey"),
+        (["--modeloath-pubkey", "missing.pub"], "cannot load public key"),
     ],
 )
 def test_usage_errors(pytester, setup, extra, message):
     pytester.makepyfile(PASSING_TEST)
-    result = pytester.runpytest("--modelseal-verify", str(setup["release"]), *extra)
+    result = pytester.runpytest("--modeloath-verify", str(setup["release"]), *extra)
     assert result.ret == pytest.ExitCode.USAGE_ERROR
     result.stderr.fnmatch_lines([f"*{message}*"])
 
 
 def test_ledger_requires_run_key(pytester, setup):
     pytester.makepyfile(PASSING_TEST)
-    result = pytester.runpytest(*gate_args(setup), "--modelseal-ledger", str(setup["ledger"]))
+    result = pytester.runpytest(*gate_args(setup), "--modeloath-ledger", str(setup["ledger"]))
     assert result.ret == pytest.ExitCode.USAGE_ERROR
 
 
 def test_demo_example_is_intact():
     """The committed, sealed demo must always verify (guards line endings, edits)."""
-    from modelseal.manifest import read_envelope
-    from modelseal.signing import load_public_key
-    from modelseal.verify import verify_directory
+    from modeloath.manifest import read_envelope
+    from modeloath.signing import load_public_key
+    from modeloath.verify import verify_directory
 
     examples = Path(__file__).resolve().parent.parent / "examples"
     release = examples / "demo-release"

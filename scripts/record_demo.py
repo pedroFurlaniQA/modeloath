@@ -1,4 +1,4 @@
-"""Record docs/assets/demo.gif (and demo.mp4) from a real modelseal session.
+"""Record docs/assets/demo.gif (and demo.mp4) from a real modeloath session.
 
 Nothing in the recording is mocked: every command below runs for real in a
 scratch directory, and the frames show exactly what it printed. On Windows, backslashes in
@@ -118,7 +118,7 @@ def tool(name: str) -> str:
 
 def run(step: Step, ws: Path) -> list[str]:
     env = {**os.environ, "COLUMNS": str(COLS), "NO_COLOR": "1", "PYTHONIOENCODING": "utf-8"}
-    env.pop("MODELSEAL_KEY_PASSPHRASE", None)
+    env.pop("MODELOATH_KEY_PASSPHRASE", None)
     proc = subprocess.run(step.argv, cwd=step.cwd or ws, env=env, capture_output=True, text=True, encoding="utf-8", check=False)
     lines = (proc.stdout + proc.stderr).rstrip("\n").splitlines()
     lines = [line.replace(str(ws) + os.sep, "").replace(str(ws), ".") for line in lines]
@@ -132,28 +132,28 @@ def run(step: Step, ws: Path) -> list[str]:
 
 
 def scenes(ws: Path) -> list[list[Step]]:
-    ms, py = tool("modelseal"), sys.executable
+    ms, py = tool("modeloath"), sys.executable
     return [
         [
             Step(
                 "# A model you just downloaded. Is it safe to torch.load()?",
-                "modelseal scan downloaded-model",
+                "modeloath scan downloaded-model",
                 [ms, "scan", "downloaded-model"],
             ),
         ],
         [
             Step(
                 "# The approver seals the release: hash every byte, scan, sign",
-                "modelseal keygen --out-dir keys",
+                "modeloath keygen --out-dir keys",
                 [ms, "keygen", "--out-dir", "keys"],
             ),
-            Step("", "modelseal seal release --key keys/modelseal.key", [ms, "seal", "release", "--key", "keys/modelseal.key"]),
+            Step("", "modeloath seal release --key keys/modeloath.key", [ms, "seal", "release", "--key", "keys/modeloath.key"]),
         ],
         [
             Step(
                 "# On the test machine, before anything runs",
-                "modelseal verify release --pubkey keys/modelseal.pub",
-                [ms, "verify", "release", "--pubkey", "keys/modelseal.pub"],
+                "modeloath verify release --pubkey keys/modeloath.pub",
+                [ms, "verify", "release", "--pubkey", "keys/modeloath.pub"],
             ),
         ],
         [
@@ -164,14 +164,14 @@ def scenes(ws: Path) -> list[list[Step]]:
             ),
             Step(
                 "",
-                "modelseal verify release --pubkey keys/modelseal.pub",
-                [ms, "verify", "release", "--pubkey", "keys/modelseal.pub"],
+                "modeloath verify release --pubkey keys/modeloath.pub",
+                [ms, "verify", "release", "--pubkey", "keys/modeloath.pub"],
             ),
         ],
         [
             Step(
                 "# ...and the pytest gate refuses to run a single test",
-                "pytest -q --modelseal-verify release --modelseal-pubkey keys/modelseal.pub",
+                "pytest -q --modeloath-verify release --modeloath-pubkey keys/modeloath.pub",
                 [
                     py,
                     "-m",
@@ -179,10 +179,10 @@ def scenes(ws: Path) -> list[list[Step]]:
                     "-q",
                     "-p",
                     "no:cacheprovider",
-                    "--modelseal-verify",
+                    "--modeloath-verify",
                     "release",
-                    "--modelseal-pubkey",
-                    "keys/modelseal.pub",
+                    "--modeloath-pubkey",
+                    "keys/modeloath.pub",
                     "tests",
                 ],
                 keep=3,
@@ -190,7 +190,7 @@ def scenes(ws: Path) -> list[list[Step]]:
         ],
         [
             Step(
-                "# modelseal's own test suite",
+                "# modeloath's own test suite",
                 "pytest -q",
                 [py, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--color=no"],
                 cwd=ROOT,
@@ -258,7 +258,7 @@ def draw(lines: list[Line], cursor: bool) -> Image.Image:
     d.rectangle([0, 0, W, BAR_H], fill=BAR)
     for i, c in enumerate([(255, 95, 86), (255, 189, 46), (39, 201, 63)]):
         d.ellipse([18 + i * 22, 14, 30 + i * 22, 26], fill=c)
-    title = "modelseal: recorded live by scripts/record_demo.py"
+    title = "modeloath: recorded live by scripts/record_demo.py"
     d.text(((W - FONT.getlength(title)) / 2, 10), title, font=FONT, fill=DIM)
     shown = lines[-ROWS:]
     y = BAR_H + PAD
@@ -331,7 +331,7 @@ def save(frames: list[tuple[Image.Image, int]]) -> None:
 
 
 def main() -> None:
-    with tempfile.TemporaryDirectory(prefix="modelseal-demo-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="modeloath-demo-") as tmp:
         ws = Path(tmp)
         build_workspace(ws)
         save(record(ws))

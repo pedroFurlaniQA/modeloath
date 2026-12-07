@@ -10,7 +10,7 @@
 - The evidence ledger of run reports.
 - The secret HMAC key for sensitive files.
 
-## What modelseal protects against
+## What modeloath protects against
 
 | Threat | Mitigation |
 |---|---|
@@ -37,17 +37,17 @@
 | A keyless manifest signed by another person or another workflow | The certificate's identity and OIDC issuer must equal `--cert-identity` / `--cert-oidc-issuer`; the identity field in the envelope is informational and never trusted |
 | Backdating or quietly re-signing a keyless manifest | Every keyless signature is recorded in Sigstore's public transparency log; the verifier requires the inclusion proof |
 | An attacker editing one tensor of a model | Per-tensor SHA-256 names exactly the tensors that changed, including renamed, injected and removed ones |
-| A file swapped during a long run and put back before it ends | `modelseal watch` re-hashes touched files during the run; a file that deviated once keeps the run failed |
+| A file swapped during a long run and put back before it ends | `modeloath watch` re-hashes touched files during the run; a file that deviated once keeps the run failed |
 
-## What modelseal does NOT protect against
+## What modeloath does NOT protect against
 
-- **A compromised verifying machine.** An attacker with administrator or root rights can replace the `modelseal` binary, the trusted public key or the Python runtime. Verification is only as trustworthy as the machine it runs on. Hardware-backed attestation (TPM, secure boot) is out of scope.
+- **A compromised verifying machine.** An attacker with administrator or root rights can replace the `modeloath` binary, the trusted public key or the Python runtime. Verification is only as trustworthy as the machine it runs on. Hardware-backed attestation (TPM, secure boot) is out of scope.
 - **A compromised identity (keyless).** With `--sigstore`, whoever controls the identity can sign: a hijacked email account, or anyone who can change and run the trusted workflow on the trusted branch. Pin `--cert-identity` to a specific workflow file and ref, and protect that branch.
 - **Trust in Sigstore.** Keyless verification trusts Sigstore's root of trust (distributed with TUF) and its certificate authority. `--offline` uses the cached root and needs one online run first.
 - **Identity privacy (keyless).** The signer's identity is published in a public log. That is the point of transparency, but it means a person's email becomes public.
-- **A stolen private key.** Anyone holding it can sign anything. Encrypt it with `MODELSEAL_KEY_PASSPHRASE`, keep it off test machines, and rotate it if it leaks. Key revocation is not implemented yet.
+- **A stolen private key.** Anyone holding it can sign anything. Encrypt it with `MODELOATH_KEY_PASSPHRASE`, keep it off test machines, and rotate it if it leaks. Key revocation is not implemented yet.
 - **Approving bad content.** The signature proves *who* approved the files, not that the files are correct, unbiased or free of data poisoning.
-- **Changes invisible to polling.** The pytest plugin only checks before and after the run; use `modelseal watch` for long jobs. `watch` polls size and modification time: a write that preserves both (for example, one that resets the timestamp with `touch -d`), or a change made and undone within one poll interval, is missed. A smaller `--interval` narrows the window at the cost of more `stat` calls.
+- **Changes invisible to polling.** The pytest plugin only checks before and after the run; use `modeloath watch` for long jobs. `watch` polls size and modification time: a write that preserves both (for example, one that resets the timestamp with `touch -d`), or a change made and undone within one poll interval, is missed. A smaller `--interval` narrows the window at the cost of more `stat` calls.
 - **Reads that bypass the watched directory.** `watch` sees the files on disk, not what the process actually read. A job that loads data from another path, a cache or the network is outside its view.
 - **Removing the newest ledger entries.** A hash chain cannot show that its tail is missing. Store the head hash somewhere the runner cannot rewrite (a CI artifact, a ticket, a second system) and check it with `--expect-head`.
 - **A stolen runner key.** Whoever holds it can append convincing reports, and can rewrite an entry together with every entry after it. Only a head hash stored outside the runner's reach (`--expect-head`) exposes such a rewrite.

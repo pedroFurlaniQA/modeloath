@@ -1,6 +1,6 @@
 """Signatures over canonical JSON: Ed25519 keys, plus the signer/trust interface.
 
-Everything modelseal signs (manifests, run reports) is signed through a *signer*
+Everything modeloath signs (manifests, run reports) is signed through a *signer*
 and checked through a *trust* object, so a signature can come from a local
 Ed25519 key or from Sigstore keyless signing (see keyless.py) without the
 rest of the code caring which.
@@ -27,7 +27,16 @@ from .errors import KeyLoadError
 
 # The passphrase is read from the environment, never from a CLI argument,
 # so it does not end up in shell history or process listings.
-PASSPHRASE_ENV = "MODELSEAL_KEY_PASSPHRASE"  # noqa: S105 (a variable name, not a secret)
+PASSPHRASE_ENV = "MODELOATH_KEY_PASSPHRASE"  # noqa: S105 (a variable name, not a secret)
+LEGACY_PASSPHRASE_ENV = "MODELSEAL_KEY_PASSPHRASE"  # noqa: S105 (the name before the rename, still honoured)
+
+
+def passphrase_from_env() -> bytes | None:
+    """The private key passphrase, from MODELOATH_KEY_PASSPHRASE (or the pre-rename variable)."""
+    value = os.environ.get(PASSPHRASE_ENV) or os.environ.get(LEGACY_PASSPHRASE_ENV)
+    return value.encode("utf-8") if value else None
+
+
 SIGNATURE_ALGORITHM = "ed25519"
 
 

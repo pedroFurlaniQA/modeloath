@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/pedroFurlaniQA/modelseal/main/docs/assets/logo-dark.svg">
-    <img alt="modelseal: Seal your AI models. Verify every byte." src="https://raw.githubusercontent.com/pedroFurlaniQA/modelseal/main/docs/assets/logo-light.svg" width="760">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/logo-dark.svg">
+    <img alt="modeloath: Every model takes an oath. Verify every byte." src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/logo-light.svg" width="760">
   </picture>
 </p>
 
@@ -19,13 +19,13 @@
 <!-- languages:end -->
 
 <p align="center">
-  <a href="https://github.com/pedroFurlaniQA/modelseal/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/pedroFurlaniQA/modelseal?style=flat&logo=github&label=stars"></a>
-  <a href="https://pypi.org/project/modelseal/"><img alt="PyPI" src="https://img.shields.io/pypi/v/modelseal?logo=pypi&logoColor=white&label=pypi"></a>
-  <a href="https://pepy.tech/projects/modelseal"><img alt="Downloads" src="https://img.shields.io/pepy/dt/modelseal?label=downloads"></a>
-  <a href="https://github.com/pedroFurlaniQA/modelseal/actions/workflows/ci.yml"><img alt="Test suite" src="https://img.shields.io/github/actions/workflow/status/pedroFurlaniQA/modelseal/ci.yml?branch=main&logo=githubactions&logoColor=white&label=test%20suite"></a>
-  <a href="https://pypi.org/project/modelseal/"><img alt="Python versions" src="https://img.shields.io/pypi/pyversions/modelseal?logo=python&logoColor=white"></a>
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/pedroFurlaniQA/modelseal?label=license"></a>
-  <a href="https://github.com/pedroFurlaniQA/modelseal/releases"><img alt="Releases signed with Sigstore" src="https://img.shields.io/badge/releases-signed%20with%20Sigstore-7d4cdb?logo=sigstore&logoColor=white"></a>
+  <a href="https://github.com/pedroFurlaniQA/modeloath/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/pedroFurlaniQA/modeloath?style=flat&logo=github&label=stars"></a>
+  <a href="https://pypi.org/project/modeloath/"><img alt="PyPI" src="https://img.shields.io/pypi/v/modeloath?logo=pypi&logoColor=white&label=pypi"></a>
+  <a href="https://pepy.tech/projects/modeloath"><img alt="Downloads" src="https://img.shields.io/pepy/dt/modeloath?label=downloads"></a>
+  <a href="https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml"><img alt="Test suite" src="https://img.shields.io/github/actions/workflow/status/pedroFurlaniQA/modeloath/ci.yml?branch=main&logo=githubactions&logoColor=white&label=test%20suite"></a>
+  <a href="https://pypi.org/project/modeloath/"><img alt="Python versions" src="https://img.shields.io/pypi/pyversions/modeloath?logo=python&logoColor=white"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/pedroFurlaniQA/modeloath?label=license"></a>
+  <a href="https://github.com/pedroFurlaniQA/modeloath/releases"><img alt="Releases signed with Sigstore" src="https://img.shields.io/badge/releases-signed%20with%20Sigstore-7d4cdb?logo=sigstore&logoColor=white"></a>
   <a href="https://github.com/astral-sh/ruff"><img alt="Ruff" src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json"></a>
 </p>
 
@@ -39,20 +39,22 @@
 </p>
 
 <p align="center">
-  <img alt="终端录屏：modelseal 标记出恶意检查点，对发布版本签名封存，指出被改动的那一个张量，拦截 pytest 运行，而项目自身的测试套件顺利通过" src="https://raw.githubusercontent.com/pedroFurlaniQA/modelseal/main/docs/assets/demo.gif" width="860">
+  <img alt="终端录屏：modeloath 标记出恶意检查点，对发布版本签名封存，指出被改动的那一个张量，拦截 pytest 运行，而项目自身的测试套件顺利通过" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/demo.gif" width="860">
 </p>
 <p align="center">
   <i>真实录制，而非后期合成：<a href="scripts/record_demo.py">scripts/record_demo.py</a> 会实际执行每条命令，并渲染其输出。
-  在一个包含 147 个张量的模型里翻转一个字节，modelseal 就能指出具体是哪一层 · <a href="docs/assets/demo.mp4">MP4</a></i>
+  在一个包含 147 个张量的模型里翻转一个字节，modeloath 就能指出具体是哪一层 · <a href="docs/assets/demo.mp4">MP4</a></i>
 </p>
 
 > 本文是[英文 README](README.md) 的译文；如与英文版有出入，以英文版为准。
 
 ---
 
+> **oath** /oʊθ/ *（英语：誓言）*：庄严且具有约束力的承诺。每个由 modeloath 封存的模型都带着一份誓言：一份经过签名、写明究竟哪些字节获得批准的声明，任何人都可以核验。
+
 **证明一台机器上的模型和数据集与当初批准的完全一致，并且加载它们时不会执行任何代码。**
 
-`modelseal` 会把一个存放 AI 制品（权重、检查点、数据集）的目录封存为带签名的清单，之后可以在任何地方验证：测试机器上、CI 中，或者训练、评估运行之前。它回答三个问题：
+`modeloath` 会把一个存放 AI 制品（权重、检查点、数据集）的目录封存为带签名的清单，之后可以在任何地方验证：测试机器上、CI 中，或者训练、评估运行之前。它回答三个问题：
 
 | 问题 | 方法 |
 |---|---|
@@ -60,7 +62,7 @@
 | **真实性**：这些文件是谁批准的？ | 对规范化清单做 Ed25519 签名，或使用绑定到某个身份（个人或 CI 工作流）的 Sigstore 无密钥签名 |
 | **安全性**：加载这个文件会执行代码吗？ | 静态 pickle 操作码分析，加上 safetensors / GGUF / NumPy 格式检查，全程不会反序列化 pickle |
 
-### 为什么需要 modelseal
+### 为什么需要 modeloath
 
 - **可复现的评估。** 只有能证明分数是由哪个数据集、哪份权重得出的，评估分数才有意义。一个被悄悄改动的 `eval.jsonl`，或者被调包的检查点，都会让结果作废。
 - **模型供应链。** 基于 pickle 的检查点（`.pt`、`.pkl`、`.ckpt`、`.bin`）在 `torch.load` 时可以执行任意代码。下载的模型在加载之前必须先检查。
@@ -70,18 +72,18 @@
 
 | 声明 | 证据 |
 |---|---|
-| 可在 Linux、macOS 和 Windows 上运行 | [CI](https://github.com/pedroFurlaniQA/modelseal/actions/workflows/ci.yml) 在每次推送时，用 Python 3.10 和 3.12 在这三个平台上运行测试套件 |
+| 可在 Linux、macOS 和 Windows 上运行 | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) 在每次推送时，用 Python 3.10 和 3.12 在这三个平台上运行测试套件 |
 | 说能拦截的，确实能拦截 | 200 多个测试：NIST SHA-256 测试向量、基于属性的比特翻转测试、恶意 pickle、伪造签名、账本改写（[详情](#测试)） |
 | GitHub Action 真的会在发现篡改时失败 | CI 会在[演示评估集](examples/demo-release)中污染一条答案，并要求该 Action 必须失败 |
 | 无密钥签名可对接真实的 Sigstore | 每次推送时，CI 任务都会用自己的 OIDC 身份封存，然后要求错误的身份和被篡改的文件都被拒绝 |
-| modelseal 信任自己的封存 | 每个发布版本都由 CI 中的 modelseal 封存；[你可以自己验证](#验证-modelseal-发布版本) |
+| modeloath 信任自己的封存 | 每个发布版本都由 CI 中的 modeloath 封存；[你可以自己验证](#验证-modeloath-发布版本) |
 | 上面的演示是真实的 | [scripts/record_demo.py](scripts/record_demo.py) 通过真实命令录制；你可以自己运行并对比 |
 
 ## 安装
 
 ```bash
-pip install modelseal                # core: Ed25519 keys, scanning, pytest plugin
-pip install "modelseal[sigstore]"    # + keyless signing with Sigstore
+pip install modeloath                # core: Ed25519 keys, scanning, pytest plugin
+pip install "modeloath[sigstore]"    # + keyless signing with Sigstore
 ```
 
 支持 Linux、macOS 和 Windows 上的 Python 3.10+。唯一的必需依赖是 `cryptography`。
@@ -89,14 +91,14 @@ pip install "modelseal[sigstore]"    # + keyless signing with Sigstore
 ## 快速开始
 
 ```bash
-# 1. 创建签名密钥对（设置 MODELSEAL_KEY_PASSPHRASE 可对私钥加密）
-modelseal keygen --out-dir keys
+# 1. 创建签名密钥对（设置 MODELOATH_KEY_PASSPHRASE 可对私钥加密）
+modeloath keygen --out-dir keys
 
 # 2. 批准方：对模型发布版本做哈希、扫描并签名
-modelseal seal ./release --key keys/modelseal.key
+modeloath seal ./release --key keys/modeloath.key
 
 # 3. 测试机器 / CI：使用文件之前先验证
-modelseal verify ./release --pubkey keys/modelseal.pub
+modeloath verify ./release --pubkey keys/modeloath.pub
 ```
 
 ```
@@ -111,7 +113,7 @@ RESULT: FAIL
 无需签名，直接扫描下载的模型：
 
 ```bash
-modelseal scan ./downloaded-model
+modeloath scan ./downloaded-model
 ```
 
 ```
@@ -145,9 +147,9 @@ RESULT: FAIL
 对一个又小又容易猜到的文件（比如某个客户 ID）做普通 SHA-256，可以通过对所有候选值逐一哈希来反推出原文。把这类文件标记为敏感文件后，它们会改用**带密钥的 HMAC-SHA256**：
 
 ```bash
-modelseal hmac-keygen keys/pii.hmac
-modelseal seal ./release --key keys/approver.key --sensitive "pii/*" --hmac-key keys/pii.hmac
-modelseal verify ./release --pubkey keys/approver.pub --hmac-key keys/pii.hmac
+modeloath hmac-keygen keys/pii.hmac
+modeloath seal ./release --key keys/approver.key --sensitive "pii/*" --hmac-key keys/pii.hmac
+modeloath verify ./release --pubkey keys/approver.pub --hmac-key keys/pii.hmac
 ```
 
 清单中只保存 HMAC 和密钥的公开指纹（`hmac_key_id`），因此使用错误密钥的验证方会被明确告知密钥不对，而不是看到所有文件都被修改。敏感文件永远不会做分块哈希，因为逐块的明文哈希会泄露 HMAC 想要保护的内容。[这个测试](tests/test_hmac.py)演示了攻击过程：通过枚举可以从 SHA-256 中还原出 CPF，却无法从 HMAC 中还原。
@@ -157,21 +159,21 @@ modelseal verify ./release --pubkey keys/approver.pub --hmac-key keys/pii.hmac
 长期持有的私钥是所有签名方案中最薄弱的一环：它可能泄露，需要轮换，而且每个验证方都需要一份公钥。使用 `--sigstore` 时，完全不需要密钥：
 
 ```bash
-pip install "modelseal[sigstore]"
+pip install "modeloath[sigstore]"
 
 # 在 GitHub Actions 中（permissions: id-token: write）会使用工作流自身的身份。
 # 在笔记本电脑上，通过浏览器登录（Google、GitHub 或 Microsoft）来证明你的身份。
-modelseal seal ./release --sigstore
+modeloath seal ./release --sigstore
 
 # 信任某个身份，而不是某个密钥文件
-modelseal verify ./release \
+modeloath verify ./release \
   --cert-identity https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main \
   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 工作原理：Sigstore 的证书颁发机构（Fulcio）会签发一张有效期约十分钟的证书，把一对全新的密钥绑定到 OIDC 身份上；清单用这对密钥签名，签名则记录到 Sigstore 的公开透明日志（Rekor）中。清单信封里携带完整的 bundle。`verify` 会检查证书链、日志包含证明和签名，然后要求证书中的身份和颁发者必须与给定值完全一致。
 
-这样，“谁批准了这个模型？”的答案就变成了“`acme/models` 仓库 `main` 分支上的发布工作流”，这是可审计的，而不是“拿到 `approver.key` 的某个人”。账本（`modelseal ledger verify`）接受同样的 `--cert-identity` 选项，`watch` 和 pytest 插件也一样（`--modelseal-cert-identity`、`--modelseal-cert-oidc-issuer`）。
+这样，“谁批准了这个模型？”的答案就变成了“`acme/models` 仓库 `main` 分支上的发布工作流”，这是可审计的，而不是“拿到 `approver.key` 的某个人”。账本（`modeloath ledger verify`）接受同样的 `--cert-identity` 选项，`watch` 和 pytest 插件也一样（`--modeloath-cert-identity`、`--modeloath-cert-oidc-issuer`）。
 
 > **隐私提示：** 签名者的身份（对个人而言就是电子邮件地址）会被写入**公开**日志。如果你在意这一点，请通过 CI 工作流或团队账号来签名。
 
@@ -180,7 +182,7 @@ modelseal verify ./release \
 `verify` 只检查某一个时刻。而一次训练可能持续数小时，如果数据集在中途被换掉又换回来，运行前后的检查都会通过。`watch` 会先做验证，然后在命令运行期间持续监控：
 
 ```bash
-modelseal watch data/ --pubkey keys/approver.pub --kill-on-change \
+modeloath watch data/ --pubkey keys/approver.pub --kill-on-change \
     --ledger evidence/runs.jsonl --run-key keys/runner.key -- python train.py
 ```
 
@@ -192,7 +194,7 @@ command was terminated because the artifacts changed
 RESULT: FAIL (1 file(s) deviated during the run: data/train-00003.parquet)
 ```
 
-只要有文件偏离过一次，即使之后恢复原状，这次运行也依然判定为失败。`--kill-on-change` 会在首次出现偏离时立即终止任务；不加该选项时，任务会运行完毕，modelseal 返回 `1`。除此之外，modelseal 返回的是该命令自身的退出码。使用 `--ledger` 时，每个事件都会写入一份带签名的运行报告。
+只要有文件偏离过一次，即使之后恢复原状，这次运行也依然判定为失败。`--kill-on-change` 会在首次出现偏离时立即终止任务；不加该选项时，任务会运行完毕，modeloath 返回 `1`。除此之外，modeloath 返回的是该命令自身的退出码。使用 `--ledger` 时，每个事件都会写入一份带签名的运行报告。
 
 它轮询文件大小和修改时间，只对被触碰过的文件重新哈希：无需额外依赖，并且在变更通知不可靠的网络文件系统上也能工作。它的局限请参见[威胁模型](docs/THREAT_MODEL.md)。
 
@@ -209,34 +211,34 @@ RESULT: FAIL (1 file(s) deviated during the run: data/train-00003.parquet)
 
 ## pytest 插件
 
-安装 modelseal 后会自动注册一个 pytest 插件。在你指定一个已封存的目录之前，它什么也不会做：
+安装 modeloath 后会自动注册一个 pytest 插件。在你指定一个已封存的目录之前，它什么也不会做：
 
 ```bash
-pytest --modelseal-verify release/ --modelseal-pubkey keys/approver.pub \
-       --modelseal-ledger evidence/runs.jsonl --modelseal-run-key keys/runner.key
+pytest --modeloath-verify release/ --modeloath-pubkey keys/approver.pub \
+       --modeloath-ledger evidence/runs.jsonl --modeloath-run-key keys/runner.key
 ```
 
-1. **任何测试运行之前**，会检查每一个 `--modelseal-verify` 目录。只要有一个失败，pytest 就会中止，一个测试也不会运行。
+1. **任何测试运行之前**，会检查每一个 `--modeloath-verify` 目录。只要有一个失败，pytest 就会中止，一个测试也不会运行。
 2. **运行结束后**，会再次验证这些目录。如果有文件在*测试运行期间*被改动，即使所有测试都通过，这次会话也会判定为失败。
-3. **使用 `--modelseal-ledger` 时**，会向证据账本追加一份带签名的运行报告，被拒绝的运行也包含在内。
+3. **使用 `--modeloath-ledger` 时**，会向证据账本追加一份带签名的运行报告，被拒绝的运行也包含在内。
 
 ```
-modelseal: release verified (5 files, merkle 9f2c41d07a3b88e1..., signed by 3faabdb9829d15df)
+modeloath: release verified (5 files, merkle 9f2c41d07a3b88e1..., signed by 3faabdb9829d15df)
 ...
-==================================== modelseal ====================================
+==================================== modeloath ====================================
 release: unchanged during the run
 run report #12 (completed) appended to evidence/runs.jsonl
 ```
 
-同样的设置也可以写在 `pytest.ini` 中（`modelseal_verify`、`modelseal_pubkey`、`modelseal_ledger`、`modelseal_run_key`）。`modelseal_manifests` fixture 会把已验证的清单提供给测试，让测试结果可以准确引用它们所运行的制品。
+同样的设置也可以写在 `pytest.ini` 中（`modeloath_verify`、`modeloath_pubkey`、`modeloath_ledger`、`modeloath_run_key`）。`modeloath_manifests` fixture 会把已验证的清单提供给测试，让测试结果可以准确引用它们所运行的制品。
 
 ## 证据账本
 
 每份运行报告都会记录制品（清单哈希、Merkle 根、签名者）、运行前后是否验证通过、测试数量、机器和时间。它使用**运行方的密钥**（与批准方的密钥分开）签名，并保存上一条记录的哈希，因此账本是一条哈希链：
 
 ```bash
-modelseal ledger verify evidence/runs.jsonl --pubkey keys/runner.pub
-modelseal ledger verify evidence/runs.jsonl --pubkey keys/runner.pub --expect-head <hash>
+modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub
+modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub --expect-head <hash>
 ```
 
 编辑、删除或重排任何一条历史记录，都会让链从该处起断裂。重新签名某条被编辑的记录也无济于事：*下一条*记录仍然指向原始版本。若把之后的每一条记录也全部重写，或者删掉最新的若干条，则只有对照存放在运行方无法触及之处的头部哈希（`--expect-head`）才能发现。
@@ -244,13 +246,13 @@ modelseal ledger verify evidence/runs.jsonl --pubkey keys/runner.pub --expect-he
 ## GitHub Action
 
 ```yaml
-- uses: pedroFurlaniQA/modelseal@v1
+- uses: pedroFurlaniQA/modeloath@v1
   with:
     directory: models/release
     pubkey: keys/approver.pub
 
 # or, for a release sealed keylessly by a workflow:
-- uses: pedroFurlaniQA/modelseal@v1
+- uses: pedroFurlaniQA/modeloath@v1
   with:
     directory: models/release
     cert-identity: https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main
@@ -266,7 +268,7 @@ modelseal ledger verify evidence/runs.jsonl --pubkey keys/runner.pub --expect-he
 ```
 approver                          test machine / CI
 --------                          -----------------
-modelseal seal ./release               modelseal verify ./release --pubkey modelseal.pub
+modeloath seal ./release               modeloath verify ./release --pubkey modeloath.pub
   for each file:                    1. check the signature: Ed25519 against the trusted
                                        key, or Sigstore bundle against the trusted identity
     sha256 (streamed) + tensor or   2. validate every path (no "..", no absolute paths)
@@ -277,7 +279,7 @@ modelseal seal ./release               modelseal verify ./release --pubkey model
   refuse if a file is dangerous        (exact tensors, or chunk byte ranges)
   sign canonical JSON (Ed25519      6. show findings recorded at seal time
     or Sigstore keyless)
-  -> modelseal.manifest.json
+  -> modeloath.manifest.json
 ```
 
 值得一提的设计决策：
@@ -286,9 +288,9 @@ modelseal seal ./release               modelseal verify ./release --pubkey model
 - **排除规则也要签名。** `--exclude` 模式存放在已签名的清单之中。验证方从不接受来自命令行的排除规则，所以没有人能在验证时藏起一个被植入的文件。
 - **不允许符号链接，不允许路径穿越。** 符号链接和 junction 会被拒绝，清单中的路径即使在签名有效时也要经过校验。
 - **pickle 扫描器从不反序列化。** 它用 `pickletools` 遍历操作码，解析 `GLOBAL`、`STACK_GLOBAL` 和已记忆（memoized）的字符串，并能处理 PyTorch 的 zip 检查点和旧式的首尾相接的多个 pickle。已知的机器学习可调用对象（`torch._utils._rebuild_tensor_v2`、`collections.OrderedDict` 等）会被放行；`os`、`subprocess`、`builtins.eval` 等会被标记为危险；其他一律给出警告。
-- **机密不进入 argv。** 密钥口令来自 `MODELSEAL_KEY_PASSPHRASE`，而不是会留在 shell 历史记录里的命令行参数。
+- **机密不进入 argv。** 密钥口令来自 `MODELOATH_KEY_PASSPHRASE`，而不是会留在 shell 历史记录里的命令行参数。
 
-关于 `modelseal` 能防护什么、不能防护什么，请参阅 [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)。
+关于 `modeloath` 能防护什么、不能防护什么，请参阅 [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)。
 
 ## 测试
 
@@ -312,12 +314,12 @@ ruff check . && pytest
 - **仓库文件：** CI 工作流和 Action 必须能被解析为 YAML，无密钥任务必须能获取 OIDC 令牌，并且任何 Action 输入都不得在 shell 脚本内被展开。
 - **监控模式：** 被修改、大小不变的修改、新增、删除、仅被触碰但未改变、以及改动后又恢复的文件；一个会在运行中途修改数据集的真实子进程，`--kill-on-change`，退出码的传递，以及因封存已损坏而根本不会启动的命令。
 
-## 验证 modelseal 发布版本
+## 验证 modeloath 发布版本
 
-modelseal 会封存自己的发布版本。[发布工作流](.github/workflows/release.yml)会构建 wheel 和 sdist，用它自己的 GitHub 身份对它们做无密钥封存并验证，然后把 `modelseal-release.manifest.json` 附加到 GitHub release 上。要检查你下载到 `dist/` 中的文件：
+modeloath 会封存自己的发布版本。[发布工作流](.github/workflows/release.yml)会构建 wheel 和 sdist，用它自己的 GitHub 身份对它们做无密钥封存并验证，然后把 `modeloath-release.manifest.json` 附加到 GitHub release 上。要检查你下载到 `dist/` 中的文件：
 
 ```bash
-modelseal verify dist --manifest modelseal-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modelseal/.github/workflows/release.yml@refs/tags/v0.2.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.3.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## 路线图

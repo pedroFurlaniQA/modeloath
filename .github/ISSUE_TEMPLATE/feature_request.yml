@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest a check, a model format or a workflow modelseal should support
+description: Suggest a check, a model format or a workflow modeloath should support
 labels: [enhancement]
 body:
   - type: textarea
@@ -12,7 +12,7 @@ body:
   - type: textarea
     id: proposal
     attributes:
-      label: What you would like modelseal to do
+      label: What you would like modeloath to do
   - type: textarea
     id: alternatives
     attributes:

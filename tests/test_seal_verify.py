@@ -12,8 +12,8 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from conftest import EvilPayload
-from modelseal.errors import DangerousContentError, ManifestError
-from modelseal.manifest import (
+from modeloath.errors import DangerousContentError, ManifestError
+from modeloath.manifest import (
     MANIFEST_NAME,
     build_manifest,
     canonical_json,
@@ -22,8 +22,8 @@ from modelseal.manifest import (
     seal_directory,
     write_envelope,
 )
-from modelseal.signing import generate_private_key, sign
-from modelseal.verify import verify_directory
+from modeloath.signing import generate_private_key, sign
+from modeloath.verify import verify_directory
 
 
 def seal_and_verify(root, key, verify_key=None, mutate=None, **seal_kwargs):
@@ -235,8 +235,8 @@ def test_any_single_bit_flip_is_detected(content, data):
 
 def test_schema_1_manifest_still_verifies(model_dir, private_key):
     """Manifests from 0.1 (no chunks, tensors or HMAC fields) keep verifying."""
-    from modelseal.manifest import build_manifest
-    from modelseal.signing import signature_block
+    from modeloath.manifest import build_manifest
+    from modeloath.signing import signature_block
 
     manifest = build_manifest(model_dir, chunk_size=0)
     manifest["schema"] = 1

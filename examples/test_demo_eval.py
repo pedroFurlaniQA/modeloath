@@ -1,9 +1,9 @@
 """A tiny "evaluation" that only makes sense if its dataset is the approved one.
 
-Run it behind the modelseal gate:
+Run it behind the modeloath gate:
 
     pytest examples/test_demo_eval.py \
-        --modelseal-verify examples/demo-release --modelseal-pubkey examples/keys/demo.pub
+        --modeloath-verify examples/demo-release --modeloath-pubkey examples/keys/demo.pub
 """
 
 import json
@@ -27,7 +27,7 @@ def test_accuracy_on_approved_eval_set():
     assert correct / len(examples) == 1.0
 
 
-def test_run_is_tied_to_the_sealed_release(modelseal_manifests):
+def test_run_is_tied_to_the_sealed_release(modeloath_manifests):
     # The fixture exposes the verified manifests, so results can cite them.
-    (manifest,) = modelseal_manifests.values()
+    (manifest,) = modeloath_manifests.values()
     assert manifest["file_count"] == 3

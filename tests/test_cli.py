@@ -6,16 +6,16 @@ import pickle
 import pytest
 
 from conftest import EvilPayload
-from modelseal.cli import EXIT_AUTHENTICITY, EXIT_INTEGRITY, EXIT_OK, EXIT_USAGE, main
-from modelseal.manifest import MANIFEST_NAME
+from modeloath.cli import EXIT_AUTHENTICITY, EXIT_INTEGRITY, EXIT_OK, EXIT_USAGE, main
+from modeloath.manifest import MANIFEST_NAME
 
 
 @pytest.fixture
 def keys(tmp_path, monkeypatch):
-    monkeypatch.delenv("MODELSEAL_KEY_PASSPHRASE", raising=False)
+    monkeypatch.delenv("MODELOATH_KEY_PASSPHRASE", raising=False)
     out = tmp_path / "keys"
     assert main(["keygen", "--out-dir", str(out)]) == EXIT_OK
-    return out / "modelseal.key", out / "modelseal.pub"
+    return out / "modeloath.key", out / "modeloath.pub"
 
 
 def test_full_flow(model_dir, keys, capsys):
@@ -40,7 +40,7 @@ def test_verify_exit_code_on_wrong_key(model_dir, keys, tmp_path):
     key, _ = keys
     main(["seal", str(model_dir), "--key", str(key)])
     main(["keygen", "--out-dir", str(tmp_path / "other")])
-    assert main(["verify", str(model_dir), "--pubkey", str(tmp_path / "other" / "modelseal.pub")]) == EXIT_AUTHENTICITY
+    assert main(["verify", str(model_dir), "--pubkey", str(tmp_path / "other" / "modeloath.pub")]) == EXIT_AUTHENTICITY
 
 
 def test_keygen_refuses_overwrite(keys, capsys):
@@ -50,12 +50,12 @@ def test_keygen_refuses_overwrite(keys, capsys):
 
 
 def test_encrypted_key_needs_passphrase(model_dir, tmp_path, monkeypatch):
-    monkeypatch.setenv("MODELSEAL_KEY_PASSPHRASE", "correct horse")
+    monkeypatch.setenv("MODELOATH_KEY_PASSPHRASE", "correct horse")
     main(["keygen", "--out-dir", str(tmp_path / "k")])
-    assert b"ENCRYPTED" in (tmp_path / "k" / "modelseal.key").read_bytes()
-    assert main(["seal", str(model_dir), "--key", str(tmp_path / "k" / "modelseal.key")]) == EXIT_OK
-    monkeypatch.setenv("MODELSEAL_KEY_PASSPHRASE", "wrong")
-    assert main(["seal", str(model_dir), "--key", str(tmp_path / "k" / "modelseal.key")]) == EXIT_USAGE
+    assert b"ENCRYPTED" in (tmp_path / "k" / "modeloath.key").read_bytes()
+    assert main(["seal", str(model_dir), "--key", str(tmp_path / "k" / "modeloath.key")]) == EXIT_OK
+    monkeypatch.setenv("MODELOATH_KEY_PASSPHRASE", "wrong")
+    assert main(["seal", str(model_dir), "--key", str(tmp_path / "k" / "modeloath.key")]) == EXIT_USAGE
 
 
 def test_seal_refuses_dangerous(model_dir, keys, capsys):

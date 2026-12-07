@@ -47,8 +47,8 @@ def test_release_seals_its_own_files_keylessly():
     build = jobs["build"]
     assert build["permissions"]["id-token"] == "write"
     runs = " ".join(step.get("run", "") for step in build["steps"])
-    assert "modelseal seal dist --sigstore" in runs
-    assert "modelseal verify dist" in runs
+    assert "modeloath seal dist --sigstore" in runs
+    assert "modeloath verify dist" in runs
     assert jobs["pypi"]["needs"] == "build"
 
 
@@ -65,7 +65,7 @@ def test_files_the_ci_needs_are_not_gitignored():
     git = shutil.which("git")
     if git is None or not (ROOT / ".git").exists():
         pytest.skip("not a git checkout")
-    needed = ["examples/keys/demo.pub", "examples/demo-release/modelseal.manifest.json"]
+    needed = ["examples/keys/demo.pub", "examples/demo-release/modeloath.manifest.json"]
     ignored = subprocess.run([git, "check-ignore", *needed], cwd=ROOT, capture_output=True, text=True).stdout
     assert ignored.strip() == "", f"gitignored but needed by CI: {ignored}"
 

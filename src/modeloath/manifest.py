@@ -24,7 +24,10 @@ from .hashing import digest_file, digest_regions, hmac_key_id
 from .merkle import leaf_hash, merkle_root
 from .signing import Signer, as_signer, canonical_json  # noqa: F401  (re-exported)
 
-MANIFEST_NAME = "modelseal.manifest.json"
+MANIFEST_NAME = "modeloath.manifest.json"
+# Written by modeloath before it was renamed (<= 0.2, as "modelseal"); still found and verified.
+LEGACY_MANIFEST_NAMES = ("modelseal.manifest.json",)
+MANIFEST_NAMES = (MANIFEST_NAME, *LEGACY_MANIFEST_NAMES)
 SCHEMA_VERSION = 2
 SUPPORTED_SCHEMAS = (1, 2)
 DEFAULT_CHUNK_SIZE = 4 * 1024 * 1024  # 4 MiB
@@ -49,6 +52,15 @@ def _is_link(path: Path) -> bool:
     return path.is_symlink() or bool(is_junction and is_junction())
 
 
+def default_manifest_path(root: str | Path) -> Path:
+    """<root>/modeloath.manifest.json, or a manifest written under the old name if only that exists."""
+    root = Path(root)
+    for name in MANIFEST_NAMES:
+        if (root / name).is_file():
+            return root / name
+    return root / MANIFEST_NAME
+
+
 def list_files(root: str | Path, exclude: Sequence[str] = ()) -> Listing:
     """Every regular file under root (sorted, POSIX-style relative paths).
 
@@ -67,7 +79,7 @@ def list_files(root: str | Path, exclude: Sequence[str] = ()) -> Listing:
         for name in filenames:
             path = current / name
             rel = path.relative_to(root).as_posix()
-            if rel == MANIFEST_NAME or any(fnmatch.fnmatchcase(rel, p) for p in exclude):
+            if rel in MANIFEST_NAMES or any(fnmatch.fnmatchcase(rel, p) for p in exclude):
                 continue
             if _is_link(path):
                 links.append(rel)
@@ -148,7 +160,7 @@ def build_manifest(
 
     return {
         "schema": SCHEMA_VERSION,
-        "tool": f"modelseal {__version__}",
+        "tool": f"modeloath {__version__}",
         "created_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         "exclude": list(exclude),
         "sensitive": list(sensitive),

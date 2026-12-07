@@ -14,8 +14,8 @@ import shutil
 import struct
 from pathlib import Path
 
-from modelseal.manifest import MANIFEST_NAME, seal_directory, write_envelope
-from modelseal.signing import generate_private_key, save_public_key
+from modeloath.manifest import MANIFEST_NAME, seal_directory, write_envelope
+from modeloath.signing import generate_private_key, save_public_key
 
 HERE = Path(__file__).resolve().parent
 RELEASE = HERE / "demo-release"

@@ -3,8 +3,8 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "modelseal"
-version = "0.2.0"
+name = "modeloath"
+version = "0.3.0"
 description = "Seal AI models and datasets into signed manifests, then verify every byte before you use them"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -34,11 +34,11 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/pedroFurlaniQA/modelseal"
-Documentation = "https://github.com/pedroFurlaniQA/modelseal#readme"
-Issues = "https://github.com/pedroFurlaniQA/modelseal/issues"
-Changelog = "https://github.com/pedroFurlaniQA/modelseal/blob/main/CHANGELOG.md"
-"Threat model" = "https://github.com/pedroFurlaniQA/modelseal/blob/main/docs/THREAT_MODEL.md"
+Homepage = "https://github.com/pedroFurlaniQA/modeloath"
+Documentation = "https://github.com/pedroFurlaniQA/modeloath#readme"
+Issues = "https://github.com/pedroFurlaniQA/modeloath/issues"
+Changelog = "https://github.com/pedroFurlaniQA/modeloath/blob/main/CHANGELOG.md"
+"Threat model" = "https://github.com/pedroFurlaniQA/modeloath/blob/main/docs/THREAT_MODEL.md"
 
 [project.optional-dependencies]
 # Keyless signing and verification with Sigstore (Fulcio + Rekor).
@@ -48,16 +48,16 @@ dev = ["pytest>=8", "hypothesis>=6", "pyyaml>=6", "ruff>=0.6", "build>=1"]
 demo = ["pillow>=10", "imageio-ffmpeg>=0.5"]
 
 [project.scripts]
-modelseal = "modelseal.cli:main"
+modeloath = "modeloath.cli:main"
 
 [project.entry-points.pytest11]
-modelseal = "modelseal.pytest_plugin"
+modeloath = "modeloath.pytest_plugin"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-modelseal = ["py.typed"]
+modeloath = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

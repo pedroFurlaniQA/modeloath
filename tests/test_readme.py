@@ -15,7 +15,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "docs" / "assets"
-RAW = "https://raw.githubusercontent.com/pedroFurlaniQA/modelseal/main/"
+RAW = "https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/"
 
 LANGUAGES = {
     "README.md": "English",

@@ -42,7 +42,7 @@ def machine_info() -> dict[str, str]:
         "hostname": platform.node(),
         "os": platform.platform(),
         "python": platform.python_version(),
-        "modelseal": __version__,
+        "modeloath": __version__,
     }
 
 
@@ -77,11 +77,11 @@ def build_run_report(
 ) -> dict[str, Any]:
     """status: "completed" when the run happened, "refused" when verification blocked it.
 
-    extra carries run-specific evidence, e.g. the events seen by `modelseal watch`.
+    extra carries run-specific evidence, e.g. the events seen by `modeloath watch`.
     """
     report = {
         "schema": REPORT_SCHEMA,
-        "type": "modelseal.run-report",
+        "type": "modeloath.run-report",
         "status": status,
         "started_at": started_at,
         "finished_at": finished_at,

@@ -12,13 +12,13 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from conftest import make_safetensors
-from modelseal.ai import safetensors_layout
-from modelseal.cli import describe_where
-from modelseal.hashing import digest_regions, sha256_file
-from modelseal.manifest import build_manifest, read_envelope, seal_directory, write_envelope
-from modelseal.signing import generate_private_key
-from modelseal.verify import verify_directory
-from modelseal.watch import MODIFIED, Watcher
+from modeloath.ai import safetensors_layout
+from modeloath.cli import describe_where
+from modeloath.hashing import digest_regions, sha256_file
+from modeloath.manifest import build_manifest, read_envelope, seal_directory, write_envelope
+from modeloath.signing import generate_private_key
+from modeloath.verify import verify_directory
+from modeloath.watch import MODIFIED, Watcher
 
 TENSORS = {
     "embed.weight": bytes(range(256)) * 4,
@@ -168,7 +168,7 @@ def test_malformed_tensor_map_rejected(model, private_key, tmp_path_factory):
     envelope["manifest"]["files"][0]["tensors"] = ["not", "a", "map"]
     out = tmp_path_factory.mktemp("m") / "m.json"
     out.write_text(json.dumps(envelope))
-    from modelseal.errors import ManifestError
+    from modeloath.errors import ManifestError
 
     with pytest.raises(ManifestError):
         read_envelope(out)

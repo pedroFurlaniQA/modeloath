@@ -5,9 +5,9 @@ these tests swap in a *fake* Sigstore: a local "certificate authority" key
 signs (identity, issuer, payload), and the fake verifier enforces the same
 two rules as the real one: the signature must be valid, and the identity in
 the certificate must be the one the verifier expects. That exercises all of
-modelseal's plumbing. The real Sigstore round trip runs in CI (keyless job), and
+modeloath's plumbing. The real Sigstore round trip runs in CI (keyless job), and
 test_real_verifier_rejects_bogus_bundle talks to the real trust root when
-MODELSEAL_NETWORK_TESTS=1.
+MODELOATH_NETWORK_TESTS=1.
 """
 
 import base64
@@ -17,18 +17,18 @@ import sys
 
 import pytest
 
-from modelseal import cli, keyless
-from modelseal.attest import append_to_ledger, verify_ledger
-from modelseal.keyless import (
+from modeloath import cli, keyless
+from modeloath.attest import append_to_ledger, verify_ledger
+from modeloath.keyless import (
     GITHUB_ACTIONS_ISSUER,
     KeylessError,
     SigstoreSigner,
     SigstoreTrust,
     obtain_identity_token,
 )
-from modelseal.manifest import seal_directory
-from modelseal.signing import generate_private_key
-from modelseal.verify import verify_directory
+from modeloath.manifest import seal_directory
+from modeloath.signing import generate_private_key
+from modeloath.verify import verify_directory
 
 WORKFLOW = "https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main"
 _CA = generate_private_key()
@@ -147,10 +147,10 @@ def test_ledger_signed_keylessly(tmp_path):
 
 def test_missing_extra_gives_install_hint(monkeypatch):
     monkeypatch.setitem(sys.modules, "sigstore", None)
-    with pytest.raises(KeylessError, match=r"modelseal\[sigstore\]"):
+    with pytest.raises(KeylessError, match=r"modeloath\[sigstore\]"):
         obtain_identity_token()
     result = SigstoreTrust(WORKFLOW, GITHUB_ACTIONS_ISSUER).check({"algorithm": "sigstore", "bundle": {}}, {})
-    assert "modelseal[sigstore]" in result
+    assert "modeloath[sigstore]" in result
 
 
 def test_no_token_without_browser(monkeypatch):
@@ -161,7 +161,7 @@ def test_no_token_without_browser(monkeypatch):
         obtain_identity_token(interactive=False)
 
 
-@pytest.mark.skipif(os.environ.get("MODELSEAL_NETWORK_TESTS") != "1", reason="needs network (MODELSEAL_NETWORK_TESTS=1)")
+@pytest.mark.skipif(os.environ.get("MODELOATH_NETWORK_TESTS") != "1", reason="needs network (MODELOATH_NETWORK_TESTS=1)")
 def test_real_verifier_rejects_bogus_bundle():
     pytest.importorskip("sigstore")
     block = {"algorithm": "sigstore", "bundle": {"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json"}}
@@ -223,9 +223,9 @@ def test_cli_keyless_watch_refuses_untrusted_identity(model_dir, fake_sigstore):
 
 def test_plugin_needs_both_identity_and_issuer(pytester, model_dir):
     pytester.makepyfile("def test_ok():\n    pass\n")
-    result = pytester.runpytest("--modelseal-verify", str(model_dir), "--modelseal-cert-identity", WORKFLOW)
+    result = pytester.runpytest("--modeloath-verify", str(model_dir), "--modeloath-cert-identity", WORKFLOW)
     assert result.ret != 0
-    result.stderr.fnmatch_lines(["*--modelseal-cert-identity and --modelseal-cert-oidc-issuer*"])
+    result.stderr.fnmatch_lines(["*--modeloath-cert-identity and --modeloath-cert-oidc-issuer*"])
 
 
 def _cert_with_san(*names):
@@ -256,7 +256,7 @@ def _cert_with_san(*names):
 def test_certificate_identity_is_the_workflow_url():
     from cryptography import x509
 
-    from modelseal.keyless import certificate_identity
+    from modeloath.keyless import certificate_identity
 
     assert certificate_identity(_cert_with_san(x509.UniformResourceIdentifier(WORKFLOW))) == WORKFLOW
     assert certificate_identity(_cert_with_san(x509.RFC822Name("ml-lead@example.com"))) == "ml-lead@example.com"

@@ -7,11 +7,11 @@ import time
 
 import pytest
 
-from modelseal.attest import verify_ledger
-from modelseal.cli import EXIT_INTEGRITY, EXIT_OK, EXIT_USAGE, main
-from modelseal.manifest import MANIFEST_NAME, seal_directory, write_envelope
-from modelseal.signing import save_private_key, save_public_key
-from modelseal.watch import ADDED, MODIFIED, REMOVED, RESTORED, TOUCHED, Watcher
+from modeloath.attest import verify_ledger
+from modeloath.cli import EXIT_INTEGRITY, EXIT_OK, EXIT_USAGE, main
+from modeloath.manifest import MANIFEST_NAME, seal_directory, write_envelope
+from modeloath.signing import save_private_key, save_public_key
+from modeloath.watch import ADDED, MODIFIED, REMOVED, RESTORED, TOUCHED, Watcher
 
 
 def bump_mtime(path, seconds=5):
@@ -105,7 +105,7 @@ def test_chunk_detail_in_event(model_dir, private_key):
 
 @pytest.fixture
 def sealed(model_dir, tmp_path, private_key, other_private_key, monkeypatch):
-    monkeypatch.delenv("MODELSEAL_KEY_PASSPHRASE", raising=False)
+    monkeypatch.delenv("MODELOATH_KEY_PASSPHRASE", raising=False)
     write_envelope(model_dir / MANIFEST_NAME, seal_directory(model_dir, private_key))
     save_public_key(private_key.public_key(), tmp_path / "a.pub")
     save_private_key(other_private_key, tmp_path / "runner.key", None)

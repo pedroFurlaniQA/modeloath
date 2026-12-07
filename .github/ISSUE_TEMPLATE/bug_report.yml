@@ -1,5 +1,5 @@
 name: Bug report
-description: modelseal did something wrong (not a security issue; see SECURITY.md for those)
+description: modeloath did something wrong (not a security issue; see SECURITY.md for those)
 labels: [bug]
 body:
   - type: textarea
@@ -24,8 +24,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: modelseal version
-      placeholder: output of `modelseal --version`
+      label: modeloath version
+      placeholder: output of `modeloath --version`
     validations:
       required: true
   - type: input

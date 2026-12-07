@@ -7,10 +7,10 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from conftest import make_safetensors
-from modelseal.hashing import digest_file, sha256_file
-from modelseal.manifest import build_manifest, seal_directory
-from modelseal.signing import generate_private_key
-from modelseal.verify import verify_directory
+from modeloath.hashing import digest_file, sha256_file
+from modeloath.manifest import build_manifest, seal_directory
+from modeloath.signing import generate_private_key
+from modeloath.verify import verify_directory
 
 CHUNK = 1024
 

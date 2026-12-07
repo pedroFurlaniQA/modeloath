@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from modelseal.signing import generate_private_key
+from modeloath.signing import generate_private_key
 
 pytest_plugins = ["pytester"]
 

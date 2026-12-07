@@ -5,12 +5,12 @@ import json
 
 import pytest
 
-from modelseal.cli import EXIT_INTEGRITY, EXIT_OK, EXIT_USAGE, main
-from modelseal.errors import KeyLoadError, ManifestError
-from modelseal.hashing import generate_hmac_key, hmac_key_id, load_hmac_key, save_hmac_key
-from modelseal.manifest import MANIFEST_NAME, seal_directory, write_envelope
-from modelseal.signing import save_private_key, save_public_key
-from modelseal.verify import verify_directory
+from modeloath.cli import EXIT_INTEGRITY, EXIT_OK, EXIT_USAGE, main
+from modeloath.errors import KeyLoadError, ManifestError
+from modeloath.hashing import generate_hmac_key, hmac_key_id, load_hmac_key, save_hmac_key
+from modeloath.manifest import MANIFEST_NAME, seal_directory, write_envelope
+from modeloath.signing import save_private_key, save_public_key
+from modeloath.verify import verify_directory
 
 CPF = b"123.456.789-09\n"  # a small, predictable sensitive value
 
@@ -101,7 +101,7 @@ def test_key_file_roundtrip(tmp_path, hmac_key):
 
 
 def test_cli_flow(sensitive_dir, tmp_path, private_key, monkeypatch, capsys):
-    monkeypatch.delenv("MODELSEAL_KEY_PASSPHRASE", raising=False)
+    monkeypatch.delenv("MODELOATH_KEY_PASSPHRASE", raising=False)
     save_private_key(private_key, tmp_path / "a.key", None)
     save_public_key(private_key.public_key(), tmp_path / "a.pub")
     hk = tmp_path / "secret.hmac"
@@ -123,8 +123,8 @@ def test_plugin_uses_hmac_key(pytester, sensitive_dir, tmp_path, private_key, hm
     save_public_key(private_key.public_key(), tmp_path / "a.pub")
     save_hmac_key(hmac_key, tmp_path / "k.hmac")
     pytester.makepyfile("def test_ok(): pass")
-    base = ["--modelseal-verify", str(sensitive_dir), "--modelseal-pubkey", str(tmp_path / "a.pub")]
-    pytester.runpytest(*base, "--modelseal-hmac-key", str(tmp_path / "k.hmac")).assert_outcomes(passed=1)
+    base = ["--modeloath-verify", str(sensitive_dir), "--modeloath-pubkey", str(tmp_path / "a.pub")]
+    pytester.runpytest(*base, "--modeloath-hmac-key", str(tmp_path / "k.hmac")).assert_outcomes(passed=1)
     result = pytester.runpytest(*base)
     assert result.ret == EXIT_INTEGRITY
     result.stdout.fnmatch_lines(["*need the HMAC key*"])

@@ -4,8 +4,8 @@ import hashlib
 
 import pytest
 
-from modelseal.hashing import sha256_bytes, sha256_file
-from modelseal.merkle import leaf_hash, merkle_root
+from modeloath.hashing import sha256_bytes, sha256_file
+from modeloath.merkle import leaf_hash, merkle_root
 
 # Official examples from NIST FIPS 180-2 (Appendix B) for SHA-256.
 NIST_VECTORS = [

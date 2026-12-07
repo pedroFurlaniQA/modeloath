@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- **The project is now `modeloath`** (formerly `modelseal`): `pip install modeloath`, the `modeloath` command, `--modeloath-*` pytest options, `MODELOATH_KEY_PASSPHRASE` and `modeloath.manifest.json`. Nothing sealed before breaks: a directory that only has a `modelseal.manifest.json` is still found and verified, HMAC key fingerprints are unchanged, and `MODELSEAL_KEY_PASSPHRASE` is still read. A test checks a release sealed by the published modelseal 0.2.0.
+
 ### Added
 
 - Project logo, and the README in seven more languages: Português, Español, Français, Deutsch, 简体中文, 日本語 and 한국어. Tests keep every translation's commands, links and headings in step with the English README.

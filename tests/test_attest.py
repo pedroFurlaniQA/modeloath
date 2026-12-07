@@ -4,10 +4,10 @@ import json
 
 import pytest
 
-from modelseal.attest import GENESIS, append_to_ledger, build_run_report, envelope_hash, verify_ledger
-from modelseal.cli import EXIT_AUTHENTICITY, EXIT_INTEGRITY, EXIT_OK, main
-from modelseal.errors import ManifestError
-from modelseal.signing import save_public_key
+from modeloath.attest import GENESIS, append_to_ledger, build_run_report, envelope_hash, verify_ledger
+from modeloath.cli import EXIT_AUTHENTICITY, EXIT_INTEGRITY, EXIT_OK, main
+from modeloath.errors import ManifestError
+from modeloath.signing import save_public_key
 
 
 def _report(n):
@@ -48,8 +48,8 @@ def test_chain_is_linked(ledger, private_key):
 
 def test_report_contents(ledger):
     report = json.loads(_lines(ledger)[0])["report"]
-    assert report["type"] == "modelseal.run-report"
-    assert set(report["machine"]) == {"hostname", "os", "python", "modelseal"}
+    assert report["type"] == "modeloath.run-report"
+    assert set(report["machine"]) == {"hostname", "os", "python", "modeloath"}
 
 
 def test_edited_entry_breaks_signature(ledger, private_key):
@@ -69,7 +69,7 @@ def test_resigned_entry_still_breaks_chain(ledger, private_key):
     lines = _lines(ledger)
     report = json.loads(lines[1])["report"]
     report["tests"]["passed"] = 999
-    from modelseal.signing import signature_block
+    from modeloath.signing import signature_block
 
     lines[1] = json.dumps({"report": report, "signature": signature_block(private_key, report)})
     _write(ledger, lines)

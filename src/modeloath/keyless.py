@@ -13,7 +13,7 @@ The verifier then trusts an *identity* ("the release workflow of repo X",
 "ml-lead@company.com") instead of a public key file. The manifest envelope
 carries the full Sigstore bundle (certificate, signature, log proof).
 
-Requires the optional dependency: pip install "modelseal[sigstore]".
+Requires the optional dependency: pip install "modeloath[sigstore]".
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ import os
 from collections.abc import Callable
 from typing import Any
 
-from .errors import ModelSealError
+from .errors import ModelOathError
 from .signing import canonical_json, describe_signer
 
 SIGSTORE_ALGORITHM = "sigstore"
@@ -37,7 +37,7 @@ SignFunction = Callable[[bytes], "tuple[dict[str, Any], str, str]"]
 VerifyFunction = Callable[[bytes, dict[str, Any], str, str], None]
 
 
-class KeylessError(ModelSealError):
+class KeylessError(ModelOathError):
     """Sigstore is missing, unreachable, or refused to sign."""
 
 
@@ -45,7 +45,7 @@ def _sigstore() -> Any:
     try:
         import sigstore  # noqa: F401
     except ImportError as exc:
-        raise KeylessError('keyless signing needs the optional dependency: pip install "modelseal[sigstore]"') from exc
+        raise KeylessError('keyless signing needs the optional dependency: pip install "modeloath[sigstore]"') from exc
     return sigstore
 
 

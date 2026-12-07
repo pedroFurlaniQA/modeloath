@@ -1,14 +1,14 @@
-class ModelSealError(Exception):
+class ModelOathError(Exception):
     """Base class for errors reported to the user."""
 
 
-class KeyLoadError(ModelSealError):
+class KeyLoadError(ModelOathError):
     """A key file is missing, malformed, encrypted with another passphrase or not Ed25519."""
 
 
-class ManifestError(ModelSealError):
+class ManifestError(ModelOathError):
     """A manifest file is malformed or cannot be produced."""
 
 
-class DangerousContentError(ModelSealError):
+class DangerousContentError(ModelOathError):
     """Sealing was refused because a file can execute code when loaded."""

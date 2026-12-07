@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 from collections import Counter
@@ -14,12 +13,13 @@ from typing import Any
 from . import __version__
 from .ai import DANGEROUS, scan_file
 from .attest import append_to_ledger, artifact_record, build_run_report, utc_now, verify_ledger
-from .errors import ModelSealError
+from .errors import ModelOathError
 from .hashing import generate_hmac_key, hmac_key_id, load_hmac_key, save_hmac_key
 from .keyless import SigstoreSigner, SigstoreTrust, obtain_identity_token
 from .manifest import (
     DEFAULT_CHUNK_SIZE,
     MANIFEST_NAME,
+    default_manifest_path,
     list_files,
     read_envelope,
     seal_directory,
@@ -35,6 +35,7 @@ from .signing import (
     key_id,
     load_private_key,
     load_public_key,
+    passphrase_from_env,
     save_private_key,
     save_public_key,
 )
@@ -50,8 +51,7 @@ MIB = 1024 * 1024
 
 
 def _passphrase() -> bytes | None:
-    value = os.environ.get(PASSPHRASE_ENV)
-    return value.encode("utf-8") if value else None
+    return passphrase_from_env()
 
 
 def _print_findings(findings: dict[str, list[dict[str, str]]], verbose: bool) -> None:
@@ -124,19 +124,19 @@ def _trust(args: argparse.Namespace) -> Trust:
     """Who must have signed: an Ed25519 public key, or a Sigstore identity."""
     identity, issuer = args.cert_identity, args.cert_oidc_issuer
     if args.pubkey and (identity or issuer):
-        raise ModelSealError("use either --pubkey or --cert-identity/--cert-oidc-issuer, not both")
+        raise ModelOathError("use either --pubkey or --cert-identity/--cert-oidc-issuer, not both")
     if args.pubkey:
         return Ed25519Trust(load_public_key(args.pubkey))
     if identity and issuer:
         return SigstoreTrust(identity, issuer, staging=args.sigstore_staging, offline=args.offline)
     if identity or issuer:
-        raise ModelSealError("keyless verification needs both --cert-identity and --cert-oidc-issuer")
-    raise ModelSealError("say who must have signed: --pubkey PATH, or --cert-identity and --cert-oidc-issuer")
+        raise ModelOathError("keyless verification needs both --cert-identity and --cert-oidc-issuer")
+    raise ModelOathError("say who must have signed: --pubkey PATH, or --cert-identity and --cert-oidc-issuer")
 
 
 def _signer(args: argparse.Namespace) -> Signer:
     if bool(args.key) == bool(args.sigstore):
-        raise ModelSealError("sign with exactly one of --key PATH or --sigstore")
+        raise ModelOathError("sign with exactly one of --key PATH or --sigstore")
     if args.key:
         return Ed25519Signer(load_private_key(args.key, _passphrase()))
     token = obtain_identity_token(staging=args.sigstore_staging, interactive=not args.no_browser)
@@ -155,7 +155,7 @@ def cmd_keygen(args: argparse.Namespace) -> int:
     private_path, public_path = out / f"{args.name}.key", out / f"{args.name}.pub"
     for p in (private_path, public_path):
         if p.exists():
-            raise ModelSealError(f"{p} already exists; refusing to overwrite a key")
+            raise ModelOathError(f"{p} already exists; refusing to overwrite a key")
     passphrase = _passphrase()
     key = generate_private_key()
     save_private_key(key, private_path, passphrase)
@@ -171,7 +171,7 @@ def cmd_keygen(args: argparse.Namespace) -> int:
 def cmd_hmac_keygen(args: argparse.Namespace) -> int:
     path = Path(args.path)
     if path.exists():
-        raise ModelSealError(f"{path} already exists; refusing to overwrite a key")
+        raise ModelOathError(f"{path} already exists; refusing to overwrite a key")
     path.parent.mkdir(parents=True, exist_ok=True)
     key = generate_hmac_key()
     save_hmac_key(key, path)
@@ -189,11 +189,11 @@ def cmd_seal(args: argparse.Namespace) -> int:
     root = Path(args.directory)
     out = Path(args.out) if args.out else root / MANIFEST_NAME
     if out.resolve() != (root / MANIFEST_NAME).resolve() and out.resolve().is_relative_to(root.resolve()):
-        raise ModelSealError(f"write the manifest outside {root} or use the default {MANIFEST_NAME}")
+        raise ModelOathError(f"write the manifest outside {root} or use the default {MANIFEST_NAME}")
     if args.sensitive and not args.hmac_key:
-        raise ModelSealError("--sensitive needs --hmac-key (create one with `modelseal hmac-keygen`)")
+        raise ModelOathError("--sensitive needs --hmac-key (create one with `modeloath hmac-keygen`)")
     if args.chunk_mib < 0:
-        raise ModelSealError("--chunk-mib must be >= 0")
+        raise ModelOathError("--chunk-mib must be >= 0")
 
     signer = _signer(args)
     envelope = seal_directory(
@@ -240,7 +240,7 @@ def render_markdown(root: Path, report: VerifyReport) -> str:
     """Verification result as markdown, e.g. for a GitHub Actions job summary."""
     status = "PASS" if report.ok else "FAIL"
     rows = [
-        f"### modelseal verify {_code(root)}: **{status}**",
+        f"### modeloath verify {_code(root)}: **{status}**",
         "",
         "| Check | Result |",
         "|---|---|",
@@ -255,7 +255,7 @@ def render_markdown(root: Path, report: VerifyReport) -> str:
 
 def cmd_verify(args: argparse.Namespace) -> int:
     root = Path(args.directory)
-    envelope = read_envelope(args.manifest or root / MANIFEST_NAME)
+    envelope = read_envelope(args.manifest or default_manifest_path(root))
     report = verify_directory(root, envelope, _trust(args), _load_hmac(args.hmac_key))
 
     if args.json:
@@ -289,14 +289,14 @@ def _print_event(event: Event) -> None:
 def cmd_watch(args: argparse.Namespace) -> int:
     command = args.cmd
     if args.interval <= 0:
-        raise ModelSealError("--interval must be positive")
+        raise ModelOathError("--interval must be positive")
     if bool(args.ledger) != bool(args.run_key):
-        raise ModelSealError("--ledger and --run-key must be used together")
+        raise ModelOathError("--ledger and --run-key must be used together")
     if not command and args.duration is None and args.kill_on_change:
-        raise ModelSealError("--kill-on-change needs a command to kill")
+        raise ModelOathError("--kill-on-change needs a command to kill")
 
     root = Path(args.directory)
-    envelope = read_envelope(args.manifest or root / MANIFEST_NAME)
+    envelope = read_envelope(args.manifest or default_manifest_path(root))
     public_key = _trust(args)
     hmac_key = _load_hmac(args.hmac_key)
     run_key = load_private_key(args.run_key, _passphrase()) if args.run_key else None
@@ -400,10 +400,10 @@ def cmd_ledger_verify(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="modelseal",
+        prog="modeloath",
         description="Seal and verify the integrity and authenticity of AI datasets and models.",
     )
-    parser.add_argument("--version", action="version", version=f"modelseal {__version__}")
+    parser.add_argument("--version", action="version", version=f"modeloath {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     def add_sigstore_instance(p: argparse.ArgumentParser) -> None:
@@ -428,7 +428,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("keygen", help="create an Ed25519 signing key pair")
     p.add_argument("--out-dir", default="keys")
-    p.add_argument("--name", default="modelseal")
+    p.add_argument("--name", default="modeloath")
     p.set_defaults(func=cmd_keygen)
 
     p = sub.add_parser("hmac-keygen", help="create a secret HMAC key for sensitive files")
@@ -442,7 +442,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--sigstore",
         action="store_true",
         help="sign keylessly with Sigstore: your OIDC identity instead of a key "
-        "(needs modelseal[sigstore]; the identity goes into a public log)",
+        "(needs modeloath[sigstore]; the identity goes into a public log)",
     )
     p.add_argument(
         "--no-browser",
@@ -491,8 +491,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="verify, then watch the files while a command runs",
         description="Verify DIRECTORY, then keep watching it while COMMAND runs "
         "(or for --duration seconds, or until Ctrl+C). Example: "
-        "modelseal watch data/ --pubkey a.pub -- python train.py",
-        usage="modelseal watch DIRECTORY (--pubkey PATH | --cert-identity ID --cert-oidc-issuer URL) [options] [-- COMMAND ...]",
+        "modeloath watch data/ --pubkey a.pub -- python train.py",
+        usage="modeloath watch DIRECTORY (--pubkey PATH | --cert-identity ID --cert-oidc-issuer URL) [options] [-- COMMAND ...]",
     )
     add_verify_args(p)
     p.add_argument("--interval", type=float, default=2.0, metavar="SECONDS", help="poll interval (default 2)")
@@ -520,7 +520,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    # `modelseal watch DIR [options] -- COMMAND...`: everything after the first
+    # `modeloath watch DIR [options] -- COMMAND...`: everything after the first
     # "--" belongs to the command, so split it off before argparse sees it.
     command: list[str] = []
     if argv[:1] == ["watch"] and "--" in argv:
@@ -531,7 +531,7 @@ def main(argv: list[str] | None = None) -> int:
         args.cmd = command
     try:
         return args.func(args)
-    except ModelSealError as exc:
+    except ModelOathError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE
 

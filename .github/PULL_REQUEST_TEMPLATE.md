@@ -9,5 +9,5 @@
 ## Checklist
 
 - [ ] `ruff check .` and `pytest` pass locally
-- [ ] Docs updated (README, and docs/THREAT_MODEL.md if what modelseal protects against changed)
+- [ ] Docs updated (README, and docs/THREAT_MODEL.md if what modeloath protects against changed)
 - [ ] Line added under `Unreleased` in CHANGELOG.md

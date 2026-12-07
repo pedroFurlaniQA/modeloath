@@ -105,6 +105,8 @@ def generate_hmac_key() -> bytes:
 
 def hmac_key_id(key: bytes) -> str:
     """Public fingerprint of a secret HMAC key: tells keys apart without revealing them."""
+    # Frozen domain tag from before the project was renamed (modelseal -> modeloath):
+    # changing it would make every existing hmac_key_id look like a different key.
     return hmac.new(key, b"modelseal/hmac-key-id", hashlib.sha256).hexdigest()[:16]
 
 

@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 200" width="1200" height="200" role="img" aria-labelledby="t">
-  <title id="t">modelseal: seal your models and datasets, verify every byte you load</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1330 200" width="1330" height="200" role="img" aria-labelledby="t">
+  <title id="t">modeloath: every model takes an oath; verify every byte</title>
   <defs>
     <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#10b981"/>
@@ -18,11 +18,11 @@
   </g>
   <g transform="translate(210,26) scale(1.25)" fill="none" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
     <path d="M0,100 V72 A12,12 0 0 1 24,72 V100 M24,72 A12,12 0 0 1 48,72 V100 M106,80 A20,20 0 1 1 66,80 A20,20 0 1 1 106,80 M164,80 A20,20 0 1 1 124,80 A20,20 0 1 1 164,80 M164,36 V100 M182,80 H222 A20,20 0 1 0 216.14,94.14 M240,36 V100" stroke="#e6edf3"/>
-    <path d="M288,60 H270 A10,10 0 0 0 270,80 H276 A10,10 0 0 1 276,100 H258 M306,80 H346 A20,20 0 1 0 340.14,94.14 M404,80 A20,20 0 1 1 364,80 A20,20 0 1 1 404,80 M404,60 V100 M422,36 V100" stroke="url(#w)"/>
+    <path d="M298,80 A20,20 0 1 1 258,80 A20,20 0 1 1 298,80 M356,80 A20,20 0 1 1 316,80 A20,20 0 1 1 356,80 M356,60 V100 M382,40 V88 A12,12 0 0 0 394,100 H400 M374,60 H398 M418,36 V100 M418,80 A20,20 0 0 1 458,80 V100" stroke="url(#w)"/>
   </g>
-  <line x1="783" y1="58" x2="783" y2="142" stroke="#8b949e" stroke-opacity="0.45" stroke-width="2"/>
+  <line x1="822" y1="58" x2="822" y2="142" stroke="#8b949e" stroke-opacity="0.45" stroke-width="2"/>
   <g font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="30">
-    <text x="810" y="88" fill="#8b949e">Seal your AI models.</text>
-    <text x="810" y="134" fill="#e6edf3">Verify <tspan fill="#34d399" font-weight="700">every byte</tspan>.</text>
+    <text x="850" y="88" fill="#8b949e">Every model takes an oath.</text>
+    <text x="850" y="134" fill="#e6edf3">Verify <tspan fill="#34d399" font-weight="700">every byte</tspan>.</text>
   </g>
 </svg>

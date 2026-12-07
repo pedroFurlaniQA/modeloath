@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/pedroFurlaniQA/modelseal/main/docs/assets/logo-dark.svg">
-    <img alt="modelseal: Seal your AI models. Verify every byte." src="https://raw.githubusercontent.com/pedroFurlaniQA/modelseal/main/docs/assets/logo-light.svg" width="760">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/logo-dark.svg">
+    <img alt="modeloath: Every model takes an oath. Verify every byte." src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/logo-light.svg" width="760">
   </picture>
 </p>
 
@@ -19,13 +19,13 @@
 <!-- languages:end -->
 
 <p align="center">
-  <a href="https://github.com/pedroFurlaniQA/modelseal/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/pedroFurlaniQA/modelseal?style=flat&logo=github&label=stars"></a>
-  <a href="https://pypi.org/project/modelseal/"><img alt="PyPI" src="https://img.shields.io/pypi/v/modelseal?logo=pypi&logoColor=white&label=pypi"></a>
-  <a href="https://pepy.tech/projects/modelseal"><img alt="Downloads" src="https://img.shields.io/pepy/dt/modelseal?label=downloads"></a>
-  <a href="https://github.com/pedroFurlaniQA/modelseal/actions/workflows/ci.yml"><img alt="Test suite" src="https://img.shields.io/github/actions/workflow/status/pedroFurlaniQA/modelseal/ci.yml?branch=main&logo=githubactions&logoColor=white&label=test%20suite"></a>
-  <a href="https://pypi.org/project/modelseal/"><img alt="Python versions" src="https://img.shields.io/pypi/pyversions/modelseal?logo=python&logoColor=white"></a>
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/pedroFurlaniQA/modelseal?label=license"></a>
-  <a href="https://github.com/pedroFurlaniQA/modelseal/releases"><img alt="Releases signed with Sigstore" src="https://img.shields.io/badge/releases-signed%20with%20Sigstore-7d4cdb?logo=sigstore&logoColor=white"></a>
+  <a href="https://github.com/pedroFurlaniQA/modeloath/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/pedroFurlaniQA/modeloath?style=flat&logo=github&label=stars"></a>
+  <a href="https://pypi.org/project/modeloath/"><img alt="PyPI" src="https://img.shields.io/pypi/v/modeloath?logo=pypi&logoColor=white&label=pypi"></a>
+  <a href="https://pepy.tech/projects/modeloath"><img alt="Downloads" src="https://img.shields.io/pepy/dt/modeloath?label=downloads"></a>
+  <a href="https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml"><img alt="Test suite" src="https://img.shields.io/github/actions/workflow/status/pedroFurlaniQA/modeloath/ci.yml?branch=main&logo=githubactions&logoColor=white&label=test%20suite"></a>
+  <a href="https://pypi.org/project/modeloath/"><img alt="Python versions" src="https://img.shields.io/pypi/pyversions/modeloath?logo=python&logoColor=white"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/pedroFurlaniQA/modeloath?label=license"></a>
+  <a href="https://github.com/pedroFurlaniQA/modeloath/releases"><img alt="Releases signed with Sigstore" src="https://img.shields.io/badge/releases-signed%20with%20Sigstore-7d4cdb?logo=sigstore&logoColor=white"></a>
   <a href="https://github.com/astral-sh/ruff"><img alt="Ruff" src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json"></a>
 </p>
 
@@ -39,19 +39,21 @@
 </p>
 
 <p align="center">
-  <img alt="Terminalaufzeichnung: modelseal erkennt einen bösartigen Checkpoint, versiegelt ein Release, benennt den einen manipulierten Tensor, blockiert den pytest-Lauf, und die projekteigene Test-Suite läuft erfolgreich durch" src="https://raw.githubusercontent.com/pedroFurlaniQA/modelseal/main/docs/assets/demo.gif" width="860">
+  <img alt="Terminalaufzeichnung: modeloath erkennt einen bösartigen Checkpoint, versiegelt ein Release, benennt den einen manipulierten Tensor, blockiert den pytest-Lauf, und die projekteigene Test-Suite läuft erfolgreich durch" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/demo.gif" width="860">
 </p>
 <p align="center">
   <i>Live aufgezeichnet, nicht nachgestellt: <a href="scripts/record_demo.py">scripts/record_demo.py</a> führt jeden Befehl aus und gibt wieder, was er ausgegeben hat.
-  Ein einziges gekipptes Byte in einem Modell mit 147 Tensoren, und modelseal nennt die exakte Schicht · <a href="docs/assets/demo.mp4">MP4</a></i>
+  Ein einziges gekipptes Byte in einem Modell mit 147 Tensoren, und modeloath nennt die exakte Schicht · <a href="docs/assets/demo.mp4">MP4</a></i>
 </p>
 
 > Dies ist eine Übersetzung des [English README](README.md). Bei Abweichungen gilt die englische Version.
 ---
 
+> **oath** /oʊθ/ *(englisch: Eid)*: ein feierliches, bindendes Versprechen. Jedes von modeloath versiegelte Modell trägt eines: eine signierte Erklärung, welche Bytes genau freigegeben wurden, die jeder prüfen kann.
+
 **Weisen Sie nach, dass Modell und Datensatz auf einem Rechner exakt die freigegebenen sind und dass beim Laden nichts davon Code ausführt.**
 
-`modelseal` versiegelt ein Verzeichnis mit KI-Artefakten (Gewichte, Checkpoints, Datensätze) in einem signierten Manifest und verifiziert es überall: auf einem Testrechner, in der CI oder vor einem Trainings- oder Evaluierungslauf. Es beantwortet drei Fragen:
+`modeloath` versiegelt ein Verzeichnis mit KI-Artefakten (Gewichte, Checkpoints, Datensätze) in einem signierten Manifest und verifiziert es überall: auf einem Testrechner, in der CI oder vor einem Trainings- oder Evaluierungslauf. Es beantwortet drei Fragen:
 
 | Frage | Wie |
 |---|---|
@@ -69,18 +71,18 @@
 
 | Behauptung | Beleg |
 |---|---|
-| Läuft unter Linux, macOS und Windows | Die [CI](https://github.com/pedroFurlaniQA/modelseal/actions/workflows/ci.yml) führt bei jedem Push die Test-Suite auf allen drei Systemen aus, mit Python 3.10 und 3.12 |
+| Läuft unter Linux, macOS und Windows | Die [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) führt bei jedem Push die Test-Suite auf allen drei Systemen aus, mit Python 3.10 und 3.12 |
 | Erkennt, was es zu erkennen verspricht | 200+ Tests: NIST-SHA-256-Vektoren, eigenschaftsbasierte Bit-Flips, bösartige Pickles, gefälschte Signaturen, Ledger-Umschreibungen ([Details](#tests)) |
 | Die GitHub Action schlägt bei Manipulation tatsächlich fehl | Die CI vergiftet eine Antwort im [Demo-Eval-Set](examples/demo-release) und verlangt, dass die Action fehlschlägt |
 | Schlüsselloses Signieren funktioniert gegen das echte Sigstore | Ein CI-Job versiegelt bei jedem Push mit seiner eigenen OIDC-Identität und verlangt anschließend, dass eine falsche Identität und eine manipulierte Datei abgelehnt werden |
-| modelseal vertraut seinem eigenen Siegel | Jedes Release wird in der CI von modelseal versiegelt; [überprüfen Sie es selbst](#ein-modelseal-release-verifizieren) |
+| modeloath vertraut seinem eigenen Siegel | Jedes Release wird in der CI von modeloath versiegelt; [überprüfen Sie es selbst](#ein-modeloath-release-verifizieren) |
 | Die Demo oben ist echt | [scripts/record_demo.py](scripts/record_demo.py) zeichnet sie aus Live-Befehlen auf; führen Sie es aus und vergleichen Sie |
 
 ## Installation
 
 ```bash
-pip install modelseal                # core: Ed25519 keys, scanning, pytest plugin
-pip install "modelseal[sigstore]"    # + keyless signing with Sigstore
+pip install modeloath                # core: Ed25519 keys, scanning, pytest plugin
+pip install "modeloath[sigstore]"    # + keyless signing with Sigstore
 ```
 
 Python 3.10+ unter Linux, macOS und Windows. Die einzige erforderliche Abhängigkeit ist `cryptography`.
@@ -88,14 +90,14 @@ Python 3.10+ unter Linux, macOS und Windows. Die einzige erforderliche Abhängig
 ## Schnellstart
 
 ```bash
-# 1. Create a signing key pair (encrypt it by setting MODELSEAL_KEY_PASSPHRASE)
-modelseal keygen --out-dir keys
+# 1. Create a signing key pair (encrypt it by setting MODELOATH_KEY_PASSPHRASE)
+modeloath keygen --out-dir keys
 
 # 2. Approver: hash, scan and sign a model release
-modelseal seal ./release --key keys/modelseal.key
+modeloath seal ./release --key keys/modeloath.key
 
 # 3. Test machine / CI: verify before using the files
-modelseal verify ./release --pubkey keys/modelseal.pub
+modeloath verify ./release --pubkey keys/modeloath.pub
 ```
 
 ```
@@ -110,7 +112,7 @@ RESULT: FAIL
 Ein heruntergeladenes Modell scannen, ohne etwas zu signieren:
 
 ```bash
-modelseal scan ./downloaded-model
+modeloath scan ./downloaded-model
 ```
 
 ```
@@ -144,9 +146,9 @@ Für andere Dateien über 4 MiB (`--chunk-mib` zum Ändern, `0` deaktiviert beid
 Ein einfacher SHA-256-Hash einer kleinen, vorhersagbaren Datei, etwa einer einzelnen Kunden-ID, lässt sich umkehren, indem man jeden Kandidaten hasht. Markieren Sie solche Dateien als sensibel, und sie erhalten stattdessen einen **HMAC-SHA256 unter einem geheimen Schlüssel**:
 
 ```bash
-modelseal hmac-keygen keys/pii.hmac
-modelseal seal ./release --key keys/approver.key --sensitive "pii/*" --hmac-key keys/pii.hmac
-modelseal verify ./release --pubkey keys/approver.pub --hmac-key keys/pii.hmac
+modeloath hmac-keygen keys/pii.hmac
+modeloath seal ./release --key keys/approver.key --sensitive "pii/*" --hmac-key keys/pii.hmac
+modeloath verify ./release --pubkey keys/approver.pub --hmac-key keys/pii.hmac
 ```
 
 Das Manifest speichert nur den HMAC und einen öffentlichen Fingerabdruck des Schlüssels (`hmac_key_id`). Ein Verifizierer mit dem falschen Schlüssel erfährt das also, statt jede Datei als geändert zu sehen. Sensible Dateien werden nie chunkweise gehasht, da einfache Hashes pro Chunk preisgeben würden, was der HMAC schützt. [Ein Test](tests/test_hmac.py) zeigt den Angriff: Durch Aufzählung lässt sich eine CPF aus ihrem SHA-256 rekonstruieren, aber nicht aus ihrem HMAC.
@@ -156,21 +158,21 @@ Das Manifest speichert nur den HMAC und einen öffentlichen Fingerabdruck des Sc
 Ein langlebiger privater Schlüssel ist das schwächste Glied jedes Signatur-Setups: Er kann durchsickern, muss rotiert werden, und jeder Verifizierer braucht eine Kopie der öffentlichen Hälfte. Mit `--sigstore` gibt es überhaupt keinen Schlüssel:
 
 ```bash
-pip install "modelseal[sigstore]"
+pip install "modeloath[sigstore]"
 
 # In GitHub Actions (permissions: id-token: write) the workflow's own identity is used.
 # On a laptop, a browser login (Google, GitHub or Microsoft) proves who you are.
-modelseal seal ./release --sigstore
+modeloath seal ./release --sigstore
 
 # Trust an identity instead of a key file
-modelseal verify ./release \
+modeloath verify ./release \
   --cert-identity https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main \
   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 So funktioniert es: Die Zertifizierungsstelle von Sigstore (Fulcio) stellt ein etwa zehn Minuten gültiges Zertifikat aus, das ein frisches Schlüsselpaar an die OIDC-Identität bindet; das Manifest wird damit signiert, und die Signatur wird im öffentlichen Transparenzlog von Sigstore (Rekor) festgehalten. Der Manifest-Umschlag enthält das gesamte Bundle. `verify` prüft die Zertifikatskette, den Inklusionsnachweis im Log und die Signatur und verlangt dann, dass Identität und Aussteller des Zertifikats exakt den angegebenen entsprechen.
 
-Aus „Wer hat dieses Modell freigegeben?“ wird so „der Release-Workflow auf `main` von `acme/models`“, was sich auditieren lässt, statt „wer auch immer `approver.key` hatte“. Das Ledger (`modelseal ledger verify`) akzeptiert dieselben `--cert-identity`-Optionen, ebenso `watch` und das pytest-Plugin (`--modelseal-cert-identity`, `--modelseal-cert-oidc-issuer`).
+Aus „Wer hat dieses Modell freigegeben?“ wird so „der Release-Workflow auf `main` von `acme/models`“, was sich auditieren lässt, statt „wer auch immer `approver.key` hatte“. Das Ledger (`modeloath ledger verify`) akzeptiert dieselben `--cert-identity`-Optionen, ebenso `watch` und das pytest-Plugin (`--modeloath-cert-identity`, `--modeloath-cert-oidc-issuer`).
 
 > **Datenschutz:** Die Identität des Signierenden (bei einer Person eine E-Mail-Adresse) wird in ein **öffentliches** Log geschrieben. Signieren Sie aus einem CI-Workflow oder mit einem Teamkonto, falls das eine Rolle spielt.
 
@@ -179,7 +181,7 @@ Aus „Wer hat dieses Modell freigegeben?“ wird so „der Release-Workflow auf
 `verify` prüft einen einzelnen Zeitpunkt. Ein Trainingslauf dauert Stunden, und ein Datensatz, der auf halber Strecke ausgetauscht und wieder zurückgesetzt wird, würde eine Prüfung davor und danach bestehen. `watch` verifiziert und überwacht dann weiter, während ein Befehl läuft:
 
 ```bash
-modelseal watch data/ --pubkey keys/approver.pub --kill-on-change \
+modeloath watch data/ --pubkey keys/approver.pub --kill-on-change \
     --ledger evidence/runs.jsonl --run-key keys/runner.key -- python train.py
 ```
 
@@ -191,7 +193,7 @@ command was terminated because the artifacts changed
 RESULT: FAIL (1 file(s) deviated during the run: data/train-00003.parquet)
 ```
 
-Eine Datei, die auch nur einmal abgewichen ist, lässt den Lauf fehlgeschlagen, selbst nachdem sie wiederhergestellt wurde. `--kill-on-change` beendet den Job bei der ersten Abweichung; ohne diese Option läuft der Job zu Ende, und modelseal gibt `1` zurück. Andernfalls gibt modelseal den Exit-Code des Befehls selbst zurück. Mit `--ledger` wird jedes Ereignis in einen signierten Laufbericht aufgenommen.
+Eine Datei, die auch nur einmal abgewichen ist, lässt den Lauf fehlgeschlagen, selbst nachdem sie wiederhergestellt wurde. `--kill-on-change` beendet den Job bei der ersten Abweichung; ohne diese Option läuft der Job zu Ende, und modeloath gibt `1` zurück. Andernfalls gibt modeloath den Exit-Code des Befehls selbst zurück. Mit `--ledger` wird jedes Ereignis in einen signierten Laufbericht aufgenommen.
 
 Es fragt Größe und Änderungszeit per Polling ab und hasht nur neu, was berührt wurde: keine zusätzlichen Abhängigkeiten, und es funktioniert auch auf Netzwerk-Dateisystemen, auf denen Änderungsbenachrichtigungen unzuverlässig sind. Die Grenzen stehen im [Bedrohungsmodell](docs/THREAT_MODEL.md).
 
@@ -208,34 +210,34 @@ Es fragt Größe und Änderungszeit per Polling ab und hasht nur neu, was berüh
 
 ## Testläufe absichern (pytest-Plugin)
 
-Mit der Installation von modelseal wird ein pytest-Plugin registriert. Es tut nichts, bis Sie es auf ein versiegeltes Verzeichnis verweisen:
+Mit der Installation von modeloath wird ein pytest-Plugin registriert. Es tut nichts, bis Sie es auf ein versiegeltes Verzeichnis verweisen:
 
 ```bash
-pytest --modelseal-verify release/ --modelseal-pubkey keys/approver.pub \
-       --modelseal-ledger evidence/runs.jsonl --modelseal-run-key keys/runner.key
+pytest --modeloath-verify release/ --modeloath-pubkey keys/approver.pub \
+       --modeloath-ledger evidence/runs.jsonl --modeloath-run-key keys/runner.key
 ```
 
-1. **Bevor ein Test läuft**, wird jedes `--modelseal-verify`-Verzeichnis geprüft. Schlägt eines fehl, bricht pytest ab, und es läuft kein Test.
+1. **Bevor ein Test läuft**, wird jedes `--modeloath-verify`-Verzeichnis geprüft. Schlägt eines fehl, bricht pytest ab, und es läuft kein Test.
 2. **Nach dem Lauf** werden die Verzeichnisse erneut verifiziert. Eine Datei, die sich *während der Tests* geändert hat, lässt die Sitzung fehlschlagen, auch wenn jeder Test bestanden hat.
-3. **Mit `--modelseal-ledger`** wird ein signierter Laufbericht an ein Nachweisprotokoll angehängt, auch bei verweigerten Läufen.
+3. **Mit `--modeloath-ledger`** wird ein signierter Laufbericht an ein Nachweisprotokoll angehängt, auch bei verweigerten Läufen.
 
 ```
-modelseal: release verified (5 files, merkle 9f2c41d07a3b88e1..., signed by 3faabdb9829d15df)
+modeloath: release verified (5 files, merkle 9f2c41d07a3b88e1..., signed by 3faabdb9829d15df)
 ...
-==================================== modelseal ====================================
+==================================== modeloath ====================================
 release: unchanged during the run
 run report #12 (completed) appended to evidence/runs.jsonl
 ```
 
-Dieselben Einstellungen funktionieren über `pytest.ini` (`modelseal_verify`, `modelseal_pubkey`, `modelseal_ledger`, `modelseal_run_key`). Eine Fixture `modelseal_manifests` stellt den Tests die verifizierten Manifeste bereit, sodass Ergebnisse genau angeben können, auf welchen Artefakten sie liefen.
+Dieselben Einstellungen funktionieren über `pytest.ini` (`modeloath_verify`, `modeloath_pubkey`, `modeloath_ledger`, `modeloath_run_key`). Eine Fixture `modeloath_manifests` stellt den Tests die verifizierten Manifeste bereit, sodass Ergebnisse genau angeben können, auf welchen Artefakten sie liefen.
 
 ## Nachweisprotokoll
 
 Jeder Laufbericht hält die Artefakte fest (Manifest-Hash, Merkle-Wurzel, Signierender), ob sie vor und nach dem Lauf verifiziert wurden, die Testzahlen, den Rechner und die Zeit. Er wird mit dem **Schlüssel des Runners** signiert (getrennt von dem des Freigebenden) und enthält den Hash des vorherigen Eintrags, sodass das Ledger eine Hash-Kette ist:
 
 ```bash
-modelseal ledger verify evidence/runs.jsonl --pubkey keys/runner.pub
-modelseal ledger verify evidence/runs.jsonl --pubkey keys/runner.pub --expect-head <hash>
+modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub
+modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub --expect-head <hash>
 ```
 
 Das Bearbeiten, Löschen oder Umordnen eines beliebigen früheren Eintrags bricht die Kette ab dieser Stelle. Auch das erneute Signieren eines bearbeiteten Eintrags hilft nicht: Der *nächste* Eintrag verweist weiterhin auf das Original. Wenn zusätzlich alle späteren Einträge umgeschrieben oder die neuesten entfernt werden, lässt sich das nur anhand eines Head-Hashs erkennen, der außerhalb der Reichweite des Runners gespeichert ist (`--expect-head`).
@@ -243,13 +245,13 @@ Das Bearbeiten, Löschen oder Umordnen eines beliebigen früheren Eintrags brich
 ## GitHub Action
 
 ```yaml
-- uses: pedroFurlaniQA/modelseal@v1
+- uses: pedroFurlaniQA/modeloath@v1
   with:
     directory: models/release
     pubkey: keys/approver.pub
 
 # or, for a release sealed keylessly by a workflow:
-- uses: pedroFurlaniQA/modelseal@v1
+- uses: pedroFurlaniQA/modeloath@v1
   with:
     directory: models/release
     cert-identity: https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main
@@ -265,7 +267,7 @@ Dieses Repository verwendet es selbst: Die [CI](.github/workflows/ci.yml) verifi
 ```
 approver                          test machine / CI
 --------                          -----------------
-modelseal seal ./release               modelseal verify ./release --pubkey modelseal.pub
+modeloath seal ./release               modeloath verify ./release --pubkey modeloath.pub
   for each file:                    1. check the signature: Ed25519 against the trusted
                                        key, or Sigstore bundle against the trusted identity
     sha256 (streamed) + tensor or   2. validate every path (no "..", no absolute paths)
@@ -276,7 +278,7 @@ modelseal seal ./release               modelseal verify ./release --pubkey model
   refuse if a file is dangerous        (exact tensors, or chunk byte ranges)
   sign canonical JSON (Ed25519      6. show findings recorded at seal time
     or Sigstore keyless)
-  -> modelseal.manifest.json
+  -> modeloath.manifest.json
 ```
 
 Erwähnenswerte Designentscheidungen:
@@ -285,9 +287,9 @@ Erwähnenswerte Designentscheidungen:
 - **Ausschlüsse sind signiert.** `--exclude`-Muster werden im signierten Manifest gespeichert. Der Verifizierer akzeptiert nie Ausschlüsse von der Kommandozeile, sodass niemand beim Verifizieren eine untergeschobene Datei verstecken kann.
 - **Keine Symlinks, kein Traversal.** Symlinks und Junctions werden abgelehnt, und Manifest-Pfade werden selbst bei gültiger Signatur validiert.
 - **Der Pickle-Scanner unpickelt nie.** Er läuft mit `pickletools` über die Opcodes, löst `GLOBAL`, `STACK_GLOBAL` und memoisierte Strings auf und verarbeitet PyTorch-Zip-Checkpoints sowie ältere, direkt aneinandergereihte Pickles. Bekannte ML-Callables (`torch._utils._rebuild_tensor_v2`, `collections.OrderedDict`, ...) sind erlaubt; `os`, `subprocess`, `builtins.eval` usw. werden als gefährlich markiert; alles andere ergibt eine Warnung.
-- **Geheimnisse bleiben aus argv heraus.** Die Passphrase des Schlüssels stammt aus `MODELSEAL_KEY_PASSPHRASE`, nie aus einem Flag, das in der Shell-Historie landen würde.
+- **Geheimnisse bleiben aus argv heraus.** Die Passphrase des Schlüssels stammt aus `MODELOATH_KEY_PASSPHRASE`, nie aus einem Flag, das in der Shell-Historie landen würde.
 
-Was `modelseal` abdeckt und was nicht, steht in [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
+Was `modeloath` abdeckt und was nicht, steht in [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
 
 ## Tests
 
@@ -311,12 +313,12 @@ Die Test-Suite (200+ Tests) deckt ab:
 - **Repository-Dateien:** Der CI-Workflow und die Action müssen sich als YAML parsen lassen, der schlüssellose Job muss ein OIDC-Token erhalten können, und keine Action-Eingabe darf innerhalb eines Shell-Skripts expandiert werden.
 - **Watch-Modus:** geänderte, gleich große geänderte, hinzugefügte, entfernte, nur berührte aber unveränderte sowie geänderte und dann wiederhergestellte Dateien; ein echter Kindprozess, der mitten im Lauf einen Datensatz bearbeitet, `--kill-on-change`, Weitergabe des Exit-Codes und ein Befehl, der nie startet, weil das Siegel gebrochen ist.
 
-## Ein modelseal-Release verifizieren
+## Ein modeloath-Release verifizieren
 
-modelseal versiegelt seine eigenen Releases. Der [Release-Workflow](.github/workflows/release.yml) baut das Wheel und das sdist, versiegelt sie schlüssellos mit seiner eigenen GitHub-Identität, verifiziert sie und hängt `modelseal-release.manifest.json` an das GitHub-Release an. So prüfen Sie Dateien, die Sie nach `dist/` heruntergeladen haben:
+modeloath versiegelt seine eigenen Releases. Der [Release-Workflow](.github/workflows/release.yml) baut das Wheel und das sdist, versiegelt sie schlüssellos mit seiner eigenen GitHub-Identität, verifiziert sie und hängt `modeloath-release.manifest.json` an das GitHub-Release an. So prüfen Sie Dateien, die Sie nach `dist/` heruntergeladen haben:
 
 ```bash
-modelseal verify dist --manifest modelseal-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modelseal/.github/workflows/release.yml@refs/tags/v0.2.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.3.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## Roadmap
