@@ -1,17 +1,32 @@
-<h1 align="center">modelseal</h1>
-
 <p align="center">
-  <b>Tamper-evident seals for AI models and datasets.</b><br>
-  Sign once, verify every byte before training, testing or serving.
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/pedroFurlaniQA/modelseal/main/docs/assets/logo-dark.svg">
+    <img alt="modelseal: Seal your AI models. Verify every byte." src="https://raw.githubusercontent.com/pedroFurlaniQA/modelseal/main/docs/assets/logo-light.svg" width="760">
+  </picture>
 </p>
 
+<!-- languages:start -->
 <p align="center">
-  <a href="https://github.com/pedroFurlaniQA/modelseal/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/pedroFurlaniQA/modelseal/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://pypi.org/project/modelseal/"><img alt="PyPI" src="https://img.shields.io/pypi/v/modelseal"></a>
-  <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-blue">
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green"></a>
-  <img alt="Signed with Sigstore" src="https://img.shields.io/badge/releases-signed%20with%20Sigstore-7d4cdb">
-  <a href="https://github.com/astral-sh/ruff"><img alt="Ruff" src="https://img.shields.io/badge/lint-ruff-261230"></a>
+  <b>English</b> |
+  <a href="README.pt-BR.md">Português</a> |
+  <a href="README.es.md">Español</a> |
+  <a href="README.fr.md">Français</a> |
+  <a href="README.de.md">Deutsch</a> |
+  <a href="README.zh-CN.md">简体中文</a> |
+  <a href="README.ja.md">日本語</a> |
+  <a href="README.ko.md">한국어</a>
+</p>
+<!-- languages:end -->
+
+<p align="center">
+  <a href="https://github.com/pedroFurlaniQA/modelseal/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/pedroFurlaniQA/modelseal?style=flat&logo=github&label=stars"></a>
+  <a href="https://pypi.org/project/modelseal/"><img alt="PyPI" src="https://img.shields.io/pypi/v/modelseal?logo=pypi&logoColor=white&label=pypi"></a>
+  <a href="https://pepy.tech/projects/modelseal"><img alt="Downloads" src="https://img.shields.io/pepy/dt/modelseal?label=downloads"></a>
+  <a href="https://github.com/pedroFurlaniQA/modelseal/actions/workflows/ci.yml"><img alt="Test suite" src="https://img.shields.io/github/actions/workflow/status/pedroFurlaniQA/modelseal/ci.yml?branch=main&logo=githubactions&logoColor=white&label=test%20suite"></a>
+  <a href="https://pypi.org/project/modelseal/"><img alt="Python versions" src="https://img.shields.io/pypi/pyversions/modelseal?logo=python&logoColor=white"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/pedroFurlaniQA/modelseal?label=license"></a>
+  <a href="https://github.com/pedroFurlaniQA/modelseal/releases"><img alt="Releases signed with Sigstore" src="https://img.shields.io/badge/releases-signed%20with%20Sigstore-7d4cdb?logo=sigstore&logoColor=white"></a>
+  <a href="https://github.com/astral-sh/ruff"><img alt="Ruff" src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json"></a>
 </p>
 
 <p align="center">
@@ -21,6 +36,14 @@
   <a href="#gate-your-test-runs-pytest-plugin">pytest plugin</a> ·
   <a href="#github-action">GitHub Action</a> ·
   <a href="docs/THREAT_MODEL.md">Threat model</a>
+</p>
+
+<p align="center">
+  <img alt="Terminal recording: modelseal flags a malicious checkpoint, seals a release, names the one tensor that was edited, blocks the pytest run, and the project's own suite passes" src="https://raw.githubusercontent.com/pedroFurlaniQA/modelseal/main/docs/assets/demo.gif" width="860">
+</p>
+<p align="center">
+  <i>Recorded live, not mocked up: <a href="scripts/record_demo.py">scripts/record_demo.py</a> runs every command and renders what it printed.
+  One flipped byte in a 147-tensor model, and modelseal names the exact layer · <a href="docs/assets/demo.mp4">MP4</a></i>
 </p>
 
 ---
@@ -40,6 +63,17 @@
 - **Reproducible evaluations.** An eval score is only meaningful if you can prove which dataset and which weights produced it. A silently edited `eval.jsonl` or a swapped checkpoint invalidates the result.
 - **Model supply chain.** Pickle-based checkpoints (`.pt`, `.pkl`, `.ckpt`, `.bin`) can execute arbitrary code on `torch.load`. Downloaded models need checking before anyone loads them.
 - **Sensitive data on test machines.** Teams need evidence that the data used in a test was the approved data, while the data itself never leaves the machine. Only digests are written to the manifest, and small sensitive files get a keyed HMAC so even their digest reveals nothing.
+
+### Proof, not promises
+
+| Claim | Evidence |
+|---|---|
+| Works on Linux, macOS and Windows | [CI](https://github.com/pedroFurlaniQA/modelseal/actions/workflows/ci.yml) runs the suite on all three, with Python 3.10 and 3.12, on every push |
+| Catches what it says it catches | 200+ tests: NIST SHA-256 vectors, property-based bit flips, malicious pickles, forged signatures, ledger rewrites ([details](#testing)) |
+| The GitHub Action really fails on tampering | CI poisons one answer in the [demo eval set](examples/demo-release) and requires the action to fail |
+| Keyless signing works against the real Sigstore | A CI job seals with its own OIDC identity on every push, then requires a wrong identity and a tampered file to be rejected |
+| modelseal trusts its own seal | Every release is sealed by modelseal in CI; [verify it yourself](#verify-a-modelseal-release) |
+| The demo above is real | [scripts/record_demo.py](scripts/record_demo.py) records it from live commands; run it and compare |
 
 ## Installation
 
@@ -261,7 +295,7 @@ pip install -e ".[dev,sigstore]"
 ruff check . && pytest
 ```
 
-The suite (190+ tests) covers:
+The suite (200+ tests) covers:
 
 - **NIST FIPS 180-2 SHA-256 vectors**, including the one-million-`a` message, streamed with chunk sizes that cross block boundaries.
 - **Tampering scenarios:** modified, same-size modified, added, removed and renamed files; an attacker who edits both a file and its manifest hash; untrusted keys; a forged key id; widened exclusions; path traversal inside a validly signed manifest.

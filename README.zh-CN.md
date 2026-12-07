@@ -1,0 +1,342 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/pedroFurlaniQA/modelseal/main/docs/assets/logo-dark.svg">
+    <img alt="modelseal: Seal your AI models. Verify every byte." src="https://raw.githubusercontent.com/pedroFurlaniQA/modelseal/main/docs/assets/logo-light.svg" width="760">
+  </picture>
+</p>
+
+<!-- languages:start -->
+<p align="center">
+  <a href="README.md">English</a> |
+  <a href="README.pt-BR.md">Português</a> |
+  <a href="README.es.md">Español</a> |
+  <a href="README.fr.md">Français</a> |
+  <a href="README.de.md">Deutsch</a> |
+  <b>简体中文</b> |
+  <a href="README.ja.md">日本語</a> |
+  <a href="README.ko.md">한국어</a>
+</p>
+<!-- languages:end -->
+
+<p align="center">
+  <a href="https://github.com/pedroFurlaniQA/modelseal/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/pedroFurlaniQA/modelseal?style=flat&logo=github&label=stars"></a>
+  <a href="https://pypi.org/project/modelseal/"><img alt="PyPI" src="https://img.shields.io/pypi/v/modelseal?logo=pypi&logoColor=white&label=pypi"></a>
+  <a href="https://pepy.tech/projects/modelseal"><img alt="Downloads" src="https://img.shields.io/pepy/dt/modelseal?label=downloads"></a>
+  <a href="https://github.com/pedroFurlaniQA/modelseal/actions/workflows/ci.yml"><img alt="Test suite" src="https://img.shields.io/github/actions/workflow/status/pedroFurlaniQA/modelseal/ci.yml?branch=main&logo=githubactions&logoColor=white&label=test%20suite"></a>
+  <a href="https://pypi.org/project/modelseal/"><img alt="Python versions" src="https://img.shields.io/pypi/pyversions/modelseal?logo=python&logoColor=white"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/pedroFurlaniQA/modelseal?label=license"></a>
+  <a href="https://github.com/pedroFurlaniQA/modelseal/releases"><img alt="Releases signed with Sigstore" src="https://img.shields.io/badge/releases-signed%20with%20Sigstore-7d4cdb?logo=sigstore&logoColor=white"></a>
+  <a href="https://github.com/astral-sh/ruff"><img alt="Ruff" src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json"></a>
+</p>
+
+<p align="center">
+  <a href="#安装">安装</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#sigstore-无密钥签名">无密钥签名</a> ·
+  <a href="#pytest-插件">pytest 插件</a> ·
+  <a href="#github-action">GitHub Action</a> ·
+  <a href="docs/THREAT_MODEL.md">威胁模型</a>
+</p>
+
+<p align="center">
+  <img alt="终端录屏：modelseal 标记出恶意检查点，对发布版本签名封存，指出被改动的那一个张量，拦截 pytest 运行，而项目自身的测试套件顺利通过" src="https://raw.githubusercontent.com/pedroFurlaniQA/modelseal/main/docs/assets/demo.gif" width="860">
+</p>
+<p align="center">
+  <i>真实录制，而非后期合成：<a href="scripts/record_demo.py">scripts/record_demo.py</a> 会实际执行每条命令，并渲染其输出。
+  在一个包含 147 个张量的模型里翻转一个字节，modelseal 就能指出具体是哪一层 · <a href="docs/assets/demo.mp4">MP4</a></i>
+</p>
+
+> 本文是[英文 README](README.md) 的译文；如与英文版有出入，以英文版为准。
+
+---
+
+**证明一台机器上的模型和数据集与当初批准的完全一致，并且加载它们时不会执行任何代码。**
+
+`modelseal` 会把一个存放 AI 制品（权重、检查点、数据集）的目录封存为带签名的清单，之后可以在任何地方验证：测试机器上、CI 中，或者训练、评估运行之前。它回答三个问题：
+
+| 问题 | 方法 |
+|---|---|
+| **完整性**：有没有字节被改动？ | 对每个文件做流式 SHA-256，并对整个集合计算 RFC 6962 Merkle 根 |
+| **真实性**：这些文件是谁批准的？ | 对规范化清单做 Ed25519 签名，或使用绑定到某个身份（个人或 CI 工作流）的 Sigstore 无密钥签名 |
+| **安全性**：加载这个文件会执行代码吗？ | 静态 pickle 操作码分析，加上 safetensors / GGUF / NumPy 格式检查，全程不会反序列化 pickle |
+
+### 为什么需要 modelseal
+
+- **可复现的评估。** 只有能证明分数是由哪个数据集、哪份权重得出的，评估分数才有意义。一个被悄悄改动的 `eval.jsonl`，或者被调包的检查点，都会让结果作废。
+- **模型供应链。** 基于 pickle 的检查点（`.pt`、`.pkl`、`.ckpt`、`.bin`）在 `torch.load` 时可以执行任意代码。下载的模型在加载之前必须先检查。
+- **测试机器上的敏感数据。** 团队需要证明测试用的是获批数据，同时数据本身不能离开这台机器。清单里只写入摘要，较小的敏感文件还会使用带密钥的 HMAC，连摘要也不会泄露任何信息。
+
+### 事实胜于雄辩
+
+| 声明 | 证据 |
+|---|---|
+| 可在 Linux、macOS 和 Windows 上运行 | [CI](https://github.com/pedroFurlaniQA/modelseal/actions/workflows/ci.yml) 在每次推送时，用 Python 3.10 和 3.12 在这三个平台上运行测试套件 |
+| 说能拦截的，确实能拦截 | 200 多个测试：NIST SHA-256 测试向量、基于属性的比特翻转测试、恶意 pickle、伪造签名、账本改写（[详情](#测试)） |
+| GitHub Action 真的会在发现篡改时失败 | CI 会在[演示评估集](examples/demo-release)中污染一条答案，并要求该 Action 必须失败 |
+| 无密钥签名可对接真实的 Sigstore | 每次推送时，CI 任务都会用自己的 OIDC 身份封存，然后要求错误的身份和被篡改的文件都被拒绝 |
+| modelseal 信任自己的封存 | 每个发布版本都由 CI 中的 modelseal 封存；[你可以自己验证](#验证-modelseal-发布版本) |
+| 上面的演示是真实的 | [scripts/record_demo.py](scripts/record_demo.py) 通过真实命令录制；你可以自己运行并对比 |
+
+## 安装
+
+```bash
+pip install modelseal                # core: Ed25519 keys, scanning, pytest plugin
+pip install "modelseal[sigstore]"    # + keyless signing with Sigstore
+```
+
+支持 Linux、macOS 和 Windows 上的 Python 3.10+。唯一的必需依赖是 `cryptography`。
+
+## 快速开始
+
+```bash
+# 1. 创建签名密钥对（设置 MODELSEAL_KEY_PASSPHRASE 可对私钥加密）
+modelseal keygen --out-dir keys
+
+# 2. 批准方：对模型发布版本做哈希、扫描并签名
+modelseal seal ./release --key keys/modelseal.key
+
+# 3. 测试机器 / CI：使用文件之前先验证
+modelseal verify ./release --pubkey keys/modelseal.pub
+```
+
+```
+verify release
+  signature : OK (signed by 3faabdb9829d15df)
+  integrity : FAIL (5 files checked)
+    modified : data/train.csv
+  findings  : 1 info
+RESULT: FAIL
+```
+
+无需签名，直接扫描下载的模型：
+
+```bash
+modelseal scan ./downloaded-model
+```
+
+```
+scan downloaded-model (3 files)
+  findings  : 1 dangerous, 1 info
+    [dangerous] pytorch_model.bin: archive/data.pkl: imports posix.system, which can run code or touch files/network when loaded
+```
+
+## 定位模型的改动位置
+
+每个 safetensors 文件除了整文件哈希之外，还会**逐张量**哈希（包含文件头），两者在同一次读取中完成。当某个张量发生变化时，`verify` 会准确指出哪些张量不同：
+
+```
+verify release
+  signature : OK (signed by 3faabdb9829d15df)
+  integrity : FAIL (3 files checked)
+    modified: model/model.safetensors (1 of 291 tensors changed: model.layers.17.mlp.down_proj.weight)
+RESULT: FAIL
+```
+
+这样，“检查点损坏了”就变成了“第 17 层的 MLP 权重被改动过”：可能是一份有问题的副本、磁盘上的比特翻转，或是有人故意修改了某一层。被重命名或被注入的张量会显示为 `(removed)` / `(new)`，被改动的文件头则显示为 `<header>`。
+
+大于 4 MiB 的其他文件（用 `--chunk-mib` 调整，设为 `0` 则两者都禁用）会改为按分块各做一次哈希，这样 `verify` 至少能告诉你哪些字节范围发生了变化：
+
+```
+    modified: data/shard-0003.parquet (2 of 96 chunks changed; bytes 37748736-46137344)
+```
+
+## 敏感文件与 HMAC
+
+对一个又小又容易猜到的文件（比如某个客户 ID）做普通 SHA-256，可以通过对所有候选值逐一哈希来反推出原文。把这类文件标记为敏感文件后，它们会改用**带密钥的 HMAC-SHA256**：
+
+```bash
+modelseal hmac-keygen keys/pii.hmac
+modelseal seal ./release --key keys/approver.key --sensitive "pii/*" --hmac-key keys/pii.hmac
+modelseal verify ./release --pubkey keys/approver.pub --hmac-key keys/pii.hmac
+```
+
+清单中只保存 HMAC 和密钥的公开指纹（`hmac_key_id`），因此使用错误密钥的验证方会被明确告知密钥不对，而不是看到所有文件都被修改。敏感文件永远不会做分块哈希，因为逐块的明文哈希会泄露 HMAC 想要保护的内容。[这个测试](tests/test_hmac.py)演示了攻击过程：通过枚举可以从 SHA-256 中还原出 CPF，却无法从 HMAC 中还原。
+
+## Sigstore 无密钥签名
+
+长期持有的私钥是所有签名方案中最薄弱的一环：它可能泄露，需要轮换，而且每个验证方都需要一份公钥。使用 `--sigstore` 时，完全不需要密钥：
+
+```bash
+pip install "modelseal[sigstore]"
+
+# 在 GitHub Actions 中（permissions: id-token: write）会使用工作流自身的身份。
+# 在笔记本电脑上，通过浏览器登录（Google、GitHub 或 Microsoft）来证明你的身份。
+modelseal seal ./release --sigstore
+
+# 信任某个身份，而不是某个密钥文件
+modelseal verify ./release \
+  --cert-identity https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main \
+  --cert-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+工作原理：Sigstore 的证书颁发机构（Fulcio）会签发一张有效期约十分钟的证书，把一对全新的密钥绑定到 OIDC 身份上；清单用这对密钥签名，签名则记录到 Sigstore 的公开透明日志（Rekor）中。清单信封里携带完整的 bundle。`verify` 会检查证书链、日志包含证明和签名，然后要求证书中的身份和颁发者必须与给定值完全一致。
+
+这样，“谁批准了这个模型？”的答案就变成了“`acme/models` 仓库 `main` 分支上的发布工作流”，这是可审计的，而不是“拿到 `approver.key` 的某个人”。账本（`modelseal ledger verify`）接受同样的 `--cert-identity` 选项，`watch` 和 pytest 插件也一样（`--modelseal-cert-identity`、`--modelseal-cert-oidc-issuer`）。
+
+> **隐私提示：** 签名者的身份（对个人而言就是电子邮件地址）会被写入**公开**日志。如果你在意这一点，请通过 CI 工作流或团队账号来签名。
+
+## 监控长时间运行
+
+`verify` 只检查某一个时刻。而一次训练可能持续数小时，如果数据集在中途被换掉又换回来，运行前后的检查都会通过。`watch` 会先做验证，然后在命令运行期间持续监控：
+
+```bash
+modelseal watch data/ --pubkey keys/approver.pub --kill-on-change \
+    --ledger evidence/runs.jsonl --run-key keys/runner.key -- python train.py
+```
+
+```
+watch data: 12 files verified; watching every 2.0s until python train.py
+!! 14:02:31 modified data/train-00003.parquet
+   14:02:45 restored data/train-00003.parquet
+command was terminated because the artifacts changed
+RESULT: FAIL (1 file(s) deviated during the run: data/train-00003.parquet)
+```
+
+只要有文件偏离过一次，即使之后恢复原状，这次运行也依然判定为失败。`--kill-on-change` 会在首次出现偏离时立即终止任务；不加该选项时，任务会运行完毕，modelseal 返回 `1`。除此之外，modelseal 返回的是该命令自身的退出码。使用 `--ledger` 时，每个事件都会写入一份带签名的运行报告。
+
+它轮询文件大小和修改时间，只对被触碰过的文件重新哈希：无需额外依赖，并且在变更通知不可靠的网络文件系统上也能工作。它的局限请参见[威胁模型](docs/THREAT_MODEL.md)。
+
+### CI 门禁用退出码
+
+| 退出码 | 含义 |
+|---|---|
+| `0` | 签名有效，且所有文件都匹配 |
+| `1` | 文件被修改、新增或删除（`scan`：发现危险内容） |
+| `2` | 签名无效，或由不受信任的密钥签名 |
+| `3` | 用法错误（缺少密钥、清单格式错误、拒绝封存） |
+
+`--json` 会输出机器可读的报告；`--summary-file PATH` 还会追加一份 Markdown 摘要（例如追加到 `$GITHUB_STEP_SUMMARY`）。
+
+## pytest 插件
+
+安装 modelseal 后会自动注册一个 pytest 插件。在你指定一个已封存的目录之前，它什么也不会做：
+
+```bash
+pytest --modelseal-verify release/ --modelseal-pubkey keys/approver.pub \
+       --modelseal-ledger evidence/runs.jsonl --modelseal-run-key keys/runner.key
+```
+
+1. **任何测试运行之前**，会检查每一个 `--modelseal-verify` 目录。只要有一个失败，pytest 就会中止，一个测试也不会运行。
+2. **运行结束后**，会再次验证这些目录。如果有文件在*测试运行期间*被改动，即使所有测试都通过，这次会话也会判定为失败。
+3. **使用 `--modelseal-ledger` 时**，会向证据账本追加一份带签名的运行报告，被拒绝的运行也包含在内。
+
+```
+modelseal: release verified (5 files, merkle 9f2c41d07a3b88e1..., signed by 3faabdb9829d15df)
+...
+==================================== modelseal ====================================
+release: unchanged during the run
+run report #12 (completed) appended to evidence/runs.jsonl
+```
+
+同样的设置也可以写在 `pytest.ini` 中（`modelseal_verify`、`modelseal_pubkey`、`modelseal_ledger`、`modelseal_run_key`）。`modelseal_manifests` fixture 会把已验证的清单提供给测试，让测试结果可以准确引用它们所运行的制品。
+
+## 证据账本
+
+每份运行报告都会记录制品（清单哈希、Merkle 根、签名者）、运行前后是否验证通过、测试数量、机器和时间。它使用**运行方的密钥**（与批准方的密钥分开）签名，并保存上一条记录的哈希，因此账本是一条哈希链：
+
+```bash
+modelseal ledger verify evidence/runs.jsonl --pubkey keys/runner.pub
+modelseal ledger verify evidence/runs.jsonl --pubkey keys/runner.pub --expect-head <hash>
+```
+
+编辑、删除或重排任何一条历史记录，都会让链从该处起断裂。重新签名某条被编辑的记录也无济于事：*下一条*记录仍然指向原始版本。若把之后的每一条记录也全部重写，或者删掉最新的若干条，则只有对照存放在运行方无法触及之处的头部哈希（`--expect-head`）才能发现。
+
+## GitHub Action
+
+```yaml
+- uses: pedroFurlaniQA/modelseal@v1
+  with:
+    directory: models/release
+    pubkey: keys/approver.pub
+
+# or, for a release sealed keylessly by a workflow:
+- uses: pedroFurlaniQA/modelseal@v1
+  with:
+    directory: models/release
+    cert-identity: https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main
+    cert-oidc-issuer: https://token.actions.githubusercontent.com
+```
+
+除非目录与其签名清单一致，否则该任务会失败，结果会显示在任务摘要中。输入参数通过环境变量传给 shell，绝不会在脚本内通过 `${{ }}` 展开，因此精心构造的目录名无法注入命令。
+
+本仓库自己就在使用它：[CI](.github/workflows/ci.yml) 会验证已封存的[演示发布版本](examples/demo-release)，**污染其评估集中的一条答案并要求该 Action 必须失败**，还会在 pytest 门禁之后运行[一个示例评估](examples/test_demo_eval.py)。每次推送时，一个**无密钥**任务会用工作流自身的 OIDC 身份封存演示，通过 CLI 和该 Action 验证，并要求不同的身份和被篡改的文件都被拒绝。该演示是用[一次性密钥](examples/make_demo.py)封存的，其私钥已被销毁，因此没有人能够重新签名。
+
+## 工作原理
+
+```
+approver                          test machine / CI
+--------                          -----------------
+modelseal seal ./release               modelseal verify ./release --pubkey modelseal.pub
+  for each file:                    1. check the signature: Ed25519 against the trusted
+                                       key, or Sigstore bundle against the trusted identity
+    sha256 (streamed) + tensor or   2. validate every path (no "..", no absolute paths)
+      chunk hashes, or HMAC         3. recompute the Merkle root
+    kind: model/dataset/other
+    static safety scan              4. list files on disk: added / removed
+  merkle root (RFC 6962)            5. size check, then digest: modified
+  refuse if a file is dangerous        (exact tensors, or chunk byte ranges)
+  sign canonical JSON (Ed25519      6. show findings recorded at seal time
+    or Sigstore keyless)
+  -> modelseal.manifest.json
+```
+
+值得一提的设计决策：
+
+- **域分离的 Merkle 树。** 叶子节点和内部节点使用不同的前缀（与 Certificate Transparency 相同），因此叶子永远无法冒充内部节点。每个叶子都把文件*路径*与其哈希绑定，所以互换两个文件的内容也能被发现。
+- **排除规则也要签名。** `--exclude` 模式存放在已签名的清单之中。验证方从不接受来自命令行的排除规则，所以没有人能在验证时藏起一个被植入的文件。
+- **不允许符号链接，不允许路径穿越。** 符号链接和 junction 会被拒绝，清单中的路径即使在签名有效时也要经过校验。
+- **pickle 扫描器从不反序列化。** 它用 `pickletools` 遍历操作码，解析 `GLOBAL`、`STACK_GLOBAL` 和已记忆（memoized）的字符串，并能处理 PyTorch 的 zip 检查点和旧式的首尾相接的多个 pickle。已知的机器学习可调用对象（`torch._utils._rebuild_tensor_v2`、`collections.OrderedDict` 等）会被放行；`os`、`subprocess`、`builtins.eval` 等会被标记为危险；其他一律给出警告。
+- **机密不进入 argv。** 密钥口令来自 `MODELSEAL_KEY_PASSPHRASE`，而不是会留在 shell 历史记录里的命令行参数。
+
+关于 `modelseal` 能防护什么、不能防护什么，请参阅 [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)。
+
+## 测试
+
+```bash
+pip install -e ".[dev,sigstore]"
+ruff check . && pytest
+```
+
+测试套件（200 多个测试）涵盖：
+
+- **NIST FIPS 180-2 SHA-256 测试向量**，包括由一百万个 `a` 组成的消息，并使用跨越块边界的分块大小进行流式处理。
+- **篡改场景：** 文件被修改、大小不变的修改、新增、删除和重命名；攻击者同时修改文件及其清单中的哈希；不受信任的密钥；伪造的密钥 ID；被放宽的排除规则；有效签名清单内的路径穿越。
+- **恶意检查点：** pickle 协议 0、2、4 和 5 中的 `os.system` 载荷，位于 PyTorch zip 归档以及拼接的旧式 pickle 中；格式错误和相互重叠的 safetensors 文件头。
+- **基于属性的测试（Hypothesis）：** 对于任意文件内容，翻转任意一个比特都能被发现。
+- **通过内部 pytest 会话（`pytester`）测试 pytest 插件：** 被篡改的发布版本会拦截所有测试，不受信任的签名者会被拒绝，在运行中途修改数据集的测试会使会话失败，被拒绝和已完成的运行都会写入账本。
+- **账本攻击：** 被编辑、被重新签名、被删除、被重排和被注入的记录，错误的密钥，以及有无 `--expect-head` 时被截断的尾部。
+- **分块定位：** 相邻和相距较远的变化分块、截断、被破坏的 safetensors 文件头、被改动的张量被点名，以及一条 Hypothesis 属性：对任意文件大小和任意被翻转的字节，报告的分块和字节范围都包含该字节。
+- **HMAC 模式：** 清单中任何位置都没有敏感内容的明文哈希，缺少密钥和密钥错误的情形，以及一次暴力破解演示。
+- **张量定位：** 模型中的每个张量在其字节变化时都会被点名，同时改动两个张量，被改动的文件头，被重命名和被注入的张量，不再是 safetensors 的文件，以及一条 Hypothesis 属性：对任意张量布局和任意被翻转的字节，恰好只报告包含该字节的张量。
+- **无密钥签名：** 用一个伪造的 Sigstore（执行同样身份规则的本地 CA）覆盖整条流程：错误的身份、错误的颁发者、伪造的身份声明、被编辑的清单、无密钥清单与基于密钥的信任互相验证，一个无密钥账本，以及 CLI 和插件选项。真实的 Sigstore 往返流程在 CI 中使用工作流自身的身份运行。
+- **仓库文件：** CI 工作流和 Action 必须能被解析为 YAML，无密钥任务必须能获取 OIDC 令牌，并且任何 Action 输入都不得在 shell 脚本内被展开。
+- **监控模式：** 被修改、大小不变的修改、新增、删除、仅被触碰但未改变、以及改动后又恢复的文件；一个会在运行中途修改数据集的真实子进程，`--kill-on-change`，退出码的传递，以及因封存已损坏而根本不会启动的命令。
+
+## 验证 modelseal 发布版本
+
+modelseal 会封存自己的发布版本。[发布工作流](.github/workflows/release.yml)会构建 wheel 和 sdist，用它自己的 GitHub 身份对它们做无密钥封存并验证，然后把 `modelseal-release.manifest.json` 附加到 GitHub release 上。要检查你下载到 `dist/` 中的文件：
+
+```bash
+modelseal verify dist --manifest modelseal-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modelseal/.github/workflows/release.yml@refs/tags/v0.2.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+## 路线图
+
+- [x] 验证失败时拦截运行的 `pytest` 插件和 GitHub Action
+- [x] 关联清单、测试结果、机器和时间的带签名运行报告，各次运行之间以哈希链相连
+- [x] 测试运行后重新验证（运行期间发生的改动会使会话失败）
+- [x] `watch` 模式：在长时间训练或评估运行期间检测变化
+- [x] 逐分块哈希，定位大文件中哪些字节发生了变化
+- [x] 逐张量哈希，准确指出哪些 safetensors 张量发生了变化
+- [x] 面向小型、低熵敏感文件的 HMAC 模式，因为它们的明文哈希可能被暴力破解
+- [x] 使用 Sigstore 的无密钥签名（OIDC 身份、短期证书、公开透明日志）
+- [ ] 把账本头部锚定到透明日志中，这样无需 `--expect-head` 也能发现尾部被删除
+- [ ] 新鲜度策略：拒绝早于给定时限的清单，或早于已见过的最新清单的清单
+
+## 参与贡献
+
+欢迎提交 issue 和 pull request，请参阅 [CONTRIBUTING.md](CONTRIBUTING.md)。发现了能让被篡改的文件绕过 `verify` 的方法？请按 [SECURITY.md](SECURITY.md) 中的说明私下报告。变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+
+## 许可证
+
+[MIT](LICENSE)

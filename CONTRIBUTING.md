@@ -16,7 +16,7 @@ pip install -e ".[dev,sigstore]"
 ```bash
 ruff check .          # lint (includes security rules)
 ruff format .         # format
-pytest                # 190+ tests, a few seconds
+pytest                # 200+ tests, a few seconds
 ```
 
 CI runs the same checks on Linux, Windows and macOS with Python 3.10 and 3.12, plus end-to-end jobs that use the GitHub Action, the pytest gate and real Sigstore keyless signing.
@@ -35,6 +35,20 @@ MODELSEAL_NETWORK_TESTS=1 pytest
 - **Update the docs together with the code.** If the change affects what modelseal protects against, update [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md), including the "does NOT protect against" list.
 - **Manifest format changes** bump `SCHEMA_VERSION` in `manifest.py` and keep older manifests verifying (see `test_schema_1_manifest_still_verifies`).
 - Add a line under `Unreleased` in [CHANGELOG.md](CHANGELOG.md).
+
+## README, translations and the demo
+
+The README exists in eight languages (`README.md` and `README.<lang>.md`). The English one is authoritative. When you change it:
+
+- Change commands, flags and terminal output in every translation too. [tests/test_readme.py](tests/test_readme.py) fails if any code block, heading count, in-page link or the logo and badges differ between languages.
+- Can't write a language? Update English only and say so in the pull request; a native speaker can follow up.
+
+The terminal recording in the README is not edited by hand. If the CLI output changes, record it again from live commands:
+
+```bash
+pip install -e ".[dev,demo]"
+python scripts/record_demo.py     # writes docs/assets/demo.gif and demo.mp4
+```
 
 ## Good first contributions
 
