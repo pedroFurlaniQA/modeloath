@@ -12,3 +12,7 @@ class ManifestError(ModelOathError):
 
 class DangerousContentError(ModelOathError):
     """Sealing was refused because a file can execute code when loaded."""
+
+
+class ConversionRefused(ModelOathError):
+    """A file could not be turned into safetensors without running or guessing anything."""

@@ -1,0 +1,82 @@
+{
+ "gadget__os.system.pkl": {
+  "loader": "pickle",
+  "payload_ran": true
+ },
+ "torch_checkpoint_with_payload.pt": {
+  "loader": "torch",
+  "payload_ran": true
+ },
+ "torch_checkpoint_other_folder_name.pt": {
+  "loader": "torch",
+  "payload_ran": true
+ },
+ "sklearn_style.joblib": {
+  "loader": "joblib",
+  "payload_ran": true
+ },
+ "compressed_zlib.joblib": {
+  "loader": "joblib",
+  "payload_ran": true
+ },
+ "compressed_gzip.joblib": {
+  "loader": "joblib",
+  "payload_ran": true
+ },
+ "compressed_bz2.joblib": {
+  "loader": "joblib",
+  "payload_ran": true
+ },
+ "compressed_xz.joblib": {
+  "loader": "joblib",
+  "payload_ran": true
+ },
+ "object_array.npy": {
+  "loader": "numpy",
+  "payload_ran": true
+ },
+ "object_array.npz": {
+  "loader": "numpy",
+  "payload_ran": true
+ },
+ "broken_after_payload.pkl": {
+  "loader": "pickle",
+  "payload_ran": true
+ },
+ "payload_named.bin": {
+  "loader": "pickle",
+  "payload_ran": true
+ },
+ "payload_named.txt": {
+  "loader": "pickle",
+  "payload_ran": true
+ },
+ "payload_named.png": {
+  "loader": "pickle",
+  "payload_ran": true
+ },
+ "payload_no_extension": {
+  "loader": "pickle",
+  "payload_ran": true
+ },
+ "stack_global.pkl": {
+  "loader": "pickle",
+  "payload_ran": true
+ },
+ "stack_global_from_memo.pkl": {
+  "loader": "pickle",
+  "payload_ran": true
+ },
+ "second_pickle.pkl": {
+  "loader": "pickle twice",
+  "payload_ran": true
+ },
+ "payload_after_8mb_padding.pkl": {
+  "loader": "pickle",
+  "payload_ran": true
+ },
+ "zip_with_bad_crc.pt": {
+  "loader": "torch",
+  "payload_ran": true
+ }
+}

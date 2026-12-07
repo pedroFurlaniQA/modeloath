@@ -130,3 +130,27 @@ jobs:
           modeloath verify examples/demo-release --manifest "$RUNNER_TEMP/keyless.json" \
             --cert-identity "$IDENTITY" --cert-oidc-issuer "$ISSUER"
           test $? -eq 1
+
+  # The real container: isolated conversion, the cross-check against PyTorch's
+  # own loader, and proof that the container has no network, no privileges and
+  # nowhere to write but its output folder.
+  isolated:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - name: Build the image with CPU PyTorch
+        run: modeloath sandbox build
+      - name: Run the container tests
+        env:
+          MODELOATH_TEST_CONTAINER: "1"
+        run: pytest -q tests/test_isolate_container.py -rs
+      - name: No test may have been skipped
+        env:
+          MODELOATH_TEST_CONTAINER: "1"
+        run: |
+          pytest -q tests/test_isolate_container.py -rs | tee "$RUNNER_TEMP/isolated.txt"
+          ! grep -q "skipped" "$RUNNER_TEMP/isolated.txt"

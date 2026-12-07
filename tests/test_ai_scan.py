@@ -105,7 +105,7 @@ def test_safetensors_overlapping_tensors(tmp_path):
 
 def test_gguf_magic(tmp_path):
     good, bad = tmp_path / "a.gguf", tmp_path / "b.gguf"
-    good.write_bytes(b"GGUF" + b"\x00" * 8)
+    good.write_bytes(b"GGUF" + (3).to_bytes(4, "little") + bytes(16))  # version 3, no tensors, no metadata
     bad.write_bytes(b"XXXX")
     assert scan_file(good) == []
     assert severities(scan_file(bad)) == {WARNING}

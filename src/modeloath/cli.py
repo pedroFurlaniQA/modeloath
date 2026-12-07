@@ -397,6 +397,124 @@ def _scan_target(target: Path) -> tuple[list[str], dict[str, list[Finding]]]:
     return listing.files + listing.symlinks, findings
 
 
+def cmd_convert(args: argparse.Namespace) -> int:
+    from .convert import convert
+    from .errors import ConversionRefused
+
+    source = Path(args.source)
+    if not source.is_file():
+        raise ModelOathError(f"{source} is not a file")
+    try:
+        if args.isolated:
+            from .isolate import DEFAULT_IMAGE, convert_isolated
+
+            result = convert_isolated(
+                source, args.out, args.force, args.image or DEFAULT_IMAGE, args.container_runtime, args.sandbox_runtime
+            )
+        else:
+            result = convert(source, args.out, args.force)
+    except ConversionRefused as exc:
+        if args.json:
+            print(json.dumps({"converted": False, "reason": str(exc)}, indent=2))
+        else:
+            print(f"modeloath convert {source}")
+            print(f"  REFUSED  {exc}")
+            print("           Nothing was written. Nothing from the file was run.")
+        return EXIT_INTEGRITY
+    if args.json:
+        report = {
+            "converted": True,
+            "output": str(result.output),
+            "tensors": result.tensors,
+            "data_bytes": result.data_bytes,
+            "values_left_out": result.skipped,
+            "source_sha256": result.source_sha256,
+            "output_sha256": result.output_sha256,
+            "isolated": bool(args.isolated),
+        }
+        print(json.dumps(report, indent=2))
+        return EXIT_OK
+    print(f"modeloath convert {source}")
+    if args.isolated:
+        from .isolate import describe_isolation
+
+        print(f"  isolation: {describe_isolation(args.sandbox_runtime)}")
+    print(f"  written  : {result.output}")
+    print(f"  tensors  : {result.tensors} ({result.data_bytes} bytes), e.g. {', '.join(result.names[:3])}")
+    if result.skipped:
+        print(f"  left out : {result.skipped} value(s) that are not tensors (settings, counters, text)")
+    print(f"  source   : sha256 {result.source_sha256}")
+    print(f"  result   : sha256 {result.output_sha256}")
+    print("  The checkpoint was read, never loaded: nothing in it ran. The result cannot run code when loaded.")
+    print("  Not checked: whether the weights themselves behave well. They are copied as they are.")
+    return EXIT_OK
+
+
+def cmd_crosscheck(args: argparse.Namespace) -> int:
+    from .errors import ConversionRefused
+    from .isolate import TORCH_IMAGE, crosscheck
+
+    source = Path(args.source)
+    if not source.is_file():
+        raise ModelOathError(f"{source} is not a file")
+    try:
+        result = crosscheck(source, args.image or TORCH_IMAGE, args.container_runtime, args.sandbox_runtime)
+    except ConversionRefused as exc:
+        if args.json:
+            print(json.dumps({"match": False, "refused": True, "reason": str(exc)}, indent=2))
+        else:
+            print(f"modeloath crosscheck {source}")
+            print(f"  REFUSED  {exc}")
+            print("           The file is not plain weights, so it was not loaded anywhere.")
+        return EXIT_INTEGRITY
+    if args.json:
+        report = {
+            "match": result.match,
+            "outcome": result.outcome,
+            "tensors": result.tensors,
+            "torch": result.torch_version,
+            "torch_error": result.torch_error,
+            "only_in_modeloath": result.only_static,
+            "only_in_torch": result.only_torch,
+            "different": result.different,
+            "isolation": result.isolation,
+        }
+        print(json.dumps(report, indent=2))
+        return EXIT_OK if result.match else EXIT_INTEGRITY
+    print(f"modeloath crosscheck {source}")
+    print(f"  isolation: {result.isolation}")
+    print(f"  modeloath: {result.tensors} tensor(s), read without running anything")
+    if result.torch_error:
+        print(f"  PyTorch {result.torch_version}: refused to load it ({result.torch_error})")
+    else:
+        print(f"  PyTorch {result.torch_version}: loaded with weights_only=True inside the container")
+    for label, names in (
+        ("different", result.different),
+        ("only modeloath sees", result.only_static),
+        ("only PyTorch sees", result.only_torch),
+    ):
+        if names:
+            more = f" (+{len(names) - 5} more)" if len(names) > 5 else ""
+            print(f"  {label}: {', '.join(names[:5])}{more}")
+    if result.match:
+        print("RESULT: MATCH - both readings give the same tensors, byte for byte")
+        return EXIT_OK
+    if result.outcome == "unconfirmed":
+        print("RESULT: UNCONFIRMED - PyTorch's restricted loader would not load this file, so there is no second reading")
+        print("  This is not a sign of tampering by itself. `modeloath convert` still gives a file that cannot run code.")
+        return EXIT_INTEGRITY
+    print("RESULT: MISMATCH - the two readings disagree; treat this file as built to deceive, and do not use it")
+    return EXIT_INTEGRITY
+
+
+def cmd_sandbox_build(args: argparse.Namespace) -> int:
+    from .isolate import build_torch_image
+
+    tag = build_torch_image(args.container_runtime)
+    print(f"built {tag}: Python, NumPy and CPU PyTorch, used by `modeloath crosscheck`")
+    return EXIT_OK
+
+
 def cmd_scan(args: argparse.Namespace) -> int:
     target = Path(args.path)
     paths, scanned = _scan_target(target)
@@ -564,6 +682,12 @@ def build_parser() -> argparse.ArgumentParser:
     def add_sigstore_instance(p: argparse.ArgumentParser) -> None:
         p.add_argument("--sigstore-staging", action="store_true", help="use Sigstore's staging instance (for testing)")
 
+    def add_container_args(p: argparse.ArgumentParser, default_image: str) -> None:
+        group = p.add_argument_group("container")
+        group.add_argument("--image", metavar="IMAGE", help=f"container image to run in (default: {default_image})")
+        group.add_argument("--container-runtime", metavar="NAME", help="docker or podman (default: whichever is installed)")
+        group.add_argument("--sandbox-runtime", metavar="NAME", help="extra isolation layer if installed, e.g. runsc (gVisor)")
+
     def add_trust_args(p: argparse.ArgumentParser, pubkey_help: str = "trusted public key (PEM)") -> None:
         trust = p.add_argument_group("who must have signed (one of)")
         trust.add_argument("--pubkey", help=pubkey_help)
@@ -671,6 +795,44 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--strict", action="store_true", help="also fail (exit 1) when something needs a closer look")
     p.add_argument("--json", action="store_true", help="machine-readable result")
     p.set_defaults(func=cmd_check)
+
+    p = sub.add_parser(
+        "convert",
+        help="turn a PyTorch checkpoint into safetensors without running it",
+        description="Read the weights out of a PyTorch checkpoint (.pt, .pth, .bin, .ckpt) and write them as "
+        "safetensors, a format that cannot run code. The checkpoint is never loaded: anything in it that is "
+        "not plain weights makes the conversion stop. Exit 0 when converted, 1 when refused.",
+    )
+    p.add_argument("source", help="the checkpoint to convert")
+    p.add_argument("--out", metavar="FILE", help="where to write (default: same name with .safetensors)")
+    p.add_argument("--force", action="store_true", help="replace the output file if it exists")
+    p.add_argument("--json", action="store_true", help="machine-readable result")
+    p.add_argument(
+        "--isolated",
+        action="store_true",
+        help="do the reading inside a container with no network, read-only files and no privileges (needs Docker or Podman)",
+    )
+    add_container_args(p, "python:3.12-slim")
+    p.set_defaults(func=cmd_convert)
+
+    p = sub.add_parser(
+        "crosscheck",
+        help="compare modeloath's reading of a checkpoint with PyTorch's own loader, run in a container",
+        description="Read a PyTorch checkpoint two independent ways and compare every tensor: modeloath's reading "
+        "(nothing executed) and torch.load(weights_only=True) inside a locked-down container. A file built to show "
+        "a scanner one thing and the loader another fails here. Needs Docker or Podman and the image built by "
+        "`modeloath sandbox build`. Exit 0 on a match, 1 on a mismatch or a refusal.",
+    )
+    p.add_argument("source", help="the checkpoint to check")
+    p.add_argument("--json", action="store_true", help="machine-readable result")
+    add_container_args(p, "modeloath-sandbox-torch:cpu")
+    p.set_defaults(func=cmd_crosscheck)
+
+    p = sub.add_parser("sandbox", help="manage the container image used by crosscheck")
+    sandbox_sub = p.add_subparsers(dest="sandbox_command", required=True)
+    p = sandbox_sub.add_parser("build", help="build the image with CPU PyTorch (downloads about 200 MB once)")
+    p.add_argument("--container-runtime", metavar="NAME", help="docker or podman (default: whichever is installed)")
+    p.set_defaults(func=cmd_sandbox_build)
 
     p = sub.add_parser("scan", help="static safety scan of model files (no signing)")
     p.add_argument("path")

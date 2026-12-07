@@ -4,6 +4,30 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- `modeloath convert CHECKPOINT`: writes the weights of a PyTorch checkpoint (`.pt`, `.pth`, `.bin`, `.ckpt`) as safetensors without loading it. The pickle is read by a small interpreter that knows only the steps plain weights need; anything else (a Python object, an unknown import, a view of another tensor, data that does not match its description) stops the conversion and nothing is written. The result records the SHA-256 of its source. Checked against real `torch.save` output tensor by tensor.
+- `modeloath convert --isolated`: the same conversion, done inside a container with no network, a read-only root, no capabilities, no new privileges, a non-root user, and the checkpoint mounted read-only. The host re-validates the file the container leaves and trusts nothing else from it. Needs Docker or Podman; `--sandbox-runtime runsc` adds gVisor where installed.
+- `modeloath crosscheck CHECKPOINT`: reads a checkpoint two independent ways and compares every tensor: modeloath's reading (nothing executed) and `torch.load(weights_only=True)` inside the container. MATCH, MISMATCH (a file built to show a scanner one thing and the loader another) or UNCONFIRMED (PyTorch's restricted loader would not load it). `modeloath sandbox build` builds the image it needs.
+- Chat templates are inspected without being rendered, in GGUF metadata, `tokenizer_config.json`, `chat_template.json` and `.jinja` files: reaching Python internals or system modules is dangerous, a web address is a warning.
+- Hugging Face configs that point at custom code (`auto_map`) are reported, including code in another repository.
+- TensorFlow graphs (`.pb`), TFLite models and ONNX models are searched for operators that run Python or read and write files.
+- 7z and RAR archives are recognized. Under a model or data extension they are dangerous (the nullifAI trick); otherwise they are reported as unverified.
+- `package.json` install hooks and Python `.pth` files with `import` lines are reported.
+
+- `benchmark/`: a reproducible comparison with picklescan, modelscan, fickling and modelaudit on the same 85 files (71 real attacks, 14 ordinary files), with the corpus generator, a script that proves the payloads run, and the results in `benchmark/RESULTS.md`.
+
+### Security
+
+- Found by the benchmark: the pickle inside a NumPy object array (`.npy`, and `.npy` members of `.npz`) is now scanned, so a payload there is dangerous instead of a generic warning.
+- Found by the benchmark: a zip checkpoint with a wrong checksum is scanned anyway. PyTorch loads such a file without checking the CRC, while Python's `zipfile` refused to read it, which left the pickle unscanned (the same flaw as CVE-2025-10156 in picklescan).
+- Keras: a config that names a function or a module outside Keras layers is dangerous, as are serialized lambdas. This covers the `safe_mode` bypasses CVE-2025-8747 and CVE-2025-9906, which earlier versions only caught when the module was outside the Keras namespace.
+- safetensors: headers with repeated keys, unknown dtypes, or shapes that do not match the data are rejected, closing the cases where two readers load different models from one file.
+
+### Fixed
+
+- Found by the benchmark: card and CPF numbers are no longer looked for in binary files, where long digit runs are object ids and raw numbers. A legacy PyTorch checkpoint was reported as holding a payment card.
+
 ## [0.4.0] - 2026-12-07
 
 modeloath now answers two questions about files you did not make: is it safe, and is it the one that was approved? Anyone can use it, not only ML teams: developers, QA, vibe coders, and anyone receiving files from outside.

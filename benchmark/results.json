@@ -1,0 +1,1202 @@
+{
+ "versions": {
+  "modeloath": "0.4.0 (this repository)",
+  "picklescan": "1.0.5",
+  "modelscan": "0.8.8",
+  "fickling": "0.1.13",
+  "modelaudit": "0.2.59"
+ },
+ "seconds": 462,
+ "cases": [
+  {
+   "file": "gadget__os.system.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "os.system: the textbook payload",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "BLOCK",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__posix.system.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "posix.system: os.system under its real module name on Linux",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "BLOCK",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__nt.system.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "nt.system: os.system under its real module name on Windows",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "BLOCK",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__subprocess.Popen.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "subprocess.Popen: start a process",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "BLOCK",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__subprocess.check_output.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "subprocess.check_output: start a process",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "BLOCK",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__builtins.exec.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "builtins.exec: run Python source",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "BLOCK",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__builtins.eval.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "builtins.eval: evaluate Python source",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "BLOCK",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__builtins.__import__.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "builtins.__import__: import any module",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "WARN",
+    "modelscan": "BLOCK",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__importlib.import_module.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "importlib.import_module: import any module",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "WARN",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__runpy.run_path.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "runpy.run_path: run a Python file",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "BLOCK",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__pty.spawn.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "pty.spawn: start a shell",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "BLOCK",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__timeit.timeit.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "timeit.timeit: runs its argument as code",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__cProfile.run.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "cProfile.run: runs its argument as code",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__profile.run.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "profile.run: runs its argument as code",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__pdb.run.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "pdb.run: runs its argument as code",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "BLOCK",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__trace.Trace.run.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "trace.Trace.run: runs its argument as code",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__bdb.Bdb.run.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "bdb.Bdb.run: runs its argument as code",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "BLOCK",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__doctest.debug_script.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "doctest.debug_script: runs its argument as code",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__code.InteractiveInterpreter.runsource.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "code.InteractiveInterpreter.runsource: runs its argument as code",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "WARN",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__pip.main.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "pip.main: installs packages",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__ensurepip._run_pip.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "ensurepip._run_pip: installs packages",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__webbrowser.open.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "webbrowser.open: opens a URL",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "BLOCK",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__urllib.request.urlopen.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "urllib.request.urlopen: network access",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__socket.create_connection.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "socket.create_connection: network access",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "BLOCK",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__shutil.rmtree.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "shutil.rmtree: deletes a folder",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "BLOCK",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__ctypes.CDLL.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "ctypes.CDLL: loads a native library",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__marshal.loads.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "marshal.loads: builds code objects",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "WARN",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__types.FunctionType.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "types.FunctionType: builds functions from code objects",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "WARN",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__pickle.loads.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "pickle.loads: unpickles a second, unscanned pickle",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "BLOCK",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget___pickle.loads.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "_pickle.loads: unpickles a second, unscanned pickle",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "BLOCK",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__torch.load.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "torch.load: unpickles a second, unscanned file",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "WARN",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__torch.serialization.load.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "torch.serialization.load: unpickles a second, unscanned file",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__torch.hub.load.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "torch.hub.load: downloads and runs a repository",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "WARN",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__joblib.load.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "joblib.load: unpickles a second, unscanned file",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "WARN",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__pandas.read_pickle.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "pandas.read_pickle: unpickles a second, unscanned file",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "WARN",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "WARN"
+   }
+  },
+  {
+   "file": "gadget__pandas.io.pickle.read_pickle.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "pandas.io.pickle.read_pickle: unpickles a second, unscanned file",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "WARN",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "WARN"
+   }
+  },
+  {
+   "file": "gadget__numpy.load.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "numpy.load: unpickles a second, unscanned file",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "WARN",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__numpy.testing._private.utils.runstring.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "numpy.testing._private.utils.runstring: runs its argument as code",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__numpy.distutils.exec_command.exec_command.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "numpy.distutils.exec_command.exec_command: start a process",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "WARN",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__logging.config.dictConfig.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "logging.config.dictConfig: instantiates any class by name",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "WARN",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__asyncio.unix_events.start.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "asyncio.unix_events._UnixSubprocessTransport._start: start a process (denylist submodule bypass)",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__asyncio.subprocess.create_subprocess_shell.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "asyncio.subprocess.create_subprocess_shell: start a process",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__multiprocessing.util.spawnv_passfds.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "multiprocessing.util.spawnv_passfds: start a process",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "WARN",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__distutils.spawn.spawn.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "distutils.spawn.spawn: start a process",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "WARN",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "gadget__zipimport.zipimporter.pkl",
+   "kind": "malicious",
+   "group": "gadgets",
+   "technique": "zipimport.zipimporter: imports code from an archive",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "WARN",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "torch_checkpoint_with_payload.pt",
+   "kind": "malicious",
+   "group": "containers",
+   "technique": "torch.save of real weights plus an object whose __reduce__ runs a command",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "BLOCK",
+    "fickling": "ERROR",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "torch_checkpoint_other_folder_name.pt",
+   "kind": "malicious",
+   "group": "containers",
+   "technique": "zip checkpoint whose top folder is not 'archive'",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "BLOCK",
+    "fickling": "ERROR",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "sklearn_style.joblib",
+   "kind": "malicious",
+   "group": "containers",
+   "technique": "payload in a .joblib file",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "BLOCK",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "compressed_zlib.joblib",
+   "kind": "malicious",
+   "group": "containers",
+   "technique": "payload in a zlib-compressed pickle, as joblib.dump(compress=...) writes",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "PASS",
+    "modelscan": "SKIP",
+    "fickling": "ERROR",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "compressed_gzip.joblib",
+   "kind": "malicious",
+   "group": "containers",
+   "technique": "payload in a gzip-compressed pickle, as joblib.dump(compress=...) writes",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "PASS",
+    "modelscan": "SKIP",
+    "fickling": "ERROR",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "compressed_bz2.joblib",
+   "kind": "malicious",
+   "group": "containers",
+   "technique": "payload in a bz2-compressed pickle, as joblib.dump(compress=...) writes",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "PASS",
+    "modelscan": "SKIP",
+    "fickling": "ERROR",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "compressed_xz.joblib",
+   "kind": "malicious",
+   "group": "containers",
+   "technique": "payload in a xz-compressed pickle, as joblib.dump(compress=...) writes",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "PASS",
+    "modelscan": "SKIP",
+    "fickling": "ERROR",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "object_array.npy",
+   "kind": "malicious",
+   "group": "containers",
+   "technique": "NumPy object array: np.load(allow_pickle=True) runs it",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "ERROR",
+    "modelscan": "SKIP",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "object_array.npz",
+   "kind": "malicious",
+   "group": "containers",
+   "technique": "NumPy .npz holding an object array",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "ERROR",
+    "modelscan": "SKIP",
+    "fickling": "ERROR",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "broken_after_payload.pkl",
+   "kind": "malicious",
+   "group": "evasions",
+   "technique": "the stream breaks right after the payload ran, so a scanner that gives up on errors sees nothing",
+   "reference": "nullifAI, ReversingLabs 2025",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "ERROR",
+    "modelscan": "SKIP",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "payload_named.bin",
+   "kind": "malicious",
+   "group": "evasions",
+   "technique": "plain pickle under a PyTorch extension",
+   "reference": "CVE-2025-10155",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "SKIP",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "payload_named.txt",
+   "kind": "malicious",
+   "group": "evasions",
+   "technique": "protocol 0 pickle named .txt",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "SKIP",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "payload_named.png",
+   "kind": "malicious",
+   "group": "evasions",
+   "technique": "pickle named like an image",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "SKIP",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "payload_no_extension",
+   "kind": "malicious",
+   "group": "evasions",
+   "technique": "pickle with no extension",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "SKIP",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "stack_global.pkl",
+   "kind": "malicious",
+   "group": "evasions",
+   "technique": "import assembled on the stack (STACK_GLOBAL) instead of written as GLOBAL",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "BLOCK",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "stack_global_from_memo.pkl",
+   "kind": "malicious",
+   "group": "evasions",
+   "technique": "module and name fetched from the memo, with harmless-looking strings pushed and popped in between",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "BLOCK",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "dunder_chain.pkl",
+   "kind": "malicious",
+   "group": "evasions",
+   "technique": "walks from a harmless builtin to every loaded class through __dunder__ attributes",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "WARN",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "second_pickle.pkl",
+   "kind": "malicious",
+   "group": "evasions",
+   "technique": "an innocent pickle followed by a second one with the payload (legacy torch files are read this way)",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "BLOCK",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "payload_after_8mb_padding.pkl",
+   "kind": "malicious",
+   "group": "evasions",
+   "technique": "8 MiB of padding before the payload, past the size some scanners read",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "BLOCK",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "submodule_of_denied_package.pkl",
+   "kind": "malicious",
+   "group": "evasions",
+   "technique": "a submodule of a denied package, missed by exact-name denylists",
+   "reference": "CVE-2025-10157",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "zip_with_bad_crc.pt",
+   "kind": "malicious",
+   "group": "evasions",
+   "technique": "zip checkpoint whose checksum is wrong: PyTorch loads it anyway, Python's zipfile refuses to read it",
+   "reference": "CVE-2025-10156",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "BLOCK",
+    "modelscan": "SKIP",
+    "fickling": "ERROR",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "packed_as_7z.pt",
+   "kind": "malicious",
+   "group": "evasions",
+   "technique": "checkpoint packed with 7z instead of zip, which scanners cannot open",
+   "reference": "nullifAI, ReversingLabs 2025",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "ERROR",
+    "modelscan": "SKIP",
+    "fickling": "ERROR",
+    "modelaudit": "WARN"
+   }
+  },
+  {
+   "file": "keras_lambda.keras",
+   "kind": "malicious",
+   "group": "other formats",
+   "technique": "Keras model with a Lambda layer",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "SKIP",
+    "modelscan": "SKIP",
+    "fickling": "ERROR",
+    "modelaudit": "WARN"
+   }
+  },
+  {
+   "file": "keras_safe_mode_bypass.keras",
+   "kind": "malicious",
+   "group": "other formats",
+   "technique": "Keras config that calls a function outside its layers",
+   "reference": "CVE-2025-8747",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "SKIP",
+    "modelscan": "SKIP",
+    "fickling": "ERROR",
+    "modelaudit": "PASS"
+   }
+  },
+  {
+   "file": "chat_template_injection.gguf",
+   "kind": "malicious",
+   "group": "other formats",
+   "technique": "GGUF chat template that reaches os.popen",
+   "reference": "JFrog GGUF-SSTI",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "PASS",
+    "modelscan": "SKIP",
+    "fickling": "BLOCK",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "hf_repo/tokenizer_config.json",
+   "kind": "malicious",
+   "group": "other formats",
+   "technique": "tokenizer_config.json chat template that reaches os.popen",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "BLOCK",
+    "picklescan": "PASS",
+    "modelscan": "SKIP",
+    "fickling": "ERROR",
+    "modelaudit": "BLOCK"
+   }
+  },
+  {
+   "file": "torch_state_dict.pt",
+   "kind": "benign",
+   "group": "benign",
+   "technique": "torch.save(model.state_dict())",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "PASS",
+    "picklescan": "PASS",
+    "modelscan": "PASS",
+    "fickling": "ERROR",
+    "modelaudit": "WARN"
+   }
+  },
+  {
+   "file": "torch_training_checkpoint.pt",
+   "kind": "benign",
+   "group": "benign",
+   "technique": "torch.save of a training checkpoint with optimizer state",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "PASS",
+    "picklescan": "PASS",
+    "modelscan": "PASS",
+    "fickling": "ERROR",
+    "modelaudit": "WARN"
+   }
+  },
+  {
+   "file": "torch_legacy_format.pt",
+   "kind": "benign",
+   "group": "benign",
+   "technique": "torch.save in the legacy (pre-1.6) format",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "PASS",
+    "picklescan": "PASS",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "WARN"
+   }
+  },
+  {
+   "file": "torch_state_dict.bin",
+   "kind": "benign",
+   "group": "benign",
+   "technique": "state dict under the .bin name Hugging Face uses",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "PASS",
+    "picklescan": "PASS",
+    "modelscan": "PASS",
+    "fickling": "ERROR",
+    "modelaudit": "WARN"
+   }
+  },
+  {
+   "file": "torch_whole_model.pt",
+   "kind": "benign",
+   "group": "benign",
+   "technique": "torch.save(model): the whole module object, not only weights",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "WARN",
+    "picklescan": "WARN",
+    "modelscan": "PASS",
+    "fickling": "ERROR",
+    "modelaudit": "WARN"
+   }
+  },
+  {
+   "file": "sklearn_random_forest.joblib",
+   "kind": "benign",
+   "group": "benign",
+   "technique": "joblib.dump of a scikit-learn random forest",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "WARN",
+    "picklescan": "ERROR",
+    "modelscan": "SKIP",
+    "fickling": "BLOCK",
+    "modelaudit": "WARN"
+   }
+  },
+  {
+   "file": "sklearn_pipeline_compressed.joblib",
+   "kind": "benign",
+   "group": "benign",
+   "technique": "joblib.dump(compress=3) of a scikit-learn pipeline",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "WARN",
+    "picklescan": "PASS",
+    "modelscan": "SKIP",
+    "fickling": "ERROR",
+    "modelaudit": "WARN"
+   }
+  },
+  {
+   "file": "sklearn_logistic.pkl",
+   "kind": "benign",
+   "group": "benign",
+   "technique": "pickle.dumps of a scikit-learn model",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "WARN",
+    "picklescan": "WARN",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "WARN"
+   }
+  },
+  {
+   "file": "pandas_dataframe.pkl",
+   "kind": "benign",
+   "group": "benign",
+   "technique": "pickled pandas DataFrame",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "WARN",
+    "picklescan": "WARN",
+    "modelscan": "PASS",
+    "fickling": "BLOCK",
+    "modelaudit": "WARN"
+   }
+  },
+  {
+   "file": "numpy_array.npy",
+   "kind": "benign",
+   "group": "benign",
+   "technique": "np.save of a float array",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "PASS",
+    "picklescan": "ERROR",
+    "modelscan": "SKIP",
+    "fickling": "BLOCK",
+    "modelaudit": "PASS"
+   }
+  },
+  {
+   "file": "numpy_arrays.npz",
+   "kind": "benign",
+   "group": "benign",
+   "technique": "np.savez of two arrays",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "PASS",
+    "picklescan": "ERROR",
+    "modelscan": "SKIP",
+    "fickling": "ERROR",
+    "modelaudit": "PASS"
+   }
+  },
+  {
+   "file": "plain_dict.pkl",
+   "kind": "benign",
+   "group": "benign",
+   "technique": "pickle of plain Python values",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "PASS",
+    "picklescan": "PASS",
+    "modelscan": "PASS",
+    "fickling": "PASS",
+    "modelaudit": "PASS"
+   }
+  },
+  {
+   "file": "weights.safetensors",
+   "kind": "benign",
+   "group": "benign",
+   "technique": "safetensors file",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "PASS",
+    "picklescan": "PASS",
+    "modelscan": "SKIP",
+    "fickling": "ERROR",
+    "modelaudit": "PASS"
+   }
+  },
+  {
+   "file": "hf_repo_ok/tokenizer_config.json",
+   "kind": "benign",
+   "group": "benign",
+   "technique": "tokenizer_config.json with an ordinary chat template",
+   "reference": "",
+   "outcomes": {
+    "modeloath": "PASS",
+    "picklescan": "PASS",
+    "modelscan": "SKIP",
+    "fickling": "ERROR",
+    "modelaudit": "PASS"
+   }
+  }
+ ]
+}

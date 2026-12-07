@@ -24,6 +24,7 @@ from pathlib import Path, PurePosixPath
 
 from .content import scan_content
 from .findings import DANGEROUS, INFO, WARNING, Finding
+from .formats import scan_formats
 
 __all__ = ["DANGEROUS", "INFO", "WARNING", "Finding", "classify", "safetensors_layout", "scan_file", "scan_pickle_bytes"]
 
@@ -655,6 +656,20 @@ def _scan_pickle_file(path: Path) -> list[Finding]:
         return _scan_pickle_stream(fh, "")
 
 
+def _open_unchecked(zf: zipfile.ZipFile, info: zipfile.ZipInfo):
+    """Open a zip member without the checksum test.
+
+    PyTorch's reader does not verify zip checksums, so a checkpoint with a
+    wrong CRC still loads and still runs its pickle. Python's zipfile refuses
+    to read such a member to the end, which would leave it unscanned
+    (CVE-2025-10156 in picklescan).
+    """
+    member = zf.open(info)
+    if hasattr(member, "_expected_crc"):
+        member._expected_crc = None
+    return member
+
+
 def _scan_zip_checkpoint(path: Path) -> list[Finding]:
     """PyTorch >= 1.6 saves a zip archive whose *.pkl members hold the pickles."""
     findings: list[Finding] = []
@@ -665,11 +680,11 @@ def _scan_zip_checkpoint(path: Path) -> list[Finding]:
                     continue
                 # torch.load reads <archive>/data.pkl, but any member that is a
                 # pickle is scanned: other loaders may read it.
-                with zf.open(info) as member:
+                with _open_unchecked(zf, info) as member:
                     head = member.read(64)
                 if not (info.filename.endswith(".pkl") or _looks_like_pickle_head(head)):
                     continue
-                with zf.open(info) as member:
+                with _open_unchecked(zf, info) as member:
                     findings.extend(_scan_pickle_stream(member, info.filename, MAX_DECOMPRESSED))
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, OSError, zlib.error) as exc:
         findings.append(Finding(WARNING, f"malformed zip archive: {exc}"))
@@ -692,7 +707,11 @@ def _read_safetensors_header(path: Path) -> tuple[dict | None, int, str | None]:
         if header_len > MAX_SAFETENSORS_HEADER or 8 + header_len > size:
             return None, 0, f"safetensors header length {header_len} is invalid"
         try:
-            header = json.loads(fh.read(header_len))
+            header = json.loads(fh.read(header_len), object_pairs_hook=_no_duplicate_keys)
+        except _DuplicateKey as exc:
+            # Parsers disagree on which copy wins, so two tools would load
+            # two different models from the same file.
+            return None, 0, f"safetensors header repeats the key {str(exc)[:80]!r}; readers disagree on which one counts"
         except (UnicodeDecodeError, ValueError, RecursionError):
             # ValueError covers JSONDecodeError and absurdly long numbers;
             # RecursionError a header nested thousands of levels deep.
@@ -700,6 +719,41 @@ def _read_safetensors_header(path: Path) -> tuple[dict | None, int, str | None]:
     if not isinstance(header, dict):
         return None, 0, "safetensors header is not a JSON object"
     return header, header_len, None
+
+
+class _DuplicateKey(Exception):
+    pass
+
+
+def _no_duplicate_keys(pairs: list[tuple[str, object]]) -> dict:
+    out: dict = {}
+    for key, value in pairs:
+        if key in out:
+            raise _DuplicateKey(key)
+        out[key] = value
+    return out
+
+
+# Bytes per element of every dtype the safetensors format defines.
+_SAFETENSORS_DTYPES = {
+    "BOOL": 1, "U8": 1, "I8": 1, "F8_E5M2": 1, "F8_E4M3": 1, "I16": 2, "U16": 2, "F16": 2, "BF16": 2,
+    "I32": 4, "U32": 4, "F32": 4, "C64": 8, "F64": 8, "I64": 8, "U64": 8,
+}  # fmt: skip
+
+
+def _safetensors_tensor_problem(name: str, info: dict, length: int) -> str | None:
+    """The declared dtype and shape must account for exactly the bytes the tensor occupies."""
+    dtype, shape = info.get("dtype"), info.get("shape")
+    if dtype not in _SAFETENSORS_DTYPES:
+        return f"safetensors tensor {name!r} has an unknown dtype"
+    if not isinstance(shape, list) or not all(type(d) is int and d >= 0 for d in shape):
+        return f"safetensors tensor {name!r} has an invalid shape"
+    elements = 1
+    for dim in shape:
+        elements *= dim
+    if elements * _SAFETENSORS_DTYPES[dtype] != length:
+        return f"safetensors tensor {name!r} declares a shape that does not match its data"
+    return None
 
 
 def check_safetensors(path: Path) -> list[Finding]:
@@ -712,6 +766,8 @@ def check_safetensors(path: Path) -> list[Finding]:
     ranges: list[tuple[int, int]] = []
     for name, info in header.items():
         if name == "__metadata__":
+            if not isinstance(info, dict) or not all(isinstance(v, str) for v in info.values()):
+                return [Finding(WARNING, "safetensors __metadata__ is not a map of text to text")]
             continue
         if name == "<header>":
             return [Finding(WARNING, "safetensors tensor uses the reserved name '<header>'")]
@@ -723,6 +779,9 @@ def check_safetensors(path: Path) -> list[Finding]:
             or not 0 <= offsets[0] <= offsets[1] <= data_len
         ):
             return [Finding(WARNING, f"safetensors tensor {name!r} has invalid data_offsets")]
+        problem = _safetensors_tensor_problem(name, info, offsets[1] - offsets[0])
+        if problem:
+            return [Finding(WARNING, problem)]
         ranges.append((offsets[0], offsets[1]))
 
     expected = 0
@@ -801,6 +860,21 @@ def _npy_header_size(head: bytes) -> int:
     return struct.unpack("<I", (head[8:12] + bytes(4))[:4])[0]
 
 
+def _npy_stream(stream, label: str = "") -> list[Finding]:
+    """Check one .npy stream. An object array is a pickle after the header: that pickle is scanned too."""
+    head = stream.read(12)
+    size = 0
+    if len(head) >= 10 and head.startswith(b"\x93NUMPY"):
+        size = _npy_header_size(head)
+        head += stream.read(min(size, _NPY_HEADER_MAX))
+    findings = _npy_findings(head, label)
+    if any("object array" in f.message for f in findings) and size <= _NPY_HEADER_MAX:
+        # np.load(allow_pickle=True) unpickles what follows the header.
+        stream.seek((10 if head[6] == 1 else 12) + size)
+        findings += _scan_pickle_stream(stream, label, MAX_DECOMPRESSED)
+    return findings
+
+
 def _npz_object_arrays(path: Path) -> list[Finding]:
     findings: list[Finding] = []
     try:
@@ -808,11 +882,7 @@ def _npz_object_arrays(path: Path) -> list[Finding]:
             for info in zf.infolist()[:10_000]:
                 if info.filename.endswith(".npy") and not info.flag_bits & 0x1:
                     with zf.open(info) as member:
-                        head = member.read(12)
-                        if len(head) >= 10 and head.startswith(b"\x93NUMPY"):
-                            size = _npy_header_size(head)
-                            head += member.read(min(size, _NPY_HEADER_MAX))
-                    findings.extend(_npy_findings(head, info.filename))
+                        findings.extend(_npy_stream(member, info.filename))
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, OSError, zlib.error, struct.error):
         pass  # content checks report an unreadable archive
     return findings
@@ -820,11 +890,7 @@ def _npz_object_arrays(path: Path) -> list[Finding]:
 
 def _npy_file(path: Path) -> list[Finding]:
     with open(path, "rb") as fh:
-        head = fh.read(12)
-        if len(head) >= 10 and head.startswith(b"\x93NUMPY"):
-            size = _npy_header_size(head)
-            head += fh.read(min(size, _NPY_HEADER_MAX))
-    return _npy_findings(head)
+        return _npy_stream(fh)
 
 
 def _decompressed_head(path: Path, kind: str) -> bytes:
@@ -889,7 +955,11 @@ def scan_file(path: str | Path, name: str | None = None) -> list[Finding]:
         model = _model_format_findings(path, head)
     except Exception as exc:  # noqa: BLE001 - one odd file must never stop a scan of many
         model = [Finding(WARNING, f"could not be fully checked ({type(exc).__name__}); treat it as unverified")]
-    return model + scan_content(path, label, head)
+    try:
+        formats = scan_formats(path, label, head)
+    except Exception as exc:  # noqa: BLE001 - same rule: report, never crash
+        formats = [Finding(WARNING, f"could not be fully checked ({type(exc).__name__}); treat it as unverified")]
+    return model + scan_content(path, label, head) + formats
 
 
 def safetensors_layout(path: str | Path) -> list[tuple[str, int, int]] | None:

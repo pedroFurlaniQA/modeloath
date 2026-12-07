@@ -293,35 +293,90 @@ def check_ole(path: Path) -> list[Finding]:
 # --------------------------------------------------------------------- AI formats that run code
 
 
-_KERAS_LAMBDA = re.compile(rb'"class_name"\s*:\s*"Lambda"')
+_KERAS_LAMBDA = re.compile(rb'"class_name"\s*:\s*"(?:Lambda|__lambda__)"')
 _KERAS_MODULE = re.compile(rb'"module"\s*:\s*"([^"]{1,200})"')
 
 
+# Keras resolves "module" + "class_name" from the config to a Python object
+# and calls it. safe_mode only blocks Lambda layers, so a config naming a
+# function elsewhere (keras.utils.get_file, keras.config.
+# enable_unsafe_deserialization, anything in builtins or os) still runs it:
+# CVE-2025-8747, CVE-2025-9906.
+_KERAS_UNSAFE_PREFIXES = (
+    "keras.config", "keras.utils", "keras.saving", "keras.backend",
+    "keras.src.utils", "keras.src.saving", "keras.src.backend", "keras.src.config",
+    "tensorflow.io", "tf.io",
+)  # fmt: skip
+_KERAS_UNSAFE_ROOTS = frozenset(
+    {
+        "builtins", "os", "posix", "nt", "subprocess", "sys", "importlib", "shutil", "socket", "pickle",
+        "marshal", "ctypes", "runpy", "pty", "code", "urllib", "requests", "http", "io", "pathlib", "tempfile",
+    }
+)  # fmt: skip
+# Modules whose plain functions a config may legitimately name.
+_KERAS_FUNCTION_HOMES = ("activations", "initializers", "losses", "metrics", "regularizers", "constraints", "ops")
+_KERAS_ROOTS = ("keras", "tensorflow", "tf_keras", "tf")
+
+
+def _keras_module_severity(module: str) -> str | None:
+    root = module.split(".")[0]
+    if root in _KERAS_UNSAFE_ROOTS or any(module == p or module.startswith(p + ".") for p in _KERAS_UNSAFE_PREFIXES):
+        return DANGEROUS
+    return None if root in _KERAS_ROOTS else WARNING
+
+
 def _keras_custom_modules(modules: set[str]) -> list[Finding]:
-    odd = sorted(m for m in modules if m.split(".")[0] not in ("keras", "tensorflow", "tf_keras"))
-    if not odd:
-        return []
-    return [Finding(WARNING, f"Keras model refers to custom code ({', '.join(odd[:3])}); loading imports it")]
+    unsafe = sorted(m for m in modules if _keras_module_severity(m) == DANGEROUS)
+    odd = sorted(m for m in modules if _keras_module_severity(m) == WARNING)
+    findings = []
+    if unsafe:
+        findings.append(
+            Finding(
+                DANGEROUS,
+                f"Keras model names code outside its layers ({', '.join(unsafe[:3])}): "
+                "loading it calls that code, even in safe mode",
+            )
+        )
+    if odd:
+        findings.append(Finding(WARNING, f"Keras model refers to custom code ({', '.join(odd[:3])}); loading imports it"))
+    return findings
+
+
+def _keras_function_home(module: object) -> bool:
+    parts = module.split(".") if isinstance(module, str) else []
+    return bool(parts) and parts[0] in _KERAS_ROOTS and any(p in _KERAS_FUNCTION_HOMES for p in parts[1:])
 
 
 def check_keras_config(config: object) -> list[Finding]:
     findings: list[Finding] = []
     modules: set[str] = set()
+    functions: set[str] = set()
     lambdas = 0
     stack = [config]
     while stack:
         node = stack.pop()
         if isinstance(node, dict):
-            if node.get("class_name") == "Lambda":
+            kind = node.get("class_name")
+            if kind in ("Lambda", "__lambda__"):
                 lambdas += 1
             if isinstance(node.get("module"), str):
                 modules.add(node["module"])
+            if (kind == "function" or node.get("registered_name") == "function") and not _keras_function_home(node.get("module")):
+                functions.add(f"{node.get('module') or '?'}.{node.get('config') if isinstance(node.get('config'), str) else '?'}")
             stack.extend(node.values())
         elif isinstance(node, list):
             stack.extend(node)
     if lambdas:
         findings.append(
             Finding(DANGEROUS, f"Keras model with {lambdas} Lambda layer(s): loading it can run arbitrary Python code")
+        )
+    if functions:
+        findings.append(
+            Finding(
+                DANGEROUS,
+                f"Keras model asks the loader to call a function ({', '.join(sorted(functions)[:3])}): "
+                "that runs code when it is loaded, even in safe mode",
+            )
         )
     return findings + _keras_custom_modules(modules)
 
@@ -427,8 +482,12 @@ def _count(n: int, kind: str) -> str:
     return f"{n} {kind}s"
 
 
-def check_secrets(path: Path) -> list[Finding]:
-    """Secrets and personal data. Reports kinds and counts, never the values."""
+def check_secrets(path: Path, personal: bool = True) -> list[Finding]:
+    """Secrets and personal data. Reports kinds and counts, never the values.
+
+    personal=False skips card and CPF numbers: in binary files (weights,
+    pickles) long digit runs are object ids and raw numbers, not people's data.
+    """
     # Sets, not counters: blocks overlap, so the same match can be seen twice.
     secrets: dict[str, set[bytes]] = {kind: set() for kind in SECRET_PATTERNS}
     cpfs: set[bytes] = set()
@@ -436,6 +495,8 @@ def check_secrets(path: Path) -> list[Finding]:
     for block in _stream(path, MAX_TEXT_SCAN):
         for kind, pattern in SECRET_PATTERNS.items():
             secrets[kind].update(pattern.findall(block))
+        if not personal:
+            continue
         cpfs.update(m.group(0) for m in _CPF.finditer(block) if valid_cpf(b"".join(m.groups()).decode()))
         for m in _CARD.finditer(block):
             digits = re.sub(rb"\D", b"", m.group(0)).decode()
@@ -484,7 +545,7 @@ def scan_content(path: Path, name: str, head: bytes) -> list[Finding]:
             findings += check_pdf(path)
         if head.startswith(_OLE_MAGIC):
             findings += check_ole(path)
-        findings += check_secrets(path)
+        findings += check_secrets(path, personal=b"\x00" not in head and not head.startswith(b"\x80"))
     except OSError as exc:
         findings.append(Finding(WARNING, f"could not read the file ({type(exc).__name__}); contents unverified"))
     return findings
