@@ -31,6 +31,7 @@
 
 <p align="center">
   <a href="#installation">Installation</a> ·
+  <a href="#vérifier-nimporte-quel-fichier-ou-dossier">Vérifier un fichier</a> ·
   <a href="#démarrage-rapide">Démarrage rapide</a> ·
   <a href="#signature-sans-clé-sigstore">Signature sans clé</a> ·
   <a href="#bloquer-vos-exécutions-de-tests-plugin-pytest">Plugin pytest</a> ·
@@ -52,28 +53,32 @@
 
 > **oath** /oʊθ/ *(anglais : serment)* : une promesse solennelle et engageante. Chaque modèle scellé par modeloath en porte une : une déclaration signée indiquant exactement quels octets ont été approuvés, que chacun peut vérifier.
 
-**Prouvez que le modèle et le jeu de données présents sur une machine sont exactement ceux qui ont été approuvés, et que rien ne s'exécute au chargement.**
+**Avant d'ouvrir, de charger ou de distribuer un fichier que vous n'avez pas créé : est-il sûr, et est-ce bien celui qui a été approuvé ?**
 
-`modeloath` scelle un répertoire d'artefacts d'IA (poids, checkpoints, jeux de données) dans un manifeste signé, puis le vérifie n'importe où : sur une machine de test, en CI ou avant un entraînement ou une évaluation. Il répond à trois questions :
+`modeloath` cherche dans les fichiers les astuces qui transforment un téléchargement en attaque, sans rien ouvrir, charger ni exécuter. Il scelle aussi des dossiers de fichiers (modèles, jeux de données, releases, livrables) avec une signature que chacun peut vérifier, pour que vous sachiez qu'ils sont exactement ceux que quelqu'un a approuvés. Il répond à quatre questions :
 
 | Question | Comment |
 |---|---|
-| **Intégrité** : un seul octet a-t-il changé ? | SHA-256 en flux par fichier + une racine de Merkle RFC 6962 sur l'ensemble |
+| **Sûreté** : ouvrir ou charger ce fichier peut-il nuire à mon ordinateur ? | Analyse statique des pickles (simulés, jamais désérialisés), des archives, des documents Office, des PDF, des modèles Keras et ONNX, et des programmes déguisés en documents |
+| **Confidentialité** : contient-il quelque chose qui ne doit pas fuiter ? | Repère les clés d'API, les clés privées, les cartes de paiement et les CPF, sans jamais les afficher |
+| **Intégrité** : un seul octet a-t-il changé ? | SHA-256 en flux par fichier, par tenseur et par bloc + une racine de Merkle RFC 6962 sur l'ensemble |
 | **Authenticité** : qui a approuvé ces fichiers ? | Signature Ed25519 du manifeste canonique, ou signature sans clé Sigstore liée à une identité (une personne ou un workflow de CI) |
-| **Sûreté** : le chargement de ce fichier peut-il exécuter du code ? | Analyse statique des opcodes pickle + contrôles de format safetensors / GGUF / NumPy, sans jamais désérialiser le pickle |
 
-### Pourquoi
+### À qui il s'adresse
 
-- **Évaluations reproductibles.** Un score d'évaluation n'a de sens que si l'on peut prouver quel jeu de données et quels poids l'ont produit. Un `eval.jsonl` modifié en silence ou un checkpoint remplacé invalide le résultat.
-- **Chaîne d'approvisionnement des modèles.** Les checkpoints basés sur pickle (`.pt`, `.pkl`, `.ckpt`, `.bin`) peuvent exécuter du code arbitraire lors d'un `torch.load`. Les modèles téléchargés doivent être contrôlés avant que quiconque les charge.
-- **Données sensibles sur les machines de test.** Les équipes ont besoin de prouver que les données utilisées dans un test étaient bien les données approuvées, sans que ces données quittent la machine. Seuls des condensats sont écrits dans le manifeste, et les petits fichiers sensibles reçoivent un HMAC à clé : même leur condensat ne révèle rien.
+- **Aux développeurs et ingénieurs ML** qui récupèrent des modèles, des checkpoints et des jeux de données sur Internet. Les formats basés sur pickle (`.pt`, `.pkl`, `.ckpt`, `.bin`, `.joblib`) exécutent du code au chargement ; `check` vous prévient avant que `torch.load` ne le fasse.
+- **Aux équipes QA et de test** qui doivent prouver sur quelles données et quels poids un test ou une évaluation a tourné, et que rien n'a changé pendant l'exécution, sans que les données elles-mêmes quittent la machine.
+- **Aux vibe coders.** Un assistant IA télécharge pour vous des paquets, des modèles et des fichiers d'exemple, et vous exécutez ce qu'il a récupéré. `modeloath check` est le coup d'œil que vous n'auriez pas le temps de jeter vous-même.
+- **À quiconque reçoit des fichiers** : un zip d'un client, une pièce jointe, un dossier partagé. Vérifiez avant d'ouvrir.
+
+Pourquoi les deux volets ? Parce que **le même fichier peut être le fichier dangereux**. Une somme de contrôle ou une signature prouve quels octets vous avez, pas que ces octets sont sûrs : un modèle peut être exactement celui qui a été publié et exécuter quand même du code au chargement. modeloath vérifie le contenu *et* le sceau.
 
 ### Des preuves, pas des promesses
 
 | Affirmation | Preuve |
 |---|---|
 | Fonctionne sous Linux, macOS et Windows | La [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) exécute la suite sur les trois, avec Python 3.10 et 3.12, à chaque push |
-| Détecte ce qu'il prétend détecter | Plus de 200 tests : vecteurs SHA-256 du NIST, inversions de bits par propriétés, pickles malveillants, signatures forgées, réécritures du journal ([détails](#tests)) |
+| Détecte ce qu'il prétend détecter | Plus de 350 tests : vecteurs SHA-256 du NIST, inversions de bits par propriétés, pickles malveillants et les astuces utilisées pour les cacher, signatures forgées, réécritures du journal ([détails](#tests)) |
 | La GitHub Action échoue réellement en cas d'altération | La CI empoisonne une réponse dans le [jeu d'évaluation de démo](examples/demo-release) et exige que l'action échoue |
 | La signature sans clé fonctionne avec le vrai Sigstore | Un job de CI scelle avec sa propre identité OIDC à chaque push, puis exige qu'une mauvaise identité et un fichier altéré soient rejetés |
 | modeloath fait confiance à son propre sceau | Chaque release est scellée par modeloath en CI ; [vérifiez-le vous-même](#vérifier-une-release-de-modeloath) |
@@ -87,6 +92,49 @@ pip install "modeloath[sigstore]"    # + keyless signing with Sigstore
 ```
 
 Python 3.10+ sous Linux, macOS et Windows. La seule dépendance obligatoire est `cryptography`.
+
+## Vérifier n'importe quel fichier ou dossier
+
+```bash
+modeloath check ./downloads
+```
+
+```
+modeloath check downloads  (4 files)
+
+  DANGER   invoice.pdf.exe
+           double extension: looks like a .pdf file but is a .exe program
+  DANGER   model.pkl
+           imports posix.system, which can run code or touch files/network when loaded
+  CAREFUL  notes.txt
+           contains an AWS access key: anyone who gets this file can use it
+  OK       config.json
+           Nothing suspicious found.
+
+  SEAL     No seal here, so there is no way to tell whether these are the files
+             someone approved.
+           Whoever publishes them can add one with: modeloath seal downloads
+
+  VERDICT  DO NOT USE: do not open, load, run or extract these files.
+           modeloath looks for known tricks without opening or running anything. It
+             is not an antivirus.
+```
+
+Rien n'est ouvert, désérialisé, extrait ni exécuté. Si le dossier porte un sceau, passez la clé de l'approbateur (`--pubkey`, ou `--cert-identity` et `--cert-oidc-issuer`) et `check` prouve aussi que les fichiers sont bien ceux qui ont été approuvés. `--json` donne une réponse lisible par machine ; `--strict` fait aussi échouer les éléments CAREFUL.
+
+Ce qu'il recherche :
+
+| Astuce | Exemples | Résultat |
+|---|---|---|
+| Code caché dans des fichiers de modèle | Pickle, PyTorch, joblib (y compris compressés) et anciens checkpoints qui importent `os.system`, `eval`, `subprocess`... ; tableaux d'objets NumPy ; couches `Lambda` de Keras | DANGER |
+| Programmes déguisés en autre chose | `invoice.pdf.exe`, caractères d'inversion droite-à-gauche dans les noms, un `.jpg` ou un `.csv` qui est en réalité un programme Windows, Linux ou macOS, un pickle nommé `.txt` | DANGER |
+| Archives dangereuses | Entrées zip ou tar qui sortent du dossier à l'extraction (zip slip), liens vers l'extérieur, programmes à l'intérieur | DANGER |
+| Archives qui font planter les outils | Bombes zip, noms d'entrées en double, entrées protégées par mot de passe | CAREFUL |
+| Documents actifs | Macros Office (VBA), JavaScript dans les PDF ; actions de lancement dans les PDF | CAREFUL ; DANGER |
+| Modèles qui lisent d'autres fichiers | Données externes ONNX pointant hors du dossier du modèle | DANGER |
+| Données qui ne doivent pas fuiter | Clés AWS, GitHub, OpenAI, Anthropic, Google, Hugging Face, Slack et Stripe, clés privées, cartes de paiement (vérifiées par Luhn), CPF (chiffres de contrôle) | CAREFUL, jamais affichées |
+
+> **Ce n'est pas un antivirus.** modeloath reconnaît des astuces connues dans les formats de fichiers ; il ne détecte pas les logiciels malveillants par signature ni par comportement. « Aucun problème connu » n'est pas une preuve de sûreté, et un fichier scellé n'est digne de confiance que dans la mesure où celui qui l'a approuvé l'est. Voir le [modèle de menace](docs/THREAT_MODEL.md).
 
 ## Démarrage rapide
 
@@ -110,7 +158,7 @@ verify release
 RESULT: FAIL
 ```
 
-Analyser un modèle téléchargé sans rien signer :
+`scan` donne les mêmes résultats que `check`, dans l'ancien format, plus technique :
 
 ```bash
 modeloath scan ./downloaded-model
@@ -202,8 +250,8 @@ Il interroge la taille et la date de modification, et ne re-hache que ce qui a �
 
 | Code | Signification |
 |---|---|
-| `0` | Signature valide et tous les fichiers correspondent |
-| `1` | Fichiers modifiés, ajoutés ou supprimés (`scan` : contenu dangereux trouvé) |
+| `0` | Signature valide et tous les fichiers correspondent (`check` : aucun problème connu, ou seulement des éléments CAREFUL sans `--strict`) |
+| `1` | Fichiers modifiés, ajoutés ou supprimés (`scan`, `check` : contenu dangereux trouvé) |
 | `2` | Signature invalide, ou signée par une clé non approuvée |
 | `3` | Erreur d'utilisation (clé manquante, manifeste mal formé, scellement refusé) |
 
@@ -287,7 +335,9 @@ Choix de conception qui méritent d'être soulignés :
 - **Arbre de Merkle à séparation de domaines.** Les feuilles et les nœuds internes utilisent des préfixes différents (comme dans Certificate Transparency) : une feuille ne peut donc jamais être présentée comme un nœud interne. Chaque feuille lie le *chemin* du fichier à son condensat, de sorte que l'échange des contenus de deux fichiers est détecté.
 - **Les exclusions sont signées.** Les motifs `--exclude` sont stockés dans le manifeste signé. Le vérificateur n'accepte jamais d'exclusions depuis la ligne de commande : personne ne peut donc dissimuler un fichier planté au moment de la vérification.
 - **Pas de liens symboliques, pas de traversée de chemins.** Les liens symboliques et les jonctions sont refusés, et les chemins du manifeste sont validés même lorsque la signature est valide.
-- **Le scanner de pickle ne désérialise jamais.** Il parcourt les opcodes avec `pickletools`, en résolvant `GLOBAL`, `STACK_GLOBAL` et les chaînes mémoïsées, et prend en charge les checkpoints zip de PyTorch ainsi que les anciens pickles bout à bout. Les fonctions ML connues (`torch._utils._rebuild_tensor_v2`, `collections.OrderedDict`, ...) sont autorisées ; `os`, `subprocess`, `builtins.eval`, etc. sont signalés comme dangereux ; tout le reste donne un avertissement.
+- **Le scanner de pickle ne désérialise jamais.** Il simule la pile de la machine pickle opcode par opcode, de sorte que `STACK_GLOBAL` est résolu à partir des valeurs réellement présentes sur la pile (chaînes, mémo, `DUP`), et non des dernières chaînes rencontrées. Il lit les flux par morceaux bornés (les arguments énormes sont sautés, pas chargés), ouvre les compressions zlib, gzip, bz2 et xz, et suit les checkpoints zip de PyTorch ainsi que les anciens pickles bout à bout. Les imports vus avant un octet corrompu sont quand même signalés, puisqu'un chargeur les exécute avant d'échouer. Un appelable dont le nom est calculé au chargement, une compression qu'il ne sait pas ouvrir ou un flux qui dépasse ses limites est dangereux, pas « inconnu ». Les fonctions ML connues (`torch._utils._rebuild_tensor_v2`, `collections.OrderedDict`, ...) sont autorisées ; `os`, `subprocess`, `builtins.eval`, etc. sont dangereux ; tout le reste donne un avertissement.
+- **Les noms sont des données, jamais des instructions.** Le signataire affiché est la clé ou l'identité de confiance contre laquelle la signature a été vérifiée, jamais le nom qu'un manifeste revendique. Les noms de fichiers et d'entrées d'archives sont affichés avec les caractères de contrôle du terminal et de droite-à-gauche échappés.
+- **Seul le manifeste utilisé est ignoré.** Tout autre fichier nommé comme un manifeste est haché et signalé comme les autres.
 - **Les secrets restent hors d'argv.** La phrase secrète de la clé provient de `MODELOATH_KEY_PASSPHRASE`, jamais d'une option qui finirait dans l'historique du shell.
 
 Consultez [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) pour savoir contre quoi `modeloath` protège, et contre quoi il ne protège pas.
@@ -299,11 +349,14 @@ pip install -e ".[dev,sigstore]"
 ruff check . && pytest
 ```
 
-La suite (plus de 200 tests) couvre :
+La suite (plus de 350 tests) couvre :
 
 - **Les vecteurs SHA-256 NIST FIPS 180-2**, y compris le message d'un million de `a`, traité en flux avec des tailles de blocs qui franchissent les frontières de bloc.
 - **Les scénarios d'altération :** fichiers modifiés, modifiés à taille identique, ajoutés, supprimés et renommés ; un attaquant qui modifie à la fois un fichier et son condensat dans le manifeste ; clés non approuvées ; identifiant de clé forgé ; exclusions élargies ; traversée de chemins dans un manifeste correctement signé.
 - **Les checkpoints malveillants :** charges utiles `os.system` dans les protocoles pickle 0, 2, 4 et 5, dans des archives zip PyTorch et dans des anciens pickles concaténés ; en-têtes safetensors mal formés ou qui se chevauchent.
+- **Les astuces pour tromper le scanner :** chaînes leurres retirées de la pile, appelables récupérés dans le mémo ou calculés au chargement, chaînes d'attributs `__dunder__`, charges utiles placées avant un octet corrompu ou dans un second pickle sans en-tête, remplissage énorme, fichiers joblib compressés, pickles de protocole 0 nommés `.txt`, en-têtes JSON profondément imbriqués, dtypes objet NumPy imbriqués.
+- **Les contrôles de contenu :** programmes déguisés, doubles extensions, noms droite-à-gauche, zip slip, liens, bombes zip, entrées en double, traversée de chemins dans les tar, macros Office, actions PDF, couches `Lambda` de Keras, données externes ONNX, et secrets coupés entre deux blocs de lecture, toujours sans les afficher. Hypothesis injecte des octets aléatoires sous chaque nom de fichier pour prouver que rien ne plante.
+- **Le texte non fiable :** un nom de signataire forgé, un fichier planté sous le nom d'un manifeste, des séquences d'échappement de terminal dans les noms d'entrées d'archives, un répertoire dont le nom commence par un tiret.
 - **Les tests par propriétés (Hypothesis) :** pour tout contenu de fichier, l'inversion d'un seul bit est détectée.
 - **Le plugin pytest, via des sessions pytest internes (`pytester`) :** les releases altérées bloquent tous les tests, les signataires non approuvés sont refusés, un test qui modifie un jeu de données en cours d'exécution fait échouer la session, et les exécutions refusées comme terminées arrivent toutes deux dans le journal.
 - **Les attaques sur le journal :** entrées modifiées, re-signées, supprimées, réordonnées et injectées, mauvaise clé, et queue tronquée avec et sans `--expect-head`.
@@ -319,7 +372,7 @@ La suite (plus de 200 tests) couvre :
 modeloath scelle ses propres releases. Le [workflow de release](.github/workflows/release.yml) construit le wheel et le sdist, les scelle sans clé avec sa propre identité GitHub, les vérifie, et joint `modeloath-release.manifest.json` à la release GitHub. Pour contrôler les fichiers que vous avez téléchargés dans `dist/` :
 
 ```bash
-modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.3.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.4.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## Feuille de route

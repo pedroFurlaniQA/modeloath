@@ -52,6 +52,7 @@ class Watcher:
     root: Path
     manifest: dict[str, Any]
     hmac_key: bytes | None = None
+    manifest_path: Path | None = None
     events: list[Event] = field(default_factory=list)
     ever_deviated: set[str] = field(default_factory=set)
     _deviating: set[str] = field(default_factory=set)
@@ -69,7 +70,7 @@ class Watcher:
         return not self.ever_deviated
 
     def _stat_all(self) -> tuple[dict[str, tuple[int, int]], list[str]]:
-        listing = list_files(self.root, self.manifest.get("exclude", []))
+        listing = list_files(self.root, self.manifest.get("exclude", []), self.manifest_path)
         snapshot = {}
         for rel in listing.files:
             try:

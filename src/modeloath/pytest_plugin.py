@@ -28,7 +28,7 @@ from .errors import ModelOathError
 from .hashing import load_hmac_key
 from .keyless import SigstoreTrust
 from .manifest import default_manifest_path, read_envelope
-from .signing import Ed25519Trust, describe_signer, load_private_key, load_public_key, passphrase_from_env
+from .signing import Ed25519Trust, load_private_key, load_public_key, passphrase_from_env
 from .verify import VerifyReport, verify_directory
 
 PLUGIN_NAME = "modeloath-session"
@@ -157,7 +157,7 @@ class ModelOathSession:
             m = envelope["manifest"]
             lines.append(
                 f"modeloath: {directory} verified ({m['file_count']} files, merkle "
-                f"{m['merkle_root'][:16]}..., signed by {describe_signer(envelope['signature'])})"
+                f"{m['merkle_root'][:16]}..., signed by {self.before[directory].signer_key_id})"
             )
         return lines
 

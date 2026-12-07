@@ -31,6 +31,7 @@
 
 <p align="center">
   <a href="#installation">Installation</a> ·
+  <a href="#check-any-file-or-folder">Check a file</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#keyless-signing-sigstore">Keyless signing</a> ·
   <a href="#gate-your-test-runs-pytest-plugin">pytest plugin</a> ·
@@ -50,28 +51,32 @@
 
 > **oath** /oʊθ/ *(noun)*: a solemn, binding promise. Every model sealed by modeloath carries one: a signed statement of exactly which bytes were approved, that anyone can check.
 
-**Prove that the model and dataset on a machine are exactly the ones that were approved, and that nothing in them runs code when loaded.**
+**Before you open, load or ship a file you didn't make: is it safe, and is it the one that was approved?**
 
-`modeloath` seals a directory of AI artifacts (weights, checkpoints, datasets) into a signed manifest, then verifies it anywhere: on a test machine, in CI, or before a training or evaluation run. It answers three questions:
+`modeloath` looks inside files for the tricks that turn a download into an attack, without opening, loading or running anything. And it seals folders of files (models, datasets, releases, deliverables) with a signature anyone can check, so you know they are exactly the ones someone approved. It answers four questions:
 
 | Question | How |
 |---|---|
-| **Integrity**: did any byte change? | Streaming SHA-256 per file + an RFC 6962 Merkle root over the whole set |
+| **Safety**: can opening or loading this file harm my computer? | Static analysis of pickles (simulated, never unpickled), archives, Office documents, PDFs, Keras and ONNX models, and programs disguised as documents |
+| **Privacy**: does it carry something that must not leak? | Finds API keys, private keys, payment cards and CPFs, without ever printing them |
+| **Integrity**: did any byte change? | Streaming SHA-256 per file, per tensor and per chunk + an RFC 6962 Merkle root over the whole set |
 | **Authenticity**: who approved these files? | Ed25519 signature over the canonical manifest, or Sigstore keyless signing bound to an identity (a person or a CI workflow) |
-| **Safety**: can loading this file run code? | Static pickle opcode analysis + safetensors / GGUF / NumPy format checks, without ever unpickling |
 
-### Why
+### Who it is for
 
-- **Reproducible evaluations.** An eval score is only meaningful if you can prove which dataset and which weights produced it. A silently edited `eval.jsonl` or a swapped checkpoint invalidates the result.
-- **Model supply chain.** Pickle-based checkpoints (`.pt`, `.pkl`, `.ckpt`, `.bin`) can execute arbitrary code on `torch.load`. Downloaded models need checking before anyone loads them.
-- **Sensitive data on test machines.** Teams need evidence that the data used in a test was the approved data, while the data itself never leaves the machine. Only digests are written to the manifest, and small sensitive files get a keyed HMAC so even their digest reveals nothing.
+- **Developers and ML engineers** pulling models, checkpoints and datasets from the internet. Pickle-based formats (`.pt`, `.pkl`, `.ckpt`, `.bin`, `.joblib`) run code when loaded; `check` tells you before `torch.load` does.
+- **QA and test teams** who must prove which data and which weights a test or an evaluation ran on, and that nothing changed during the run, while the data itself never leaves the machine.
+- **Vibe coders.** An AI assistant downloads packages, models and sample files for you, and you run what it fetched. `modeloath check` is the look you would not have time to take yourself.
+- **Anyone receiving files**: a zip from a client, an email attachment, a shared drive. Check before you open.
+
+Why both halves? Because **the same file can be the dangerous one**. A checksum or a signature proves which bytes you have, not that those bytes are safe: a model can be exactly the one that was published and still run code when you load it. modeloath checks the content *and* the seal.
 
 ### Proof, not promises
 
 | Claim | Evidence |
 |---|---|
 | Works on Linux, macOS and Windows | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) runs the suite on all three, with Python 3.10 and 3.12, on every push |
-| Catches what it says it catches | 200+ tests: NIST SHA-256 vectors, property-based bit flips, malicious pickles, forged signatures, ledger rewrites ([details](#testing)) |
+| Catches what it says it catches | 350+ tests: NIST SHA-256 vectors, property-based bit flips, malicious pickles and the tricks used to hide them, forged signatures, ledger rewrites ([details](#testing)) |
 | The GitHub Action really fails on tampering | CI poisons one answer in the [demo eval set](examples/demo-release) and requires the action to fail |
 | Keyless signing works against the real Sigstore | A CI job seals with its own OIDC identity on every push, then requires a wrong identity and a tampered file to be rejected |
 | modeloath trusts its own seal | Every release is sealed by modeloath in CI; [verify it yourself](#verify-a-modeloath-release) |
@@ -85,6 +90,49 @@ pip install "modeloath[sigstore]"    # + keyless signing with Sigstore
 ```
 
 Python 3.10+ on Linux, macOS and Windows. The only required dependency is `cryptography`.
+
+## Check any file or folder
+
+```bash
+modeloath check ./downloads
+```
+
+```
+modeloath check downloads  (4 files)
+
+  DANGER   invoice.pdf.exe
+           double extension: looks like a .pdf file but is a .exe program
+  DANGER   model.pkl
+           imports posix.system, which can run code or touch files/network when loaded
+  CAREFUL  notes.txt
+           contains an AWS access key: anyone who gets this file can use it
+  OK       config.json
+           Nothing suspicious found.
+
+  SEAL     No seal here, so there is no way to tell whether these are the files
+             someone approved.
+           Whoever publishes them can add one with: modeloath seal downloads
+
+  VERDICT  DO NOT USE: do not open, load, run or extract these files.
+           modeloath looks for known tricks without opening or running anything. It
+             is not an antivirus.
+```
+
+Nothing is opened, unpickled, extracted or executed. If the folder has a seal, pass the approver's key (`--pubkey`, or `--cert-identity` and `--cert-oidc-issuer`) and `check` also proves the files are the approved ones. `--json` gives a machine-readable answer; `--strict` makes CAREFUL items fail too.
+
+What it looks for:
+
+| Trick | Examples | Result |
+|---|---|---|
+| Code hidden in model files | Pickle, PyTorch, joblib (also compressed) and legacy checkpoints that import `os.system`, `eval`, `subprocess`...; NumPy object arrays; Keras `Lambda` layers | DANGER |
+| Programs disguised as something else | `invoice.pdf.exe`, right-to-left override characters in names, a `.jpg` or `.csv` that is really a Windows, Linux or macOS program, a pickle named `.txt` | DANGER |
+| Dangerous archives | Zip or tar entries that escape the folder when extracted (zip slip), links outside it, programs inside | DANGER |
+| Archives that break tools | Zip bombs, duplicate entry names, password-protected entries | CAREFUL |
+| Active documents | Office macros (VBA), PDF JavaScript; PDF launch actions | CAREFUL; DANGER |
+| Models that read other files | ONNX external data pointing outside the model folder | DANGER |
+| Data that must not leak | AWS, GitHub, OpenAI, Anthropic, Google, Hugging Face, Slack and Stripe keys, private keys, payment cards (Luhn-checked), CPFs (check digits) | CAREFUL, never printed |
+
+> **Not an antivirus.** modeloath recognizes known tricks in file formats; it does not detect malware by signature or behavior. "No known problems" is not a proof of safety, and a sealed file is only as trustworthy as whoever approved it. See the [threat model](docs/THREAT_MODEL.md).
 
 ## Quick start
 
@@ -108,7 +156,7 @@ verify release
 RESULT: FAIL
 ```
 
-Scan a downloaded model without signing anything:
+`scan` gives the same findings as `check` in the older, technical format:
 
 ```bash
 modeloath scan ./downloaded-model
@@ -200,8 +248,8 @@ It polls size and modification time and re-hashes only what was touched: no extr
 
 | Code | Meaning |
 |---|---|
-| `0` | Signature valid and every file matches |
-| `1` | Files modified, added or removed (`scan`: dangerous content found) |
+| `0` | Signature valid and every file matches (`check`: no known problems, or only CAREFUL items without `--strict`) |
+| `1` | Files modified, added or removed (`scan`, `check`: dangerous content found) |
 | `2` | Signature invalid, or signed by an untrusted key |
 | `3` | Usage error (missing key, malformed manifest, sealing refused) |
 
@@ -285,7 +333,9 @@ Design decisions worth calling out:
 - **Domain-separated Merkle tree.** Leaves and internal nodes use different prefixes (as in Certificate Transparency), so a leaf can never be passed off as an internal node. Each leaf binds the file *path* to its hash, so swapping two files' contents is detected.
 - **Exclusions are signed.** `--exclude` patterns are stored inside the signed manifest. The verifier never accepts exclusions from the command line, so nobody can hide a planted file at verify time.
 - **No symlinks, no traversal.** Symlinks and junctions are refused, and manifest paths are validated even when the signature is valid.
-- **The pickle scanner never unpickles.** It walks opcodes with `pickletools`, resolving `GLOBAL`, `STACK_GLOBAL` and memoized strings, and handles PyTorch zip checkpoints and legacy back-to-back pickles. Known ML callables (`torch._utils._rebuild_tensor_v2`, `collections.OrderedDict`, ...) are allowed; `os`, `subprocess`, `builtins.eval`, etc. are flagged as dangerous; anything else is a warning.
+- **The pickle scanner never unpickles.** It simulates the pickle machine's stack opcode by opcode, so `STACK_GLOBAL` is resolved from the values really on the stack (strings, memo, `DUP`), not from whatever strings appeared last. It reads streams in bounded pieces (huge arguments are skipped, not loaded), opens zlib, gzip, bz2 and xz compression, and follows PyTorch zip checkpoints and back-to-back legacy pickles. Imports seen before a broken byte are still reported, since a loader runs them before it fails. A callable whose name is computed at load time, a compression it cannot open, or a stream past its limits is dangerous, not "unknown". Known ML callables (`torch._utils._rebuild_tensor_v2`, `collections.OrderedDict`, ...) are allowed; `os`, `subprocess`, `builtins.eval`, etc. are dangerous; anything else is a warning.
+- **Names are data, never instructions.** The signer shown is the trusted key or identity that the signature was checked against, never the name a manifest claims. File and archive entry names are printed with terminal control and right-to-left characters escaped.
+- **Only the manifest in use is skipped.** Any other file named like a manifest is hashed and reported like the rest.
 - **Secrets stay out of argv.** The key passphrase comes from `MODELOATH_KEY_PASSPHRASE`, never a flag that would land in shell history.
 
 See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) for what `modeloath` does and does not protect against.
@@ -297,11 +347,14 @@ pip install -e ".[dev,sigstore]"
 ruff check . && pytest
 ```
 
-The suite (200+ tests) covers:
+The suite (350+ tests) covers:
 
 - **NIST FIPS 180-2 SHA-256 vectors**, including the one-million-`a` message, streamed with chunk sizes that cross block boundaries.
 - **Tampering scenarios:** modified, same-size modified, added, removed and renamed files; an attacker who edits both a file and its manifest hash; untrusted keys; a forged key id; widened exclusions; path traversal inside a validly signed manifest.
 - **Malicious checkpoints:** `os.system` payloads in pickle protocols 0, 2, 4 and 5, inside PyTorch zip archives and in concatenated legacy pickles; malformed and overlapping safetensors headers.
+- **Tricks to get past the scanner:** decoy strings popped off the stack, callables fetched from the memo or computed at load time, `__dunder__` attribute chains, payloads before a broken byte or in a second header-less pickle, huge padding, compressed joblib files, protocol 0 pickles named `.txt`, deeply nested JSON headers, nested NumPy object dtypes.
+- **Content checks:** disguised programs, double extensions, right-to-left names, zip slip, links, zip bombs, duplicate entries, tar traversal, Office macros, PDF actions, Keras `Lambda` layers, ONNX external data, and secrets split across read blocks, always without printing them. Hypothesis feeds random bytes under every file name to prove nothing crashes.
+- **Untrusted text:** a forged signer name, a file planted under a manifest's name, terminal escape sequences in archive entry names, a directory whose name starts with a dash.
 - **Property-based tests (Hypothesis):** for any file content, flipping any single bit is detected.
 - **The pytest plugin, via inner pytest sessions (`pytester`):** tampered releases block every test, untrusted signers are refused, a test that edits a dataset mid-run fails the session, and refused and completed runs both land in the ledger.
 - **Ledger attacks:** edited, re-signed, deleted, reordered and injected entries, a wrong key, and a truncated tail with and without `--expect-head`.
@@ -317,7 +370,7 @@ The suite (200+ tests) covers:
 modeloath seals its own releases. The [release workflow](.github/workflows/release.yml) builds the wheel and sdist, seals them keylessly with its own GitHub identity, verifies them, and attaches `modeloath-release.manifest.json` to the GitHub release. To check files you downloaded into `dist/`:
 
 ```bash
-modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.3.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.4.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## Roadmap

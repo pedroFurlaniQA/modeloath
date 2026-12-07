@@ -31,6 +31,7 @@
 
 <p align="center">
   <a href="#安装">安装</a> ·
+  <a href="#检查任意文件或文件夹">检查文件</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#sigstore-无密钥签名">无密钥签名</a> ·
   <a href="#pytest-插件">pytest 插件</a> ·
@@ -52,28 +53,32 @@
 
 > **oath** /oʊθ/ *（英语：誓言）*：庄严且具有约束力的承诺。每个由 modeloath 封存的模型都带着一份誓言：一份经过签名、写明究竟哪些字节获得批准的声明，任何人都可以核验。
 
-**证明一台机器上的模型和数据集与当初批准的完全一致，并且加载它们时不会执行任何代码。**
+**在打开、加载或分发一个不是你自己制作的文件之前：它安全吗？它就是当初获批的那一个吗？**
 
-`modeloath` 会把一个存放 AI 制品（权重、检查点、数据集）的目录封存为带签名的清单，之后可以在任何地方验证：测试机器上、CI 中，或者训练、评估运行之前。它回答三个问题：
+`modeloath` 会检查文件内部是否藏有把一次下载变成一次攻击的伎俩，全程不打开、不加载、不运行任何东西。它还会用任何人都能核验的签名封存成批的文件（模型、数据集、发布版本、交付物），让你知道它们正是某人批准过的那些文件。它回答四个问题：
 
 | 问题 | 方法 |
 |---|---|
-| **完整性**：有没有字节被改动？ | 对每个文件做流式 SHA-256，并对整个集合计算 RFC 6962 Merkle 根 |
+| **安全性**：打开或加载这个文件会危害我的电脑吗？ | 对 pickle（只做模拟，绝不反序列化）、归档文件、Office 文档、PDF、Keras 和 ONNX 模型，以及伪装成文档的程序做静态分析 |
+| **隐私**：它是否携带了绝不能泄露的内容？ | 找出 API 密钥、私钥、支付卡号和 CPF，且从不把它们打印出来 |
+| **完整性**：有没有字节被改动？ | 对每个文件、每个张量和每个分块做流式 SHA-256，并对整个集合计算 RFC 6962 Merkle 根 |
 | **真实性**：这些文件是谁批准的？ | 对规范化清单做 Ed25519 签名，或使用绑定到某个身份（个人或 CI 工作流）的 Sigstore 无密钥签名 |
-| **安全性**：加载这个文件会执行代码吗？ | 静态 pickle 操作码分析，加上 safetensors / GGUF / NumPy 格式检查，全程不会反序列化 pickle |
 
-### 为什么需要 modeloath
+### 适用人群
 
-- **可复现的评估。** 只有能证明分数是由哪个数据集、哪份权重得出的，评估分数才有意义。一个被悄悄改动的 `eval.jsonl`，或者被调包的检查点，都会让结果作废。
-- **模型供应链。** 基于 pickle 的检查点（`.pt`、`.pkl`、`.ckpt`、`.bin`）在 `torch.load` 时可以执行任意代码。下载的模型在加载之前必须先检查。
-- **测试机器上的敏感数据。** 团队需要证明测试用的是获批数据，同时数据本身不能离开这台机器。清单里只写入摘要，较小的敏感文件还会使用带密钥的 HMAC，连摘要也不会泄露任何信息。
+- **开发者和机器学习工程师**：从互联网拉取模型、检查点和数据集。基于 pickle 的格式（`.pt`、`.pkl`、`.ckpt`、`.bin`、`.joblib`）在加载时会执行代码；`check` 会赶在 `torch.load` 之前告诉你。
+- **QA 和测试团队**：必须证明一次测试或评估用的是哪份数据、哪份权重，并且运行期间没有任何改动，同时数据本身从不离开这台机器。
+- **Vibe coder。** AI 助手替你下载软件包、模型和示例文件，而你会运行它取回的东西。`modeloath check` 就是那一眼你自己没时间去看的检查。
+- **任何接收文件的人**：客户发来的 zip、邮件附件、共享网盘。打开之前先检查。
+
+为什么两部分都需要？因为**同一个文件可能就是危险的那一个**。校验和或签名能证明你手里是哪些字节，却不能证明这些字节是安全的：一个模型可以与发布时完全一致，加载时却依然执行代码。modeloath 既检查内容，*也*检查封存。
 
 ### 事实胜于雄辩
 
 | 声明 | 证据 |
 |---|---|
 | 可在 Linux、macOS 和 Windows 上运行 | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) 在每次推送时，用 Python 3.10 和 3.12 在这三个平台上运行测试套件 |
-| 说能拦截的，确实能拦截 | 200 多个测试：NIST SHA-256 测试向量、基于属性的比特翻转测试、恶意 pickle、伪造签名、账本改写（[详情](#测试)） |
+| 说能拦截的，确实能拦截 | 350 多个测试：NIST SHA-256 测试向量、基于属性的比特翻转测试、恶意 pickle 以及用来隐藏它们的伎俩、伪造签名、账本改写（[详情](#测试)） |
 | GitHub Action 真的会在发现篡改时失败 | CI 会在[演示评估集](examples/demo-release)中污染一条答案，并要求该 Action 必须失败 |
 | 无密钥签名可对接真实的 Sigstore | 每次推送时，CI 任务都会用自己的 OIDC 身份封存，然后要求错误的身份和被篡改的文件都被拒绝 |
 | modeloath 信任自己的封存 | 每个发布版本都由 CI 中的 modeloath 封存；[你可以自己验证](#验证-modeloath-发布版本) |
@@ -87,6 +92,49 @@ pip install "modeloath[sigstore]"    # + keyless signing with Sigstore
 ```
 
 支持 Linux、macOS 和 Windows 上的 Python 3.10+。唯一的必需依赖是 `cryptography`。
+
+## 检查任意文件或文件夹
+
+```bash
+modeloath check ./downloads
+```
+
+```
+modeloath check downloads  (4 files)
+
+  DANGER   invoice.pdf.exe
+           double extension: looks like a .pdf file but is a .exe program
+  DANGER   model.pkl
+           imports posix.system, which can run code or touch files/network when loaded
+  CAREFUL  notes.txt
+           contains an AWS access key: anyone who gets this file can use it
+  OK       config.json
+           Nothing suspicious found.
+
+  SEAL     No seal here, so there is no way to tell whether these are the files
+             someone approved.
+           Whoever publishes them can add one with: modeloath seal downloads
+
+  VERDICT  DO NOT USE: do not open, load, run or extract these files.
+           modeloath looks for known tricks without opening or running anything. It
+             is not an antivirus.
+```
+
+不会打开、反序列化、解压或执行任何东西。如果文件夹带有封存，传入批准方的密钥（`--pubkey`，或 `--cert-identity` 和 `--cert-oidc-issuer`），`check` 还会证明这些文件正是获批的那些。`--json` 给出机器可读的结果；`--strict` 会让 CAREFUL 项也判定为失败。
+
+它会查找以下内容：
+
+| 伎俩 | 示例 | 结果 |
+|---|---|---|
+| 藏在模型文件里的代码 | 导入 `os.system`、`eval`、`subprocess`... 的 pickle、PyTorch、joblib（包括压缩过的）和旧式检查点；NumPy 对象数组；Keras `Lambda` 层 | DANGER |
+| 伪装成其他东西的程序 | `invoice.pdf.exe`、文件名中的从右到左覆盖字符、实际上是 Windows、Linux 或 macOS 程序的 `.jpg` 或 `.csv`、命名为 `.txt` 的 pickle | DANGER |
+| 危险的归档文件 | 解压时会逃出目标文件夹的 zip 或 tar 条目（zip slip）、指向文件夹外部的链接、内含的程序 | DANGER |
+| 会让工具出错的归档文件 | zip 炸弹、重复的条目名、受密码保护的条目 | CAREFUL |
+| 活动文档 | Office 宏（VBA）、PDF JavaScript；PDF 启动动作 | CAREFUL；DANGER |
+| 读取其他文件的模型 | 指向模型文件夹之外的 ONNX 外部数据 | DANGER |
+| 绝不能泄露的数据 | AWS、GitHub、OpenAI、Anthropic、Google、Hugging Face、Slack 和 Stripe 的密钥，私钥，支付卡号（经 Luhn 校验），CPF（经校验位验证） | CAREFUL，从不打印 |
+
+> **不是杀毒软件。** modeloath 识别的是文件格式中已知的伎俩；它不会通过特征码或行为来检测恶意软件。“未发现已知问题”并不能证明安全，而一个已封存的文件，其可信程度也只取决于批准它的人。请参阅[威胁模型](docs/THREAT_MODEL.md)。
 
 ## 快速开始
 
@@ -110,7 +158,7 @@ verify release
 RESULT: FAIL
 ```
 
-无需签名，直接扫描下载的模型：
+`scan` 给出与 `check` 相同的发现，只是采用较早的技术性格式：
 
 ```bash
 modeloath scan ./downloaded-model
@@ -202,8 +250,8 @@ RESULT: FAIL (1 file(s) deviated during the run: data/train-00003.parquet)
 
 | 退出码 | 含义 |
 |---|---|
-| `0` | 签名有效，且所有文件都匹配 |
-| `1` | 文件被修改、新增或删除（`scan`：发现危险内容） |
+| `0` | 签名有效，且所有文件都匹配（`check`：未发现已知问题，或在未使用 `--strict` 时只有 CAREFUL 项） |
+| `1` | 文件被修改、新增或删除（`scan`、`check`：发现危险内容） |
 | `2` | 签名无效，或由不受信任的密钥签名 |
 | `3` | 用法错误（缺少密钥、清单格式错误、拒绝封存） |
 
@@ -287,7 +335,9 @@ modeloath seal ./release               modeloath verify ./release --pubkey model
 - **域分离的 Merkle 树。** 叶子节点和内部节点使用不同的前缀（与 Certificate Transparency 相同），因此叶子永远无法冒充内部节点。每个叶子都把文件*路径*与其哈希绑定，所以互换两个文件的内容也能被发现。
 - **排除规则也要签名。** `--exclude` 模式存放在已签名的清单之中。验证方从不接受来自命令行的排除规则，所以没有人能在验证时藏起一个被植入的文件。
 - **不允许符号链接，不允许路径穿越。** 符号链接和 junction 会被拒绝，清单中的路径即使在签名有效时也要经过校验。
-- **pickle 扫描器从不反序列化。** 它用 `pickletools` 遍历操作码，解析 `GLOBAL`、`STACK_GLOBAL` 和已记忆（memoized）的字符串，并能处理 PyTorch 的 zip 检查点和旧式的首尾相接的多个 pickle。已知的机器学习可调用对象（`torch._utils._rebuild_tensor_v2`、`collections.OrderedDict` 等）会被放行；`os`、`subprocess`、`builtins.eval` 等会被标记为危险；其他一律给出警告。
+- **pickle 扫描器从不反序列化。** 它逐个操作码地模拟 pickle 虚拟机的栈，因此 `STACK_GLOBAL` 是根据栈上真实存在的值（字符串、memo、`DUP`）来解析的，而不是根据最后出现的那些字符串。它按有限大小的片段读取数据流（超大参数会被跳过而不是载入），能打开 zlib、gzip、bz2 和 xz 压缩，并能处理 PyTorch 的 zip 检查点和旧式的首尾相接的多个 pickle。在损坏字节之前出现的导入依然会被报告，因为加载器在失败之前就会执行它们。名称在加载时才计算出来的可调用对象、无法打开的压缩格式，或超出限制的数据流，都会被判定为危险，而不是“未知”。已知的机器学习可调用对象（`torch._utils._rebuild_tensor_v2`、`collections.OrderedDict` 等）会被放行；`os`、`subprocess`、`builtins.eval` 等会被标记为危险；其他一律给出警告。
+- **名称是数据，绝不是指令。** 显示的签名者是验证签名时所依据的受信任密钥或身份，绝不是清单自称的名字。文件名和归档条目名在打印时会转义终端控制字符和从右到左字符。
+- **只跳过正在使用的那份清单。** 其他任何名字像清单的文件都会像其余文件一样被哈希和报告。
 - **机密不进入 argv。** 密钥口令来自 `MODELOATH_KEY_PASSPHRASE`，而不是会留在 shell 历史记录里的命令行参数。
 
 关于 `modeloath` 能防护什么、不能防护什么，请参阅 [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)。
@@ -299,11 +349,14 @@ pip install -e ".[dev,sigstore]"
 ruff check . && pytest
 ```
 
-测试套件（200 多个测试）涵盖：
+测试套件（350 多个测试）涵盖：
 
 - **NIST FIPS 180-2 SHA-256 测试向量**，包括由一百万个 `a` 组成的消息，并使用跨越块边界的分块大小进行流式处理。
 - **篡改场景：** 文件被修改、大小不变的修改、新增、删除和重命名；攻击者同时修改文件及其清单中的哈希；不受信任的密钥；伪造的密钥 ID；被放宽的排除规则；有效签名清单内的路径穿越。
 - **恶意检查点：** pickle 协议 0、2、4 和 5 中的 `os.system` 载荷，位于 PyTorch zip 归档以及拼接的旧式 pickle 中；格式错误和相互重叠的 safetensors 文件头。
+- **绕过扫描器的伎俩：** 从栈上弹出的诱饵字符串，从 memo 中取出或在加载时计算出来的可调用对象，`__dunder__` 属性链，位于损坏字节之前或第二个无头 pickle 中的载荷，超大填充，压缩的 joblib 文件，命名为 `.txt` 的协议 0 pickle，深度嵌套的 JSON 文件头，嵌套的 NumPy 对象 dtype。
+- **内容检查：** 伪装的程序、双重扩展名、从右到左的文件名、zip slip、链接、zip 炸弹、重复条目、tar 路径穿越、Office 宏、PDF 动作、Keras `Lambda` 层、ONNX 外部数据，以及被拆分到多个读取块中的机密，且始终不打印它们。Hypothesis 会在每种文件名下输入随机字节，证明没有任何崩溃。
+- **不可信文本：** 伪造的签名者名称、以清单名植入的文件、归档条目名中的终端转义序列、名称以短横线开头的目录。
 - **基于属性的测试（Hypothesis）：** 对于任意文件内容，翻转任意一个比特都能被发现。
 - **通过内部 pytest 会话（`pytester`）测试 pytest 插件：** 被篡改的发布版本会拦截所有测试，不受信任的签名者会被拒绝，在运行中途修改数据集的测试会使会话失败，被拒绝和已完成的运行都会写入账本。
 - **账本攻击：** 被编辑、被重新签名、被删除、被重排和被注入的记录，错误的密钥，以及有无 `--expect-head` 时被截断的尾部。
@@ -319,7 +372,7 @@ ruff check . && pytest
 modeloath 会封存自己的发布版本。[发布工作流](.github/workflows/release.yml)会构建 wheel 和 sdist，用它自己的 GitHub 身份对它们做无密钥封存并验证，然后把 `modeloath-release.manifest.json` 附加到 GitHub release 上。要检查你下载到 `dist/` 中的文件：
 
 ```bash
-modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.3.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.4.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## 路线图

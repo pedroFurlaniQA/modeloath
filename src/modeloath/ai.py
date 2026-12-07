@@ -8,19 +8,25 @@ malicious checkpoint runs code on the machine that loads it.
 
 from __future__ import annotations
 
+import ast
+import bz2
+import gzip
 import io
 import json
+import lzma
 import pickletools
+import re
 import struct
+import time
 import zipfile
-from dataclasses import asdict, dataclass
+import zlib
 from pathlib import Path, PurePosixPath
 
-DANGEROUS = "dangerous"
-WARNING = "warning"
-INFO = "info"
+from .content import scan_content
+from .findings import DANGEROUS, INFO, WARNING, Finding
 
-MAX_PICKLE_BYTES = 256 * 1024 * 1024
+__all__ = ["DANGEROUS", "INFO", "WARNING", "Finding", "classify", "safetensors_layout", "scan_file", "scan_pickle_bytes"]
+
 MAX_SAFETENSORS_HEADER = 100 * 1024 * 1024
 
 MODEL_EXTENSIONS = frozenset(
@@ -44,15 +50,6 @@ MODEL_EXTENSIONS = frozenset(
 )
 DATASET_EXTENSIONS = frozenset({".csv", ".tsv", ".jsonl", ".parquet", ".arrow", ".feather", ".tfrecord", ".avro"})
 PICKLE_EXTENSIONS = frozenset({".pkl", ".pickle", ".pt", ".pth", ".bin", ".ckpt", ".joblib"})
-
-
-@dataclass(frozen=True)
-class Finding:
-    severity: str  # "dangerous" | "warning" | "info"
-    message: str
-
-    def to_dict(self) -> dict[str, str]:
-        return asdict(self)
 
 
 def classify(path: str) -> str:
@@ -111,7 +108,87 @@ _DANGEROUS_MODULES = frozenset(
         "zipimport",
         "operator",
         "types",
+        "_posixsubprocess",
+        "_winapi",
+        "msvcrt",
+        "winreg",
+        "_winreg",
+        "platform",
+        "commands",
+        "popen2",
+        "site",
+        "sysconfig",
+        "pip",
+        "setuptools",
+        "distutils",
+        "ensurepip",
+        "venv",
+        "pydoc",
+        "timeit",
+        "trace",
+        "profile",
+        "cProfile",
+        "bdb",
+        "doctest",
+        "imp",
+        "builtins",
+        "__builtin__",
+        "posixpath",
+        "ntpath",
+        "fileinput",
+        "linecache",
+        "shelve",
+        "dbm",
+        "sqlite3",
+        "xmlrpc",
+        "socketserver",
+        "ssl",
+        "select",
+        "selectors",
+        "mmap",
+        "_thread",
+        "concurrent",
+        "zipfile",
+        "tarfile",
     }
+)
+# Specific callables in otherwise ordinary packages that are known
+# code-execution gadgets.
+_DANGEROUS_GLOBALS: dict[str, frozenset[str]] = {
+    "numpy.testing._private.utils": frozenset({"runstring"}),
+    "numpy.testing": frozenset({"runstring"}),
+    "torch.hub": frozenset({"load", "load_state_dict_from_url", "download_url_to_file", "_load_local"}),
+    "torch": frozenset({"load", "hub"}),
+    "torch.serialization": frozenset({"load"}),
+    "torch.jit": frozenset({"load"}),
+    "torch._inductor.codecache": frozenset({"compile_file"}),
+    # Loaders that unpickle (or exec) their argument: as dangerous as pickle.loads.
+    "joblib": frozenset({"load"}),
+    "joblib.numpy_pickle": frozenset({"load"}),
+    "sklearn.externals.joblib": frozenset({"load"}),
+    "pandas": frozenset({"read_pickle", "eval"}),
+    "pandas.io.pickle": frozenset({"read_pickle"}),
+    "numpy": frozenset({"load", "loads", "fromfile"}),
+    "numpy.lib.npyio": frozenset({"load"}),
+    "numpy.core.numeric": frozenset({"loads"}),
+}
+# Whole packages whose callables run code, compile, or configure arbitrary
+# factories (logging.config.dictConfig calls any "()" it is given).
+_DANGEROUS_PACKAGES = (
+    "logging.config",
+    "numpy.distutils",
+    "numpy.f2py",
+    "numpy.testing",
+    "torch.utils.cpp_extension",
+    "torch.hub",
+    "torch._inductor",
+    "torch.package",
+    "jsonpickle",
+    "yaml",
+    "IPython",
+    "jinja2",
+    "keras.src.saving",
+    "tensorflow.python.ops.script_ops",
 )
 _DANGEROUS_BUILTINS = frozenset(
     {
@@ -184,89 +261,398 @@ _SAFE_GLOBALS: dict[str, frozenset[str]] = {
         }
     ),
     "numpy": frozenset({"ndarray", "dtype"}),
+    "numpy.core.numeric": frozenset({"_frombuffer"}),
+    "numpy._core.numeric": frozenset({"_frombuffer"}),
+    "joblib.numpy_pickle": frozenset({"NumpyArrayWrapper", "NDArrayWrapper"}),
     "numpy.core.multiarray": frozenset({"_reconstruct", "scalar"}),
     "numpy._core.multiarray": frozenset({"_reconstruct", "scalar"}),
 }
-
-_STRING_OPS = frozenset({"STRING", "BINSTRING", "SHORT_BINSTRING", "UNICODE", "SHORT_BINUNICODE", "BINUNICODE", "BINUNICODE8"})
 
 
 def _global_severity(module: str | None, name: str | None) -> str | None:
     """Severity for one imported callable, or None when it is known safe."""
     if not module or not name:
-        return WARNING
+        return DANGEROUS
+    # Protocol 4 resolves dotted names attribute by attribute
+    # ("dict.__class__.__base__.__subclasses__"), so any dunder hop is an
+    # escape hatch to arbitrary objects.
+    parts = name.split(".")
+    if any(p.startswith("__") and p.endswith("__") for p in parts):
+        return DANGEROUS
     if module in ("builtins", "__builtin__"):
-        if name in _DANGEROUS_BUILTINS:
+        if parts[0] in _DANGEROUS_BUILTINS:
             return DANGEROUS
         return None if name in _SAFE_BUILTINS else WARNING
     if module.split(".")[0] in _DANGEROUS_MODULES:
+        return DANGEROUS
+    if any(module == pkg or module.startswith(pkg + ".") for pkg in _DANGEROUS_PACKAGES):
+        return DANGEROUS
+    if parts[0] in _DANGEROUS_GLOBALS.get(module, ()):
         return DANGEROUS
     if name in _SAFE_GLOBALS.get(module, ()):
         return None
     return WARNING
 
 
-def _imports_in_one_pickle(stream: io.BytesIO) -> set[tuple[str | None, str | None]]:
-    """Walk one pickle (up to STOP) and return the (module, name) pairs it imports."""
-    imports: set[tuple[str | None, str | None]] = set()
-    recent: list[object] = []  # values pushed by string / memo-get opcodes
-    memo: dict[int, object] = {}
-    for opcode, arg, _pos in pickletools.genops(stream):
+_STRING_OPS = frozenset({"STRING", "BINSTRING", "SHORT_BINSTRING", "UNICODE", "SHORT_BINUNICODE", "BINUNICODE", "BINUNICODE8"})
+_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
+
+# Hard limits that keep a hostile file from exhausting the scanner. Hitting
+# one means the rest of the stream was not checked, and a loader would still
+# run it, so the file is reported as dangerous rather than quietly passed.
+# Caps are counted per file and kept low enough that a small hostile file
+# cannot hold the scanner for long: a wall-clock deadline backs them up.
+MAX_PICKLE_OPS = 5_000_000
+MAX_DECOMPRESSED = 2 * 1024**3
+MAX_SCAN_SECONDS = 10.0
+_MAX_ARG = 1 << 20  # larger string/bytes arguments are skipped, not held in memory
+_MAX_LINE = 1 << 16  # newline-terminated arguments (protocol 0)
+_SKIP_CHUNK = 1 << 20
+
+# Length-prefixed argument types: struct format of the length field.
+_LEN_ARGS = {
+    "string4": "<i",
+    "long4": "<i",
+    "bytes4": "<I",
+    "unicodestring4": "<I",
+    "bytes8": "<Q",
+    "unicodestring8": "<Q",
+    "bytearray8": "<Q",
+}
+
+Imports = set[tuple[str | None, str | None]]
+
+
+class _Unknown:
+    """A stack value the scanner does not track (a number, a list, a call result)."""
+
+
+_UNKNOWN = _Unknown()
+_MARK = object()
+
+
+class _ScanLimit(Exception):
+    """The stream is bigger than the scanner is willing to walk."""
+
+
+class _Reader:
+    """Read-only view of a byte stream with a one-byte pushback and bounded lines.
+
+    ``pickletools`` reads newline-terminated arguments with an unbounded
+    ``readline``; this wrapper caps it so a single huge "line" cannot exhaust
+    memory. It also counts bytes so a decompression bomb is stopped.
+    """
+
+    def __init__(self, raw, limit: int | None = None) -> None:
+        self._raw = raw
+        self._pushback = b""
+        self.pos = 0
+        self._limit = limit
+        self.deadline = time.monotonic() + MAX_SCAN_SECONDS
+
+    def check_time(self) -> None:
+        if time.monotonic() > self.deadline:
+            raise _ScanLimit(f"took longer than {MAX_SCAN_SECONDS:g} seconds")
+
+    def _count(self, data: bytes) -> bytes:
+        self.pos += len(data)
+        if self._limit is not None and self.pos > self._limit:
+            raise _ScanLimit(f"more than {self._limit} bytes after decompression")
+        return data
+
+    def read(self, n: int = -1) -> bytes:
+        if n is None or n < 0:
+            raise ValueError("unbounded read")
+        head, self._pushback = self._pushback[:n], self._pushback[n:]
+        return self._count(head + (self._raw.read(n - len(head)) if n > len(head) else b""))
+
+    def readline(self, size: int = -1) -> bytes:
+        line = self._pushback
+        self._pushback = b""
+        if not line.endswith(b"\n"):
+            line += self._raw.readline(_MAX_LINE)
+        return self._count(line)
+
+    def peek1(self) -> bytes:
+        if not self._pushback:
+            self._pushback = self._raw.read(1)
+        return self._pushback[:1]
+
+    def skip(self, n: int) -> None:
+        while n > 0:
+            self.check_time()
+            chunk = self.read(min(n, _SKIP_CHUNK))
+            if not chunk:
+                raise ValueError("argument runs past the end of the stream")
+            n -= len(chunk)
+
+
+def _genops(reader: _Reader):
+    """Like ``pickletools.genops`` but never holds a huge argument in memory."""
+    while True:
+        code = reader.read(1)
+        if not code:
+            raise ValueError("pickle ended before STOP")
+        opcode = pickletools.code2op.get(code.decode("latin-1"))
+        if opcode is None:
+            raise ValueError(f"unknown opcode {code!r}")
+        spec = opcode.arg
+        if spec is None:
+            arg = None
+        elif spec.name in _LEN_ARGS:
+            fmt = _LEN_ARGS[spec.name]
+            raw = reader.read(struct.calcsize(fmt))
+            if len(raw) < struct.calcsize(fmt):
+                raise ValueError("truncated argument length")
+            (n,) = struct.unpack(fmt, raw)
+            if n < 0:
+                raise ValueError("negative argument length")
+            if n > _MAX_ARG:
+                reader.skip(n)
+                arg = _UNKNOWN
+            else:
+                data = reader.read(n)
+                if len(data) < n:
+                    raise ValueError("argument runs past the end of the stream")
+                if spec.name.startswith("unicode"):
+                    arg = data.decode("utf-8", "surrogatepass")
+                elif spec.name == "string4":
+                    arg = data.decode("latin-1")
+                else:
+                    arg = _UNKNOWN
+        else:
+            arg = spec.reader(reader)
+        yield opcode, arg
+        if opcode.name == "STOP":
+            return
+
+
+def _walk_pickle(reader: _Reader, imports: Imports, budget: list[int]) -> None:
+    """Walk one pickle up to STOP, adding every (module, name) it imports.
+
+    The pickle VM stack is simulated so that STACK_GLOBAL is resolved from
+    the two values really on top of the stack, wherever they came from
+    (string opcodes, the memo, DUP). Imports are added to the caller's set as
+    they are met, so a stream that breaks halfway still reports everything a
+    loader would have run before failing.
+    """
+    stack: list[object] = []
+    memo: dict[object, object] = {}
+
+    def pop() -> object:
+        return stack.pop() if stack else _UNKNOWN
+
+    def pop_to_mark() -> None:
+        while stack:
+            if stack.pop() is _MARK:
+                return
+
+    for opcode, arg in _genops(reader):
+        budget[0] -= 1
+        if budget[0] < 0:
+            raise _ScanLimit(f"more than {MAX_PICKLE_OPS} opcodes")
+        if not budget[0] & 0xFFF:
+            reader.check_time()
         op = opcode.name
         if op in _STRING_OPS:
-            recent.append(arg)
-        elif op == "MEMOIZE":
-            memo[len(memo)] = recent[-1] if recent else None
-        elif op in ("PUT", "BINPUT", "LONG_BINPUT"):
-            memo[arg] = recent[-1] if recent else None
-        elif op in ("GET", "BINGET", "LONG_BINGET"):
-            recent.append(memo.get(arg))
+            stack.append(arg if isinstance(arg, str) else _UNKNOWN)
+        elif op == "MARK":
+            stack.append(_MARK)
         elif op in ("GLOBAL", "INST"):
             module, _, name = str(arg).partition(" ")
             imports.add((module, name))
+            if op == "INST":
+                pop_to_mark()
+            stack.append(_UNKNOWN)
         elif op == "STACK_GLOBAL":
-            if len(recent) >= 2 and isinstance(recent[-2], str) and isinstance(recent[-1], str):
-                imports.add((recent[-2], recent[-1]))
+            name, module = pop(), pop()
+            if isinstance(module, str) and isinstance(name, str):
+                imports.add((module, name))
             else:
                 imports.add((None, None))
-    return imports
+            stack.append(_UNKNOWN)
+        elif op == "MEMOIZE":
+            memo[len(memo)] = stack[-1] if stack else _UNKNOWN
+        elif op in ("PUT", "BINPUT", "LONG_BINPUT"):
+            memo[arg] = stack[-1] if stack else _UNKNOWN
+        elif op in ("GET", "BINGET", "LONG_BINGET"):
+            stack.append(memo.get(arg, _UNKNOWN))
+        elif op == "DUP":
+            stack.append(stack[-1] if stack else _UNKNOWN)
+        elif op == "STOP":
+            return
+        else:
+            # Generic effect from the opcode's documented stack signature.
+            before = opcode.stack_before
+            if pickletools.markobject in before:
+                pop_to_mark()
+                for _ in range(before.index(pickletools.markobject)):
+                    pop()
+            else:
+                for _ in before:
+                    pop()
+            stack.extend(_UNKNOWN for _ in opcode.stack_after)
+
+
+def _identifier_like(module: str | None, name: str | None) -> bool:
+    return bool(module and name and _NAME_RE.fullmatch(module) and _NAME_RE.fullmatch(name))
+
+
+def _scan_pickle_stream(raw, label: str, limit: int | None = None) -> list[Finding]:
+    """Scan a pickle stream read from a file-like object, never loading it.
+
+    label names a member inside an archive; it is empty for the file itself.
+    """
+    at = f"{label}: " if label else ""
+    reader = _Reader(raw, limit)
+    imports: Imports = set()
+    findings: list[Finding] = []
+    budget = [MAX_PICKLE_OPS]
+    try:
+        _walk_pickle(reader, imports, budget)
+        # Legacy torch files hold several pickles back to back, followed by
+        # raw tensor storage. Keep going while the next bytes parse as a
+        # pickle; from a stream that breaks, keep only plain dotted names so
+        # random tensor bytes do not raise false alarms.
+        while reader.peek1():
+            more: Imports = set()
+            try:
+                _walk_pickle(reader, more, budget)
+            except _ScanLimit:
+                imports |= more
+                raise
+            except Exception:  # noqa: BLE001 - trailing data that is not a pickle
+                imports |= {mn for mn in more if _identifier_like(*mn)}
+                break
+            imports |= more
+    except _ScanLimit as exc:
+        findings.append(
+            Finding(
+                DANGEROUS,
+                f"{at}stopped scanning ({exc}); the rest of the pickle is unverified and would still run when loaded",
+            )
+        )
+    except Exception as exc:  # noqa: BLE001 - malformed stream: report, never crash
+        # A loader stops at the same broken byte, so nothing after it runs;
+        # everything before it is still reported below.
+        if any(module == "joblib.numpy_pickle" for module, _ in imports):
+            # joblib writes raw array bytes inside the pickle stream, and its
+            # loader skips them and carries on: what follows is not checked.
+            message = (
+                f"{at}joblib file with embedded NumPy arrays: modeloath cannot read past the first array, "
+                "so anything after it is unverified"
+            )
+        else:
+            message = f"{at}could not parse pickle stream ({type(exc).__name__}); contents after that point unverified"
+        findings.append(Finding(WARNING, message))
+
+    for module, name in sorted(imports, key=lambda mn: (str(mn[0]), str(mn[1]))):
+        severity = _global_severity(module, name)
+        if module is None:
+            findings.append(
+                Finding(DANGEROUS, f"{at}imports a callable whose name is computed while loading; it cannot be verified")
+            )
+        elif severity == DANGEROUS:
+            findings.append(
+                Finding(DANGEROUS, f"{at}imports {module}.{name}, which can run code or touch files/network when loaded")
+            )
+        elif severity == WARNING:
+            findings.append(Finding(WARNING, f"{at}imports {module}.{name}, not on the allowlist of known-safe ML callables"))
+    return findings
 
 
 def scan_pickle_bytes(data: bytes, label: str = "pickle") -> list[Finding]:
     """Report the callables a pickle stream would import when loaded."""
-    findings: list[Finding] = []
-    imports: set[tuple[str | None, str | None]] = set()
-    stream = io.BytesIO(data)
-    try:
-        # Legacy torch files hold several pickles back to back, followed by
-        # raw tensor storage. Keep scanning while another pickle follows.
-        while stream.tell() < len(data):
-            imports |= _imports_in_one_pickle(stream)
-            if data[stream.tell() : stream.tell() + 1] != b"\x80":
-                break
-    except Exception as exc:  # malformed stream: report, never crash
-        findings.append(Finding(WARNING, f"{label}: could not parse pickle stream ({type(exc).__name__}); contents unverified"))
+    return _scan_pickle_stream(io.BytesIO(data), label)
 
-    for module, name in sorted(imports, key=lambda mn: (str(mn[0]), str(mn[1]))):
-        severity = _global_severity(module, name)
-        if severity == DANGEROUS:
-            findings.append(
-                Finding(DANGEROUS, f"{label}: imports {module}.{name}, which can run code or touch files/network when loaded")
+
+def _is_zlib(head: bytes) -> bool:
+    return len(head) >= 2 and head[0] == 0x78 and (head[0] * 256 + head[1]) % 31 == 0
+
+
+class _ZlibStream:
+    """Minimal streaming zlib reader (joblib's default compressor)."""
+
+    def __init__(self, fh) -> None:
+        self._fh = fh
+        self._d = zlib.decompressobj()
+        self._buf = b""
+
+    def read(self, n: int) -> bytes:
+        while len(self._buf) < n and not self._d.eof:
+            chunk = self._d.unconsumed_tail or self._fh.read(_SKIP_CHUNK)
+            if not chunk:
+                break
+            self._buf += self._d.decompress(chunk, max(n - len(self._buf), 1 << 16))
+        out, self._buf = self._buf[:n], self._buf[n:]
+        return out
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self._fh.close()
+
+    def readline(self, limit: int) -> bytes:
+        out = b""
+        while len(out) < limit:
+            c = self.read(1)
+            out += c
+            if not c or c == b"\n":
+                break
+        return out
+
+
+_COMPRESSED = (
+    (b"\x1f\x8b", "gzip"),
+    (b"BZh", "bz2"),
+    (b"\xfd7zXZ\x00", "xz"),
+    (b"\x5d\x00\x00", "lzma"),
+    (b"\x04\x22\x4d\x18", "lz4"),
+    (b"\x28\xb5\x2f\xfd", "zstd"),
+)
+
+
+def _compression(head: bytes) -> str | None:
+    for magic, kind in _COMPRESSED:
+        if head.startswith(magic):
+            return kind
+    return "zlib" if _is_zlib(head) else None
+
+
+def _open_decompressed(path: Path, kind: str):
+    if kind == "gzip":
+        return gzip.open(path, "rb")
+    if kind == "bz2":
+        return bz2.open(path, "rb")
+    if kind in ("xz", "lzma"):
+        return lzma.open(path, "rb")
+    if kind == "zlib":
+        return _ZlibStream(open(path, "rb"))  # noqa: SIM115 - closed by the wrapper
+    return None
+
+
+def _scan_compressed_pickle(path: Path, kind: str) -> list[Finding]:
+    stream = _open_decompressed(path, kind)
+    if stream is None:
+        return [
+            Finding(
+                DANGEROUS,
+                f"pickle compressed with {kind}, which modeloath cannot open; loading it would run code that was not checked",
             )
-        elif severity == WARNING:
-            if module is None:
-                findings.append(Finding(WARNING, f"{label}: imports a callable that could not be resolved statically"))
-            else:
-                findings.append(
-                    Finding(WARNING, f"{label}: imports {module}.{name}, not on the allowlist of known-safe ML callables")
-                )
-    return findings
+        ]
+    try:
+        with stream:
+            return [
+                Finding(INFO, f"{kind}-compressed pickle (joblib style); scanned after decompressing in memory-safe chunks")
+            ] + _scan_pickle_stream(stream, "", MAX_DECOMPRESSED)
+    except (OSError, EOFError, zlib.error, lzma.LZMAError) as exc:
+        return [Finding(WARNING, f"{kind} stream is corrupt ({type(exc).__name__}); contents unverified")]
 
 
 def _scan_pickle_file(path: Path) -> list[Finding]:
-    if path.stat().st_size > MAX_PICKLE_BYTES:
-        return [Finding(WARNING, f"pickle larger than {MAX_PICKLE_BYTES} bytes; not scanned")]
-    return scan_pickle_bytes(path.read_bytes(), path.name)
+    with open(path, "rb") as fh:
+        return _scan_pickle_stream(fh, "")
 
 
 def _scan_zip_checkpoint(path: Path) -> list[Finding]:
@@ -275,13 +661,17 @@ def _scan_zip_checkpoint(path: Path) -> list[Finding]:
     try:
         with zipfile.ZipFile(path) as zf:
             for info in zf.infolist():
-                if not info.filename.endswith(".pkl"):
+                if info.is_dir() or info.flag_bits & 0x1:
                     continue
-                if info.file_size > MAX_PICKLE_BYTES:
-                    findings.append(Finding(WARNING, f"{info.filename}: pickle too large; not scanned"))
+                # torch.load reads <archive>/data.pkl, but any member that is a
+                # pickle is scanned: other loaders may read it.
+                with zf.open(info) as member:
+                    head = member.read(64)
+                if not (info.filename.endswith(".pkl") or _looks_like_pickle_head(head)):
                     continue
-                findings.extend(scan_pickle_bytes(zf.read(info), info.filename))
-    except zipfile.BadZipFile as exc:
+                with zf.open(info) as member:
+                    findings.extend(_scan_pickle_stream(member, info.filename, MAX_DECOMPRESSED))
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, OSError, zlib.error) as exc:
         findings.append(Finding(WARNING, f"malformed zip archive: {exc}"))
     return findings
 
@@ -291,33 +681,45 @@ def _scan_zip_checkpoint(path: Path) -> list[Finding]:
 # --------------------------------------------------------------------------
 
 
-def check_safetensors(path: Path) -> list[Finding]:
-    """Validate the safetensors header: bounds, offsets, no gaps or overlaps."""
+def _read_safetensors_header(path: Path) -> tuple[dict | None, int, str | None]:
+    """(header, header_len, problem). header is None when problem is set."""
     size = path.stat().st_size
     with open(path, "rb") as fh:
         raw = fh.read(8)
         if len(raw) < 8:
-            return [Finding(WARNING, "safetensors file too small to hold a header")]
+            return None, 0, "safetensors file too small to hold a header"
         (header_len,) = struct.unpack("<Q", raw)
         if header_len > MAX_SAFETENSORS_HEADER or 8 + header_len > size:
-            return [Finding(WARNING, f"safetensors header length {header_len} is invalid")]
+            return None, 0, f"safetensors header length {header_len} is invalid"
         try:
             header = json.loads(fh.read(header_len))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            return [Finding(WARNING, "safetensors header is not valid JSON")]
+        except (UnicodeDecodeError, ValueError, RecursionError):
+            # ValueError covers JSONDecodeError and absurdly long numbers;
+            # RecursionError a header nested thousands of levels deep.
+            return None, 0, "safetensors header is not valid JSON"
     if not isinstance(header, dict):
-        return [Finding(WARNING, "safetensors header is not a JSON object")]
+        return None, 0, "safetensors header is not a JSON object"
+    return header, header_len, None
 
-    data_len = size - 8 - header_len
+
+def check_safetensors(path: Path) -> list[Finding]:
+    """Validate the safetensors header: bounds, offsets, no gaps or overlaps."""
+    header, header_len, problem = _read_safetensors_header(path)
+    if header is None:
+        return [Finding(WARNING, problem or "unreadable safetensors header")]
+
+    data_len = path.stat().st_size - 8 - header_len
     ranges: list[tuple[int, int]] = []
     for name, info in header.items():
         if name == "__metadata__":
             continue
+        if name == "<header>":
+            return [Finding(WARNING, "safetensors tensor uses the reserved name '<header>'")]
         offsets = info.get("data_offsets") if isinstance(info, dict) else None
         if (
             not isinstance(offsets, list)
             or len(offsets) != 2
-            or not all(isinstance(o, int) for o in offsets)
+            or not all(type(o) is int for o in offsets)
             or not 0 <= offsets[0] <= offsets[1] <= data_len
         ):
             return [Finding(WARNING, f"safetensors tensor {name!r} has invalid data_offsets")]
@@ -333,35 +735,161 @@ def check_safetensors(path: Path) -> list[Finding]:
     return []
 
 
-def scan_file(path: str | Path) -> list[Finding]:
-    """Static safety checks for one file. Never executes or unpickles it."""
-    path = Path(path)
+_PROTO0_FIRST = frozenset(b"c(]})iIJKLMNSVFGUXdlt")  # opcodes a protocol 0/1 pickle can start with
+_PICKLE_IN_COMPRESSED = (".gz", ".bz2", ".xz", ".lzma", ".z", ".zlib")
+
+
+def _looks_like_pickle_head(head: bytes) -> bool:
+    return len(head) >= 2 and head[0] == 0x80 and head[1] <= 5
+
+
+def _is_headerless_pickle(path: Path) -> bool:
+    """True when the file starts with a protocol 0/1 pickle that a loader would accept.
+
+    pickle.load stops at the first STOP and ignores what follows, so trailing
+    bytes do not make it safe. To avoid calling an ordinary text file that
+    happens to parse (say "N." ) a pickle, it must either fill the whole file
+    or import something.
+    """
+    imports: Imports = set()
+    try:
+        with open(path, "rb") as fh:
+            reader = _Reader(fh)
+            _walk_pickle(reader, imports, [MAX_PICKLE_OPS])
+            return bool(imports) or not reader.peek1()
+    except Exception:  # noqa: BLE001 - anything that does not parse is not a pickle
+        return False
+
+
+def _descr_has_object(descr: object) -> bool:
+    """True when a NumPy dtype description holds Python objects (type code O)."""
+    if isinstance(descr, str):
+        return descr.lstrip("<>|=").startswith("O")
+    if isinstance(descr, (list, tuple)):
+        return any(_descr_has_object(part) for part in descr)
+    return False
+
+
+def _npy_findings(header_bytes: bytes, label: str = "") -> list[Finding]:
+    prefix = f"{label}: " if label else ""
+    if not header_bytes.startswith(b"\x93NUMPY") or len(header_bytes) < 10:
+        return [Finding(WARNING, f"{prefix}file does not start with the NumPy .npy magic")]
+    major = header_bytes[6]
+    if major == 1:
+        (hlen,), start = struct.unpack("<H", header_bytes[8:10]), 10
+    elif len(header_bytes) >= 12:
+        (hlen,), start = struct.unpack("<I", header_bytes[8:12]), 12
+    else:
+        return [Finding(WARNING, f"{prefix}truncated .npy header")]
+    try:
+        header = ast.literal_eval(header_bytes[start : start + hlen].decode("latin-1"))
+        descr = header["descr"]
+    except (ValueError, SyntaxError, KeyError, TypeError, MemoryError, RecursionError):
+        return [Finding(WARNING, f"{prefix}unreadable .npy header; cannot tell whether it holds pickled objects")]
+    if _descr_has_object(descr):
+        return [Finding(WARNING, f"{prefix}object array: loading needs allow_pickle=True, which runs pickle")]
+    return []
+
+
+_NPY_HEADER_MAX = 1 << 20
+
+
+def _npy_header_size(head: bytes) -> int:
+    """Declared header length after the 10 (v1) or 12 (v2/v3) byte preamble."""
+    if head[6] == 1:
+        return struct.unpack("<H", head[8:10])[0]
+    return struct.unpack("<I", (head[8:12] + bytes(4))[:4])[0]
+
+
+def _npz_object_arrays(path: Path) -> list[Finding]:
+    findings: list[Finding] = []
+    try:
+        with zipfile.ZipFile(path) as zf:
+            for info in zf.infolist()[:10_000]:
+                if info.filename.endswith(".npy") and not info.flag_bits & 0x1:
+                    with zf.open(info) as member:
+                        head = member.read(12)
+                        if len(head) >= 10 and head.startswith(b"\x93NUMPY"):
+                            size = _npy_header_size(head)
+                            head += member.read(min(size, _NPY_HEADER_MAX))
+                    findings.extend(_npy_findings(head, info.filename))
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, OSError, zlib.error, struct.error):
+        pass  # content checks report an unreadable archive
+    return findings
+
+
+def _npy_file(path: Path) -> list[Finding]:
+    with open(path, "rb") as fh:
+        head = fh.read(12)
+        if len(head) >= 10 and head.startswith(b"\x93NUMPY"):
+            size = _npy_header_size(head)
+            head += fh.read(min(size, _NPY_HEADER_MAX))
+    return _npy_findings(head)
+
+
+def _decompressed_head(path: Path, kind: str) -> bytes:
+    try:
+        stream = _open_decompressed(path, kind)
+        if stream is None:
+            return b""
+        with stream:
+            return stream.read(2)
+    except (OSError, EOFError, zlib.error, lzma.LZMAError):
+        return b""
+
+
+def _model_format_findings(path: Path, head: bytes) -> list[Finding]:
     ext = path.suffix.lower()
+    suffixes = [s.lower() for s in path.suffixes]
     if ext == ".safetensors":
         return check_safetensors(path)
-
-    with open(path, "rb") as fh:
-        head = fh.read(4096)
-
     if ext == ".gguf":
         return [] if head.startswith(b"GGUF") else [Finding(WARNING, "file does not start with the GGUF magic")]
     if ext == ".npy":
-        if head.startswith(b"\x93NUMPY") and b"'descr': '|O'" in head:
-            return [Finding(WARNING, "object array: loading needs allow_pickle=True, which runs pickle")]
-        return []
+        return _npy_file(path)
     if ext == ".npz" and head.startswith(b"PK\x03\x04"):
-        return []  # members are .npy; object arrays need allow_pickle (off by default)
+        return _npz_object_arrays(path)
 
-    findings: list[Finding] = []
+    kind = _compression(head)
+    pickle_named = any(s in PICKLE_EXTENSIONS for s in suffixes)
     if head.startswith(b"PK\x03\x04") and ext in PICKLE_EXTENSIONS:
         findings = _scan_zip_checkpoint(path)
-    elif head.startswith(b"\x80") or ext in (".pkl", ".pickle", ".joblib"):
+    elif kind and (pickle_named or (ext in _PICKLE_IN_COMPRESSED and _looks_like_pickle_head(_decompressed_head(path, kind)))):
+        # joblib.dump(..., compress=...) and pickle.dump(gzip.open(...)).
+        findings = _scan_compressed_pickle(path, kind)
+    elif _looks_like_pickle_head(head) or ext in (".pkl", ".pickle", ".joblib"):
         findings = _scan_pickle_file(path)
+    elif head[:1] and head[0] in _PROTO0_FIRST and _is_headerless_pickle(path):
+        # A protocol 0/1 pickle has no magic number: it is found by parsing.
+        findings = _scan_pickle_file(path)
+        if ext not in PICKLE_EXTENSIONS:
+            findings.insert(
+                0, Finding(WARNING, f"named like a {ext or 'plain'} file but is actually a pickle, which runs code when loaded")
+            )
     else:
         return []  # e.g. a raw .bin that is not a pickle
-
     findings.insert(0, Finding(INFO, "pickle-based format: loading it can run code; prefer safetensors"))
     return findings
+
+
+def scan_file(path: str | Path, name: str | None = None) -> list[Finding]:
+    """Static safety checks for one file. Never executes, imports, unpickles or extracts it.
+
+    name is the path shown to users (relative to the sealed directory); it
+    defaults to the file name.
+    """
+    path = Path(path)
+    label = name or path.name
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(4096)
+    except OSError as exc:
+        return [Finding(WARNING, f"could not read the file ({type(exc).__name__}); not checked")]
+    try:
+        model = _model_format_findings(path, head)
+    except Exception as exc:  # noqa: BLE001 - one odd file must never stop a scan of many
+        model = [Finding(WARNING, f"could not be fully checked ({type(exc).__name__}); treat it as unverified")]
+    return model + scan_content(path, label, head)
 
 
 def safetensors_layout(path: str | Path) -> list[tuple[str, int, int]] | None:
@@ -374,9 +902,9 @@ def safetensors_layout(path: str | Path) -> list[tuple[str, int, int]] | None:
     path = Path(path)
     if check_safetensors(path):
         return None
-    with open(path, "rb") as fh:
-        (header_len,) = struct.unpack("<Q", fh.read(8))
-        header = json.loads(fh.read(header_len))
+    header, header_len, _ = _read_safetensors_header(path)
+    if header is None:
+        return None
     base = 8 + header_len
     layout = [("<header>", 0, base)]
     for name, info in header.items():

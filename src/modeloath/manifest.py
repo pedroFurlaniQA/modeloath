@@ -47,9 +47,29 @@ def is_safe_relpath(path: str) -> bool:
     return all(part not in ("", ".", "..") for part in path.split("/"))
 
 
+_REPARSE_POINT = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT: symlinks, junctions, mount points
+
+
 def _is_link(path: Path) -> bool:
-    is_junction = getattr(path, "is_junction", None)  # Windows junctions, Python 3.12+
-    return path.is_symlink() or bool(is_junction and is_junction())
+    if path.is_symlink():
+        return True
+    # Windows junctions are not symlinks to Python; Path.is_junction only
+    # exists from 3.12, so read the reparse-point attribute directly.
+    try:
+        attributes = getattr(os.lstat(path), "st_file_attributes", 0)
+    except OSError:
+        return False
+    return bool(attributes & _REPARSE_POINT)
+
+
+def _relative_inside(path: str | Path | None, root: Path) -> str | None:
+    """path relative to root (POSIX), or None when it is not inside root."""
+    if path is None:
+        return None
+    try:
+        return Path(path).resolve().relative_to(root.resolve()).as_posix()
+    except (ValueError, OSError):
+        return None
 
 
 def default_manifest_path(root: str | Path) -> Path:
@@ -61,13 +81,18 @@ def default_manifest_path(root: str | Path) -> Path:
     return root / MANIFEST_NAME
 
 
-def list_files(root: str | Path, exclude: Sequence[str] = ()) -> Listing:
+def list_files(root: str | Path, exclude: Sequence[str] = (), manifest_path: str | Path | None = None) -> Listing:
     """Every regular file under root (sorted, POSIX-style relative paths).
 
     Symlinks and junctions are never followed: they are returned apart so the
     caller can refuse them, since they could point outside the directory.
+    manifest_path is the manifest in use (default: <root>/modeloath.manifest.json,
+    or the legacy name if only that exists). Only that one file is left out:
+    any other file that merely has a manifest's name is listed like the rest,
+    so nobody can hide a payload by naming it "modeloath.manifest.json".
     """
     root = Path(root)
+    skip = _relative_inside(default_manifest_path(root) if manifest_path is None else manifest_path, root)
     files: list[str] = []
     links: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
@@ -79,7 +104,7 @@ def list_files(root: str | Path, exclude: Sequence[str] = ()) -> Listing:
         for name in filenames:
             path = current / name
             rel = path.relative_to(root).as_posix()
-            if rel in MANIFEST_NAMES or any(fnmatch.fnmatchcase(rel, p) for p in exclude):
+            if rel == skip or any(fnmatch.fnmatchcase(rel, p) for p in exclude):
                 continue
             if _is_link(path):
                 links.append(rel)
@@ -115,6 +140,7 @@ def build_manifest(
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     sensitive: Sequence[str] = (),
     hmac_key: bytes | None = None,
+    manifest_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Describe every file under root.
 
@@ -132,7 +158,7 @@ def build_manifest(
         raise ManifestError("chunk size must be >= 0")
     if sensitive and hmac_key is None:
         raise ManifestError("sensitive files need an HMAC key")
-    listing = list_files(root, exclude)
+    listing = list_files(root, exclude, root / MANIFEST_NAME if manifest_path is None else manifest_path)
     if listing.symlinks:
         raise ManifestError("symlinks are not allowed: " + ", ".join(listing.symlinks))
 
@@ -155,7 +181,12 @@ def build_manifest(
             entry["sha256"] = result.digest
             if chunked:
                 entry["chunks"] = result.chunks
-        entry["findings"] = [f.to_dict() for f in scan_file(path)]
+        findings = scan_file(path, rel)
+        if "hmac_sha256" in entry:
+            # A sensitive file is already known to hold personal data, and the
+            # manifest is shared: don't record what kind or how much.
+            findings = [f for f in findings if not f.message.startswith("contains ")]
+        entry["findings"] = [f.to_dict() for f in findings]
         entries.append(entry)
 
     return {
@@ -185,12 +216,13 @@ def seal_directory(
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     sensitive: Sequence[str] = (),
     hmac_key: bytes | None = None,
+    manifest_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Build the manifest for root and return it signed, inside an envelope.
 
     signer is an Ed25519 private key or any Signer (e.g. Sigstore keyless).
     """
-    manifest = build_manifest(root, exclude, chunk_size, sensitive, hmac_key)
+    manifest = build_manifest(root, exclude, chunk_size, sensitive, hmac_key, manifest_path)
     flagged = dangerous_files(manifest)
     if flagged and not allow_dangerous:
         raise DangerousContentError("refusing to seal files that can run code when loaded: " + ", ".join(flagged))
@@ -206,8 +238,8 @@ def read_envelope(path: str | Path) -> dict[str, Any]:
         envelope = json.loads(Path(path).read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise ManifestError(f"manifest not found: {path}") from exc
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ManifestError(f"cannot read manifest {path}: {exc}") from exc
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
+        raise ManifestError(f"cannot read manifest {path}: {type(exc).__name__}") from exc
 
     if not isinstance(envelope, dict):
         raise ManifestError("manifest envelope must be a JSON object")

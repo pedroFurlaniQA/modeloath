@@ -22,7 +22,7 @@ from typing import Any
 
 from . import __version__
 from .errors import ManifestError
-from .signing import Signer, Trust, as_signer, as_trust, canonical_json, describe_signer
+from .signing import Signer, Trust, as_signer, as_trust, canonical_json
 from .verify import VerifyReport
 
 REPORT_SCHEMA = 1
@@ -59,7 +59,8 @@ def artifact_record(
         "directory": str(directory),
         "manifest_sha256": hashlib.sha256(canonical_json(manifest)).hexdigest(),
         "merkle_root": manifest.get("merkle_root"),
-        "signer_key_id": describe_signer(envelope["signature"]),
+        # The identity the trust check accepted, never the manifest's own claim.
+        "signer_key_id": before.signer_key_id,
         "file_count": manifest.get("file_count"),
         "verified_before": before.ok,
         "verified_after": after.ok if after else None,

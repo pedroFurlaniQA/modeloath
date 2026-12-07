@@ -63,10 +63,13 @@ runs:
         MODELOATH_CERT_IDENTITY: ${{ inputs.cert-identity }}
         MODELOATH_CERT_ISSUER: ${{ inputs.cert-oidc-issuer }}
       run: |
-        args=(verify "$MODELOATH_DIRECTORY" --summary-file "$GITHUB_STEP_SUMMARY")
-        if [ -n "$MODELOATH_PUBKEY" ]; then args+=(--pubkey "$MODELOATH_PUBKEY"); fi
-        if [ -n "$MODELOATH_CERT_IDENTITY" ]; then args+=(--cert-identity "$MODELOATH_CERT_IDENTITY"); fi
-        if [ -n "$MODELOATH_CERT_ISSUER" ]; then args+=(--cert-oidc-issuer "$MODELOATH_CERT_ISSUER"); fi
-        if [ -n "$MODELOATH_MANIFEST" ]; then args+=(--manifest "$MODELOATH_MANIFEST"); fi
-        if [ -n "$MODELOATH_HMAC_KEY" ]; then args+=(--hmac-key "$MODELOATH_HMAC_KEY"); fi
+        # "--opt=value" and the final "--" keep inputs that start with a dash
+        # from being read as options.
+        args=(verify "--summary-file=$GITHUB_STEP_SUMMARY")
+        if [ -n "$MODELOATH_PUBKEY" ]; then args+=("--pubkey=$MODELOATH_PUBKEY"); fi
+        if [ -n "$MODELOATH_CERT_IDENTITY" ]; then args+=("--cert-identity=$MODELOATH_CERT_IDENTITY"); fi
+        if [ -n "$MODELOATH_CERT_ISSUER" ]; then args+=("--cert-oidc-issuer=$MODELOATH_CERT_ISSUER"); fi
+        if [ -n "$MODELOATH_MANIFEST" ]; then args+=("--manifest=$MODELOATH_MANIFEST"); fi
+        if [ -n "$MODELOATH_HMAC_KEY" ]; then args+=("--hmac-key=$MODELOATH_HMAC_KEY"); fi
+        args+=(-- "$MODELOATH_DIRECTORY")
         modeloath "${args[@]}"

@@ -31,6 +31,7 @@
 
 <p align="center">
   <a href="#설치">설치</a> ·
+  <a href="#어떤-파일이나-폴더든-검사하기">파일 검사</a> ·
   <a href="#빠른-시작">빠른 시작</a> ·
   <a href="#키-없는-서명-sigstore">키 없는 서명</a> ·
   <a href="#테스트-실행-차단하기-pytest-플러그인">pytest 플러그인</a> ·
@@ -52,28 +53,32 @@
 
 > **oath** /oʊθ/ *(영어: 맹세)*: 엄숙하고 구속력 있는 약속. modeloath로 봉인된 모든 모델은 맹세를 지닙니다. 정확히 어떤 바이트가 승인되었는지를 밝힌 서명된 선언이며, 누구나 검증할 수 있습니다.
 
-**기계에 있는 모델과 데이터셋이 승인된 것과 정확히 같다는 점, 그리고 로드할 때 그 안의 어떤 코드도 실행되지 않는다는 점을 증명하세요.**
+**직접 만들지 않은 파일을 열거나, 로드하거나, 배포하기 전에: 이 파일은 안전한가, 그리고 승인된 바로 그 파일인가?**
 
-`modeloath`은 AI 아티팩트(가중치, 체크포인트, 데이터셋)가 담긴 디렉터리를 서명된 매니페스트로 봉인하고, 테스트 머신, CI, 학습 또는 평가 실행 직전 등 어디서든 이를 검증합니다. 다음 세 가지 질문에 답합니다.
+`modeloath`은 아무것도 열거나 로드하거나 실행하지 않고, 다운로드를 공격으로 바꿔 놓는 수법이 파일 안에 숨어 있는지 살펴봅니다. 또한 파일 묶음(모델, 데이터셋, 릴리스, 납품물)을 누구나 검증할 수 있는 서명으로 봉인하므로, 그 파일들이 누군가 승인한 바로 그 파일인지 알 수 있습니다. 다음 네 가지 질문에 답합니다.
 
 | 질문 | 방법 |
 |---|---|
-| **무결성**: 바이트가 하나라도 바뀌었는가? | 파일별 스트리밍 SHA-256 + 전체 집합에 대한 RFC 6962 Merkle 루트 |
+| **안전성**: 이 파일을 열거나 로드하면 내 컴퓨터가 해를 입을 수 있는가? | pickle(시뮬레이션만 하며 unpickle은 절대 하지 않음), 아카이브, Office 문서, PDF, Keras 및 ONNX 모델, 문서로 위장한 프로그램에 대한 정적 분석 |
+| **개인정보**: 유출되어서는 안 되는 것을 담고 있는가? | API 키, 개인 키, 결제 카드 번호, CPF를 찾아내되 절대 출력하지 않음 |
+| **무결성**: 바이트가 하나라도 바뀌었는가? | 파일별, 텐서별, 청크별 스트리밍 SHA-256 + 전체 집합에 대한 RFC 6962 Merkle 루트 |
 | **진위**: 누가 이 파일들을 승인했는가? | 정규화된 매니페스트에 대한 Ed25519 서명, 또는 신원(사람 또는 CI 워크플로)에 묶인 Sigstore 키 없는 서명 |
-| **안전성**: 이 파일을 로드하면 코드가 실행될 수 있는가? | 정적 pickle 오피코드 분석 + safetensors / GGUF / NumPy 형식 검사 (unpickle은 전혀 하지 않음) |
 
-### 도입 배경
+### 누구를 위한 도구인가
 
-- **재현 가능한 평가.** 평가 점수는 어떤 데이터셋과 어떤 가중치로 나온 것인지 증명할 수 있어야 의미가 있습니다. 누군가 `eval.jsonl`을 몰래 고치거나 체크포인트를 바꿔치기하면 결과는 무효가 됩니다.
-- **모델 공급망.** pickle 기반 체크포인트(`.pt`, `.pkl`, `.ckpt`, `.bin`)는 `torch.load` 시 임의의 코드를 실행할 수 있습니다. 내려받은 모델은 로드하기 전에 반드시 검사해야 합니다.
-- **테스트 머신의 민감한 데이터.** 팀은 테스트에 사용된 데이터가 승인된 데이터라는 증거가 필요하지만, 데이터 자체는 해당 머신 밖으로 나가서는 안 됩니다. 매니페스트에는 다이제스트만 기록되며, 작은 민감 파일에는 키 기반 HMAC을 적용해 다이제스트조차 아무 정보도 드러내지 않습니다.
+- **개발자와 ML 엔지니어**: 인터넷에서 모델, 체크포인트, 데이터셋을 가져오는 사람. pickle 기반 형식(`.pt`, `.pkl`, `.ckpt`, `.bin`, `.joblib`)은 로드할 때 코드를 실행합니다. `check`는 `torch.load`보다 먼저 이를 알려 줍니다.
+- **QA 및 테스트 팀**: 테스트나 평가가 어떤 데이터와 어떤 가중치로 실행되었는지, 그리고 실행 중에 아무것도 바뀌지 않았음을 증명해야 하면서도 데이터 자체는 머신 밖으로 내보낼 수 없는 사람.
+- **바이브 코더.** AI 어시스턴트가 패키지, 모델, 샘플 파일을 대신 내려받고, 여러분은 그것이 가져온 것을 실행합니다. `modeloath check`는 여러분이 직접 확인할 시간이 없는 그 한 번의 점검을 대신해 줍니다.
+- **파일을 받는 모든 사람**: 고객이 보낸 zip, 이메일 첨부 파일, 공유 드라이브. 열기 전에 검사하세요.
+
+왜 두 가지가 모두 필요할까요? **같은 파일이 바로 위험한 파일일 수 있기** 때문입니다. 체크섬이나 서명은 여러분이 가진 바이트가 무엇인지를 증명할 뿐, 그 바이트가 안전하다는 것은 증명하지 못합니다. 모델이 게시된 것과 정확히 같으면서도 로드할 때 코드를 실행할 수 있습니다. modeloath은 내용*과* 봉인을 모두 검사합니다.
 
 ### 말이 아닌 증거
 
 | 주장 | 근거 |
 |---|---|
 | Linux, macOS, Windows에서 동작 | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml)가 push마다 세 운영체제에서 Python 3.10과 3.12로 테스트 스위트를 실행 |
-| 탐지한다고 말한 것을 실제로 탐지 | 200개 이상의 테스트: NIST SHA-256 벡터, 속성 기반 비트 반전, 악성 pickle, 위조 서명, 원장 재작성 ([자세히](#테스트)) |
+| 탐지한다고 말한 것을 실제로 탐지 | 350개 이상의 테스트: NIST SHA-256 벡터, 속성 기반 비트 반전, 악성 pickle과 이를 숨기는 수법, 위조 서명, 원장 재작성 ([자세히](#테스트)) |
 | GitHub Action이 변조 시 실제로 실패 | CI가 [데모 평가 세트](examples/demo-release)의 정답 하나를 오염시키고 액션이 실패해야 통과하도록 요구 |
 | 키 없는 서명이 실제 Sigstore에서 동작 | CI 작업이 push마다 자체 OIDC 신원으로 봉인한 뒤, 잘못된 신원과 변조된 파일이 거부되는지 확인 |
 | modeloath은 자신의 봉인을 신뢰 | 모든 릴리스는 CI에서 modeloath로 봉인됩니다. [직접 검증해 보세요](#modeloath-릴리스-검증) |
@@ -87,6 +92,49 @@ pip install "modeloath[sigstore]"    # + keyless signing with Sigstore
 ```
 
 Linux, macOS, Windows에서 Python 3.10 이상이 필요합니다. 필수 의존성은 `cryptography` 하나뿐입니다.
+
+## 어떤 파일이나 폴더든 검사하기
+
+```bash
+modeloath check ./downloads
+```
+
+```
+modeloath check downloads  (4 files)
+
+  DANGER   invoice.pdf.exe
+           double extension: looks like a .pdf file but is a .exe program
+  DANGER   model.pkl
+           imports posix.system, which can run code or touch files/network when loaded
+  CAREFUL  notes.txt
+           contains an AWS access key: anyone who gets this file can use it
+  OK       config.json
+           Nothing suspicious found.
+
+  SEAL     No seal here, so there is no way to tell whether these are the files
+             someone approved.
+           Whoever publishes them can add one with: modeloath seal downloads
+
+  VERDICT  DO NOT USE: do not open, load, run or extract these files.
+           modeloath looks for known tricks without opening or running anything. It
+             is not an antivirus.
+```
+
+아무것도 열거나, unpickle하거나, 압축을 풀거나, 실행하지 않습니다. 폴더에 봉인이 있다면 승인자의 키(`--pubkey`, 또는 `--cert-identity`와 `--cert-oidc-issuer`)를 전달하세요. 그러면 `check`가 파일이 승인된 그 파일이라는 것까지 증명합니다. `--json`은 기계가 읽을 수 있는 결과를 내고, `--strict`를 지정하면 CAREFUL 항목도 실패로 처리합니다.
+
+찾아내는 것:
+
+| 수법 | 예 | 결과 |
+|---|---|---|
+| 모델 파일에 숨긴 코드 | `os.system`, `eval`, `subprocess` 등을 임포트하는 pickle, PyTorch, joblib(압축된 것 포함) 및 레거시 체크포인트, NumPy 객체 배열, Keras `Lambda` 레이어 | DANGER |
+| 다른 것으로 위장한 프로그램 | `invoice.pdf.exe`, 이름 속의 오른쪽에서 왼쪽 재정의 문자, 실제로는 Windows, Linux, macOS 프로그램인 `.jpg`나 `.csv`, `.txt`라는 이름의 pickle | DANGER |
+| 위험한 아카이브 | 압축을 풀 때 폴더 밖으로 빠져나가는 zip 또는 tar 항목(zip slip), 폴더 밖을 가리키는 링크, 내부에 든 프로그램 | DANGER |
+| 도구를 망가뜨리는 아카이브 | zip 폭탄, 중복된 항목 이름, 암호로 보호된 항목 | CAREFUL |
+| 능동형 문서 | Office 매크로(VBA), PDF JavaScript; PDF 실행(launch) 동작 | CAREFUL; DANGER |
+| 다른 파일을 읽는 모델 | 모델 폴더 밖을 가리키는 ONNX 외부 데이터 | DANGER |
+| 유출되어서는 안 되는 데이터 | AWS, GitHub, OpenAI, Anthropic, Google, Hugging Face, Slack, Stripe 키, 개인 키, 결제 카드 번호(Luhn 검사), CPF(검증 숫자 확인) | CAREFUL, 절대 출력하지 않음 |
+
+> **백신 프로그램이 아닙니다.** modeloath은 파일 형식 속에 있는 알려진 수법을 알아볼 뿐, 시그니처나 행위를 기반으로 악성코드를 탐지하지 않습니다. "알려진 문제 없음"은 안전하다는 증명이 아니며, 봉인된 파일은 그것을 승인한 사람만큼만 신뢰할 수 있습니다. [위협 모델](docs/THREAT_MODEL.md)을 참고하세요.
 
 ## 빠른 시작
 
@@ -110,7 +158,7 @@ verify release
 RESULT: FAIL
 ```
 
-아무것도 서명하지 않고 내려받은 모델만 스캔할 수도 있습니다.
+`scan`은 `check`와 같은 탐지 결과를 이전의 기술적인 형식으로 보여 줍니다.
 
 ```bash
 modeloath scan ./downloaded-model
@@ -202,8 +250,8 @@ RESULT: FAIL (1 file(s) deviated during the run: data/train-00003.parquet)
 
 | 코드 | 의미 |
 |---|---|
-| `0` | 서명이 유효하고 모든 파일이 일치 |
-| `1` | 파일이 수정, 추가 또는 삭제됨 (`scan`: 위험한 내용 발견) |
+| `0` | 서명이 유효하고 모든 파일이 일치 (`check`: 알려진 문제 없음, 또는 `--strict` 없이 CAREFUL 항목만 있음) |
+| `1` | 파일이 수정, 추가 또는 삭제됨 (`scan`, `check`: 위험한 내용 발견) |
 | `2` | 서명이 유효하지 않거나 신뢰할 수 없는 키로 서명됨 |
 | `3` | 사용 오류 (키 누락, 잘못된 매니페스트, 봉인 거부) |
 
@@ -287,7 +335,9 @@ modeloath seal ./release               modeloath verify ./release --pubkey model
 - **도메인 분리된 Merkle 트리.** 리프와 내부 노드는 (Certificate Transparency와 마찬가지로) 서로 다른 접두사를 사용하므로, 리프를 내부 노드로 위장할 수 없습니다. 각 리프는 파일 *경로*를 해시와 결합하므로, 두 파일의 내용을 맞바꾸는 것도 탐지됩니다.
 - **제외 목록도 서명됩니다.** `--exclude` 패턴은 서명된 매니페스트 안에 저장됩니다. 검증자는 명령줄로 전달된 제외 항목을 절대 받아들이지 않으므로, 검증 시점에 심어 둔 파일을 숨길 수 없습니다.
 - **심볼릭 링크 금지, 경로 탐색 금지.** 심볼릭 링크와 정션은 거부되며, 서명이 유효하더라도 매니페스트의 경로는 검증됩니다.
-- **pickle 스캐너는 절대 unpickle하지 않습니다.** `pickletools`로 오피코드를 순회하며 `GLOBAL`, `STACK_GLOBAL`, 메모이즈된 문자열을 해석하고, PyTorch zip 체크포인트와 연달아 이어 붙은 레거시 pickle도 처리합니다. 알려진 ML 콜러블(`torch._utils._rebuild_tensor_v2`, `collections.OrderedDict` 등)은 허용하고, `os`, `subprocess`, `builtins.eval` 등은 위험으로 표시하며, 그 밖의 것은 경고로 처리합니다.
+- **pickle 스캐너는 절대 unpickle하지 않습니다.** pickle 머신의 스택을 오피코드 하나하나 시뮬레이션하므로, `STACK_GLOBAL`은 마지막에 나타난 문자열이 아니라 실제로 스택에 있는 값(문자열, 메모, `DUP`)으로 해석됩니다. 스트림은 크기가 제한된 조각 단위로 읽고(거대한 인자는 로드하지 않고 건너뜀), zlib, gzip, bz2, xz 압축을 열며, PyTorch zip 체크포인트와 연달아 이어 붙은 레거시 pickle도 따라갑니다. 손상된 바이트보다 앞에 나온 임포트도 보고합니다. 로더는 실패하기 전에 이미 그것들을 실행하기 때문입니다. 이름이 로드 시점에 계산되는 콜러블, 열 수 없는 압축, 한도를 넘는 스트림은 "알 수 없음"이 아니라 위험으로 판정됩니다. 알려진 ML 콜러블(`torch._utils._rebuild_tensor_v2`, `collections.OrderedDict` 등)은 허용하고, `os`, `subprocess`, `builtins.eval` 등은 위험으로 표시하며, 그 밖의 것은 경고로 처리합니다.
+- **이름은 데이터일 뿐, 결코 지시가 아닙니다.** 표시되는 서명자는 매니페스트가 주장하는 이름이 아니라, 서명을 검증할 때 기준으로 삼은 신뢰할 수 있는 키 또는 신원입니다. 파일 이름과 아카이브 항목 이름은 터미널 제어 문자와 오른쪽에서 왼쪽 문자를 이스케이프하여 출력합니다.
+- **건너뛰는 것은 사용 중인 매니페스트뿐입니다.** 매니페스트처럼 이름 붙은 다른 파일은 나머지 파일과 똑같이 해시되고 보고됩니다.
 - **비밀 값은 argv에 두지 않습니다.** 키 암호문은 `MODELOATH_KEY_PASSPHRASE`에서 읽으며, 셸 히스토리에 남을 수 있는 플래그로는 받지 않습니다.
 
 `modeloath`이 무엇을 방어하고 무엇을 방어하지 못하는지는 [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)를 참고하세요.
@@ -299,11 +349,14 @@ pip install -e ".[dev,sigstore]"
 ruff check . && pytest
 ```
 
-테스트 스위트(200개 이상)는 다음을 다룹니다.
+테스트 스위트(350개 이상)는 다음을 다룹니다.
 
 - **NIST FIPS 180-2 SHA-256 벡터**: 100만 개의 `a` 메시지를 포함하며, 블록 경계를 가로지르는 청크 크기로 스트리밍합니다.
 - **변조 시나리오:** 수정, 크기가 같은 수정, 추가, 삭제, 이름 변경된 파일, 파일과 매니페스트 해시를 모두 고치는 공격자, 신뢰할 수 없는 키, 위조된 키 ID, 넓혀진 제외 목록, 유효하게 서명된 매니페스트 안의 경로 탐색.
 - **악성 체크포인트:** pickle 프로토콜 0, 2, 4, 5의 `os.system` 페이로드, PyTorch zip 아카이브 내부와 이어 붙은 레거시 pickle 안의 페이로드, 잘못되었거나 겹치는 safetensors 헤더.
+- **스캐너를 피해 가려는 수법:** 스택에서 꺼내 버리는 미끼 문자열, 메모에서 가져오거나 로드 시점에 계산되는 콜러블, `__dunder__` 속성 체인, 손상된 바이트 앞이나 헤더 없는 두 번째 pickle에 숨긴 페이로드, 거대한 패딩, 압축된 joblib 파일, `.txt`라는 이름의 프로토콜 0 pickle, 깊게 중첩된 JSON 헤더, 중첩된 NumPy 객체 dtype.
+- **내용 검사:** 위장한 프로그램, 이중 확장자, 오른쪽에서 왼쪽 문자를 쓴 이름, zip slip, 링크, zip 폭탄, 중복 항목, tar 경로 탐색, Office 매크로, PDF 동작, Keras `Lambda` 레이어, ONNX 외부 데이터, 여러 읽기 블록에 걸쳐 나뉜 비밀 값(항상 출력하지 않음). Hypothesis가 모든 파일 이름에 무작위 바이트를 넣어 어떤 것도 충돌(crash)하지 않음을 증명합니다.
+- **신뢰할 수 없는 텍스트:** 위조된 서명자 이름, 매니페스트 이름으로 심어 둔 파일, 아카이브 항목 이름 속의 터미널 이스케이프 시퀀스, 대시로 시작하는 이름의 디렉터리.
 - **속성 기반 테스트(Hypothesis):** 어떤 파일 내용이든 비트 하나만 뒤집어도 탐지됩니다.
 - **내부 pytest 세션(`pytester`)을 통한 pytest 플러그인:** 변조된 릴리스는 모든 테스트를 차단하고, 신뢰할 수 없는 서명자는 거부되며, 실행 도중 데이터셋을 수정하는 테스트는 세션을 실패시키고, 거부된 실행과 완료된 실행 모두 원장에 기록됩니다.
 - **원장 공격:** 수정, 재서명, 삭제, 순서 변경, 삽입된 항목, 잘못된 키, `--expect-head` 사용 여부에 따른 끝부분 잘라내기.
@@ -319,7 +372,7 @@ ruff check . && pytest
 modeloath은 자신의 릴리스도 봉인합니다. [릴리스 워크플로](.github/workflows/release.yml)가 wheel과 sdist를 빌드하고, 자체 GitHub 신원으로 키 없이 봉인한 뒤 검증하고, `modeloath-release.manifest.json`을 GitHub 릴리스에 첨부합니다. `dist/`에 내려받은 파일을 확인하려면 다음을 실행하세요.
 
 ```bash
-modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.3.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.4.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## 로드맵

@@ -24,6 +24,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 )
 
 from .errors import KeyLoadError
+from .findings import printable
 
 # The passphrase is read from the environment, never from a CLI argument,
 # so it does not end up in shell history or process listings.
@@ -118,7 +119,9 @@ def check_signature_block(block: Any, public_key: Ed25519PublicKey, payload: Any
         return f"unsupported signature algorithm: {block.get('algorithm')!r}"
     trusted = key_id(public_key)
     if block.get("key_id") != trusted:
-        return f"signed by key {block.get('key_id')}, but the trusted key is {trusted}"
+        return (
+            f"the manifest names key {printable(block.get('key_id'), keep_newlines=False)[:80]}, but the trusted key is {trusted}"
+        )
     try:
         signature = base64.b64decode(block.get("value", ""), validate=True)
     except (binascii.Error, ValueError, TypeError):

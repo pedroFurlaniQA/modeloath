@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .ai import safetensors_layout
+from .findings import printable
 from .hashing import digest_file, digest_regions, hmac_key_id
 from .manifest import (
     SUPPORTED_SCHEMAS,
@@ -24,7 +25,11 @@ _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 @dataclass
 class VerifyReport:
     signature_valid: bool = False
+    # Who signed, as established by the trust check: set only when the
+    # signature is valid. claimed_signer is what the manifest *says*; it is
+    # attacker-controlled and only ever shown labelled as unverified.
     signer_key_id: str | None = None
+    claimed_signer: str | None = None
     trusted_key_id: str | None = None
     signature_error: str | None = None
     files_checked: int = 0
@@ -32,6 +37,9 @@ class VerifyReport:
     added: list[str] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    # Files on disk that the signed exclude patterns leave out of the seal:
+    # not a failure (the approver chose it), but never silent.
+    excluded: list[str] = field(default_factory=list)
     findings: dict[str, list[dict[str, str]]] = field(default_factory=dict)
     # For modified files sealed with chunk hashes: which chunks, bytes and
     # (for safetensors) which tensors changed.
@@ -52,10 +60,12 @@ class VerifyReport:
 
 
 def _check_signature(envelope: dict[str, Any], trust: Trust, report: VerifyReport) -> None:
-    report.signer_key_id = trust.signer_id(envelope["signature"])
+    claimed = trust.signer_id(envelope["signature"])
+    report.claimed_signer = printable(claimed, keep_newlines=False)[:200] if claimed is not None else None
     report.trusted_key_id = trust.trusted_id
     report.signature_error = trust.check(envelope["signature"], envelope["manifest"])
     report.signature_valid = report.signature_error is None
+    report.signer_key_id = trust.trusted_id if report.signature_valid else None
 
 
 def _merge_ranges(indices: list[int], chunk_size: int, file_size: int) -> list[list[int]]:
@@ -146,6 +156,7 @@ def verify_directory(
     envelope: dict[str, Any],
     trust: Trust | Any,
     hmac_key: bytes | None = None,
+    manifest_path: str | Path | None = None,
 ) -> VerifyReport:
     """Check authenticity (signature) and integrity (every byte of every file).
 
@@ -191,11 +202,13 @@ def verify_directory(
 
     # Exclusions come only from the signed manifest, never from the caller,
     # so nobody can hide a file from verification by passing --exclude.
-    listing = list_files(root, manifest.get("exclude", []))
+    listing = list_files(root, manifest.get("exclude", []), manifest_path)
     for link in listing.symlinks:
         report.errors.append(f"symlink not allowed: {link}")
 
     on_disk = set(listing.files)
+    if manifest.get("exclude"):
+        report.excluded = sorted(set(list_files(root, (), manifest_path).files) - on_disk)
     report.removed = sorted(set(expected) - on_disk)
     report.added = sorted(on_disk - set(expected))
     for path in sorted(set(expected) & on_disk):

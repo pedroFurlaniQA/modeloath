@@ -14,6 +14,7 @@ from . import __version__
 from .ai import DANGEROUS, scan_file
 from .attest import append_to_ledger, artifact_record, build_run_report, utc_now, verify_ledger
 from .errors import ModelOathError
+from .findings import WARNING, Finding, printable
 from .hashing import generate_hmac_key, hmac_key_id, load_hmac_key, save_hmac_key
 from .keyless import SigstoreSigner, SigstoreTrust, obtain_identity_token
 from .manifest import (
@@ -204,6 +205,7 @@ def cmd_seal(args: argparse.Namespace) -> int:
         chunk_size=int(args.chunk_mib * MIB),
         sensitive=args.sensitive,
         hmac_key=_load_hmac(args.hmac_key),
+        manifest_path=out,
     )
     write_envelope(out, envelope)
 
@@ -236,6 +238,19 @@ def _code(text: str) -> str:
     return "`" + str(text).replace("`", "'").replace("\n", " ") + "`"
 
 
+def _excluded_note(excluded: list[str]) -> str:
+    shown = ", ".join(excluded[:5]) + (" ..." if len(excluded) > 5 else "")
+    return f"{len(excluded)} file(s) on disk are left out of the seal by its exclude patterns, so they are not verified: {shown}"
+
+
+def _signature_line(report: VerifyReport, fmt: Any) -> str:
+    """OK with the trusted identity, or FAIL with what the manifest merely claims."""
+    if report.signature_valid:
+        return f"OK (signed by {fmt(report.signer_key_id)})"
+    claim = f"; it claims to be signed by {fmt(report.claimed_signer)}, which is not verified" if report.claimed_signer else ""
+    return f"FAIL ({report.signature_error}{claim})"
+
+
 def render_markdown(root: Path, report: VerifyReport) -> str:
     """Verification result as markdown, e.g. for a GitHub Actions job summary."""
     status = "PASS" if report.ok else "FAIL"
@@ -244,7 +259,7 @@ def render_markdown(root: Path, report: VerifyReport) -> str:
         "",
         "| Check | Result |",
         "|---|---|",
-        f"| Signature | {'OK' if report.signature_valid else 'FAIL'} (signed by {_code(report.signer_key_id)}) |",
+        f"| Signature | {_signature_line(report, _code)} |",
         f"| Integrity | {'OK' if report.integrity_ok else 'FAIL'} ({report.files_checked} files checked) |",
     ]
     details = [f"- {_code(line)}" for line in describe_report(report)]
@@ -255,17 +270,20 @@ def render_markdown(root: Path, report: VerifyReport) -> str:
 
 def cmd_verify(args: argparse.Namespace) -> int:
     root = Path(args.directory)
-    envelope = read_envelope(args.manifest or default_manifest_path(root))
-    report = verify_directory(root, envelope, _trust(args), _load_hmac(args.hmac_key))
+    manifest_path = Path(args.manifest) if args.manifest else default_manifest_path(root)
+    envelope = read_envelope(manifest_path)
+    report = verify_directory(root, envelope, _trust(args), _load_hmac(args.hmac_key), manifest_path)
 
     if args.json:
         print(json.dumps(report.to_dict(), indent=2))
     else:
         print(f"verify {root}")
-        print(f"  signature : {'OK' if report.signature_valid else 'FAIL'} (signed by {report.signer_key_id})")
+        print(f"  signature : {_signature_line(report, str)}")
         print(f"  integrity : {'OK' if report.integrity_ok else 'FAIL'} ({report.files_checked} files checked)")
         for line in describe_report(report):
             print(f"    {line}")
+        if report.excluded:
+            print(f"  excluded  : {_excluded_note(report.excluded)}")
         _print_findings(report.findings, args.verbose)
         print("RESULT: PASS" if report.ok else "RESULT: FAIL")
 
@@ -296,13 +314,14 @@ def cmd_watch(args: argparse.Namespace) -> int:
         raise ModelOathError("--kill-on-change needs a command to kill")
 
     root = Path(args.directory)
-    envelope = read_envelope(args.manifest or default_manifest_path(root))
+    manifest_path = Path(args.manifest) if args.manifest else default_manifest_path(root)
+    envelope = read_envelope(manifest_path)
     public_key = _trust(args)
     hmac_key = _load_hmac(args.hmac_key)
     run_key = load_private_key(args.run_key, _passphrase()) if args.run_key else None
     started_at = utc_now()
 
-    before = verify_directory(root, envelope, public_key, hmac_key)
+    before = verify_directory(root, envelope, public_key, hmac_key, manifest_path)
     if not before.ok:
         print(f"watch {root}: initial verification FAILED; not starting")
         for line in describe_report(before):
@@ -314,9 +333,9 @@ def cmd_watch(args: argparse.Namespace) -> int:
 
     target = " ".join(command) if command else (f"{args.duration}s" if args.duration else "Ctrl+C")
     print(f"watch {root}: {before.files_checked} files verified; watching every {args.interval}s until {target}", flush=True)
-    watcher = Watcher(root, envelope["manifest"], hmac_key)
+    watcher = Watcher(root, envelope["manifest"], hmac_key, manifest_path)
     result = run_watch(watcher, command, args.interval, args.duration, args.kill_on_change, _print_event)
-    after = verify_directory(root, envelope, public_key, hmac_key)
+    after = verify_directory(root, envelope, public_key, hmac_key, manifest_path)
 
     deviated = sorted(watcher.ever_deviated)
     print(
@@ -359,15 +378,29 @@ def cmd_watch(args: argparse.Namespace) -> int:
 # --------------------------------------------------------------------------
 
 
+def _scan_target(target: Path) -> tuple[list[str], dict[str, list[Finding]]]:
+    """Scan a file or every file under a directory; links are reported, never followed."""
+    if not target.exists() and not target.is_symlink():
+        raise ModelOathError(f"{target} does not exist")
+    if target.is_symlink():
+        return [target.name], {target.name: [Finding(WARNING, "symbolic link: it may point anywhere; not followed")]}
+    if not target.is_dir():
+        return [target.name], {target.name: scan_file(target, target.name)}
+    # Scan everything, the manifest included: passing the directory itself
+    # as manifest_path means no file is skipped.
+    listing = list_files(target, manifest_path=target)
+    findings: dict[str, list[Finding]] = {}
+    for link in listing.symlinks:
+        findings[link] = [Finding(WARNING, "symbolic link or junction: it may point outside this folder; not followed")]
+    for rel in listing.files:
+        findings[rel] = scan_file(target / rel, rel)
+    return listing.files + listing.symlinks, findings
+
+
 def cmd_scan(args: argparse.Namespace) -> int:
     target = Path(args.path)
-    if target.is_dir():
-        listing = list_files(target)
-        paths = [(rel, target / rel) for rel in listing.files]
-    else:
-        paths = [(target.name, target)]
-    findings = {rel: [f.to_dict() for f in scan_file(p)] for rel, p in paths}
-    findings = {k: v for k, v in findings.items() if v}
+    paths, scanned = _scan_target(target)
+    findings = {k: [f.to_dict() for f in v] for k, v in scanned.items() if v}
 
     if args.json:
         print(json.dumps(findings, indent=2))
@@ -376,6 +409,128 @@ def cmd_scan(args: argparse.Namespace) -> int:
         _print_findings(findings, args.verbose)
     dangerous = any(f["severity"] == DANGEROUS for items in findings.values() for f in items)
     return EXIT_INTEGRITY if dangerous else EXIT_OK
+
+
+# --------------------------------------------------------------------------
+# check: one plain-language answer for anyone holding files they did not make
+# --------------------------------------------------------------------------
+
+_WRAP = 72
+_DISCLAIMER = "modeloath looks for known tricks without opening or running anything. It is not an antivirus."
+
+
+def _has_trust(args: argparse.Namespace) -> bool:
+    return bool(args.pubkey or args.cert_identity or args.cert_oidc_issuer)
+
+
+def _check_seal(target: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Seal status for check: verified, failed, unchecked, absent or not-applicable."""
+    if not target.is_dir() or target.is_symlink():
+        return {"status": "not-applicable", "lines": ["A single file carries no seal; check the folder it came in."]}
+    manifest_path = Path(args.manifest) if args.manifest else default_manifest_path(target)
+    if not manifest_path.is_file():
+        return {
+            "status": "absent",
+            "lines": [
+                "No seal here, so there is no way to tell whether these are the files someone approved.",
+                f"Whoever publishes them can add one with: modeloath seal {target}",
+            ],
+        }
+    if not _has_trust(args):
+        return {
+            "status": "unchecked",
+            "lines": [
+                f"A seal is here ({manifest_path.name}) but was NOT checked: say whose signature to trust.",
+                "Add --pubkey KEY.pub (or --cert-identity and --cert-oidc-issuer) from the person who approved these files.",
+            ],
+        }
+    try:
+        envelope = read_envelope(manifest_path)
+    except ModelOathError as exc:
+        return {"status": "failed", "lines": [f"The seal cannot be read: {exc}"], "authentic": False}
+    report = verify_directory(target, envelope, _trust(args), _load_hmac(args.hmac_key), manifest_path)
+    if report.ok:
+        lines = [f"Signed by {report.signer_key_id}, and all {report.files_checked} files match what was approved."]
+        if report.excluded:
+            lines.append(_excluded_note(report.excluded) + " (their content was still checked above).")
+        return {"status": "verified", "lines": lines, "authentic": True}
+    lines = [f"Signature: {_signature_line(report, str)}"] if not report.signature_valid else []
+    if not report.integrity_ok:
+        lines.append("The files are NOT the ones that were approved:")
+        lines += [f"  {line}" for line in describe_report(report)]
+    return {"status": "failed", "lines": lines, "authentic": report.signature_valid}
+
+
+def _print_block(label: str, title: str, lines: list[str]) -> None:
+    import textwrap
+
+    for n, line in enumerate([title, *lines]):
+        for i, part in enumerate(textwrap.wrap(line, _WRAP, break_on_hyphens=False) or [""]):
+            print(f"  {label if n == 0 and i == 0 else '':<8} {'  ' if i else ''}{part}")
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    target = Path(args.path)
+    paths, scanned = _scan_target(target)
+    danger = {p: [f.message for f in fs if f.severity == DANGEROUS] for p, fs in scanned.items()}
+    careful = {p: [f.message for f in fs if f.severity == WARNING] for p, fs in scanned.items()}
+    danger = {p: m for p, m in danger.items() if m}
+    careful = {p: m for p, m in careful.items() if m and p not in danger}
+    clean = [p for p in paths if p not in danger and p not in careful]
+    seal = _check_seal(target, args)
+
+    seal_failed = seal["status"] == "failed"
+    if danger or seal_failed:
+        verdict, headline = "do-not-use", "DO NOT USE: do not open, load, run or extract these files."
+    elif careful:
+        verdict, headline = (
+            "look-first",
+            "LOOK FIRST: nothing proven harmful, but read the CAREFUL items before you use or share these files.",
+        )
+    else:
+        verdict, headline = "no-known-problems", "NO KNOWN PROBLEMS found in these files."
+
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "path": str(target),
+                    "files": len(paths),
+                    "verdict": verdict,
+                    "danger": danger,
+                    "careful": careful,
+                    "clean": len(clean),
+                    "seal": {k: v for k, v in seal.items() if k != "authentic"},
+                },
+                indent=2,
+            )
+        )
+    else:
+        print(f"modeloath check {target}  ({len(paths)} file{'s' if len(paths) != 1 else ''})")
+        print()
+        for path, messages in danger.items():
+            _print_block("DANGER", path, messages)
+        for path, messages in careful.items():
+            _print_block("CAREFUL", path, messages)
+        if clean:
+            what = "file" if len(clean) == 1 else "files"
+            title = clean[0] if len(clean) == 1 else f"{len(clean)} {'other ' if danger or careful else ''}{what}"
+            _print_block("OK", title, ["Nothing suspicious found."])
+        print()
+        seal_label = {"verified": "SEALED", "failed": "BROKEN"}.get(seal["status"], "SEAL")
+        _print_block(seal_label, seal["lines"][0], seal["lines"][1:])
+        print()
+        notes = [headline]
+        if seal["status"] in ("absent", "unchecked") and verdict != "do-not-use":
+            notes.append("Without a checked seal, this says nothing about who made these files or whether they were swapped.")
+        notes.append(_DISCLAIMER)
+        _print_block("VERDICT", notes[0], notes[1:])
+
+    if seal_failed and not seal.get("authentic", True):
+        return EXIT_AUTHENTICITY
+    if danger or seal_failed or (careful and args.strict):
+        return EXIT_INTEGRITY
+    return EXIT_OK
 
 
 def cmd_ledger_verify(args: argparse.Namespace) -> int:
@@ -502,6 +657,21 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--run-key", metavar="PATH", help="private key that signs the run report")
     p.set_defaults(func=cmd_watch, cmd=[])
 
+    p = sub.add_parser(
+        "check",
+        help="is it safe, and is it what was approved? one plain answer for any file or folder",
+        description="Look inside files you did not make (downloads, models, datasets, archives, "
+        "documents) for known tricks, without opening or running them, and check their seal "
+        "if there is one. Exit code: 0 no known problems, 1 dangerous or changed, 2 bad signature.",
+    )
+    p.add_argument("path", help="a file or a folder")
+    add_trust_args(p, "public key of whoever approved the files (to check their seal)")
+    p.add_argument("--manifest", help=f"seal to check (default: <folder>/{MANIFEST_NAME})")
+    p.add_argument("--hmac-key", metavar="PATH", help="secret HMAC key, if the seal has sensitive files")
+    p.add_argument("--strict", action="store_true", help="also fail (exit 1) when something needs a closer look")
+    p.add_argument("--json", action="store_true", help="machine-readable result")
+    p.set_defaults(func=cmd_check)
+
     p = sub.add_parser("scan", help="static safety scan of model files (no signing)")
     p.add_argument("path")
     p.add_argument("--json", action="store_true")
@@ -529,11 +699,30 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if command:
         args.cmd = command
+    # Everything printed may include names chosen by whoever made the files:
+    # escape terminal control characters on the way out.
+    real_out, real_err = sys.stdout, sys.stderr
+    sys.stdout, sys.stderr = _SafeStream(real_out), _SafeStream(real_err)
     try:
         return args.func(args)
     except ModelOathError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE
+    finally:
+        sys.stdout, sys.stderr = real_out, real_err
+
+
+class _SafeStream:
+    """Text stream wrapper that escapes terminal control characters."""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+
+    def write(self, text: str) -> int:
+        return self._stream.write(printable(text))
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
 
 
 if __name__ == "__main__":

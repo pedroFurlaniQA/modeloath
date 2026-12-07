@@ -53,8 +53,11 @@ python scripts/record_demo.py     # writes docs/assets/demo.gif and demo.mp4
 ## Good first contributions
 
 - Allowlist entries for safe callables used by real checkpoints (with the checkpoint format they come from).
-- Format checks for more model formats (ONNX, Keras `.h5`).
-- Clearer messages in `verify` output.
+- Content checks for more formats (for example OpenDocument macros, `.lnk` shortcuts, HTML smuggling), each with a test that builds the trick by hand.
+- More secret patterns, with a test proving the value is never printed.
+- Clearer messages in `check` and `verify` output.
+
+A new check needs two tests: one where the trick is caught, and one where an ordinary file of the same kind stays quiet. False alarms on everyday files are bugs too.
 
 ## Reporting security issues
 

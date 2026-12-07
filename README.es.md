@@ -31,6 +31,7 @@
 
 <p align="center">
   <a href="#instalación">Instalación</a> ·
+  <a href="#revisa-cualquier-archivo-o-carpeta">Revisar un archivo</a> ·
   <a href="#inicio-rápido">Inicio rápido</a> ·
   <a href="#firma-sin-claves-sigstore">Firma sin claves</a> ·
   <a href="#protege-tus-ejecuciones-de-pruebas-plugin-de-pytest">Plugin de pytest</a> ·
@@ -52,28 +53,32 @@
 
 > **oath** /oʊθ/ *(inglés: juramento)*: una promesa solemne y vinculante. Cada modelo sellado por modeloath lleva una: una declaración firmada de exactamente qué bytes se aprobaron, que cualquiera puede comprobar.
 
-**Demuestra que el modelo y el dataset de una máquina son exactamente los que fueron aprobados, y que nada en ellos ejecuta código al cargarse.**
+**Antes de abrir, cargar o distribuir un archivo que no hiciste tú: ¿es seguro, y es el que se aprobó?**
 
-`modeloath` sella un directorio de artefactos de IA (pesos, checkpoints, datasets) en un manifiesto firmado y luego lo verifica en cualquier lugar: en una máquina de pruebas, en CI o antes de una ejecución de entrenamiento o evaluación. Responde tres preguntas:
+`modeloath` busca dentro de los archivos los trucos que convierten una descarga en un ataque, sin abrir, cargar ni ejecutar nada. Y sella carpetas de archivos (modelos, datasets, versiones, entregables) con una firma que cualquiera puede comprobar, para que sepas que son exactamente los que alguien aprobó. Responde cuatro preguntas:
 
 | Pregunta | Cómo |
 |---|---|
-| **Integridad**: ¿cambió algún byte? | SHA-256 en streaming por archivo + una raíz de Merkle RFC 6962 sobre todo el conjunto |
+| **Seguridad**: ¿abrir o cargar este archivo puede dañar mi equipo? | Análisis estático de pickles (simulados, nunca deserializados), archivos comprimidos, documentos de Office, PDF, modelos Keras y ONNX, y programas disfrazados de documentos |
+| **Privacidad**: ¿contiene algo que no debe filtrarse? | Encuentra claves de API, claves privadas, tarjetas de pago y CPF, sin mostrarlos nunca |
+| **Integridad**: ¿cambió algún byte? | SHA-256 en streaming por archivo, por tensor y por fragmento + una raíz de Merkle RFC 6962 sobre todo el conjunto |
 | **Autenticidad**: ¿quién aprobó estos archivos? | Firma Ed25519 sobre el manifiesto canónico, o firma sin claves con Sigstore vinculada a una identidad (una persona o un workflow de CI) |
-| **Seguridad**: ¿cargar este archivo puede ejecutar código? | Análisis estático de opcodes de pickle + verificación de formato de safetensors / GGUF / NumPy, sin deserializar nunca con pickle |
 
-### Por qué
+### Para quién es
 
-- **Evaluaciones reproducibles.** Una puntuación de evaluación solo tiene sentido si puedes demostrar qué dataset y qué pesos la produjeron. Un `eval.jsonl` editado en silencio o un checkpoint reemplazado invalidan el resultado.
-- **Cadena de suministro de modelos.** Los checkpoints basados en pickle (`.pt`, `.pkl`, `.ckpt`, `.bin`) pueden ejecutar código arbitrario en `torch.load`. Los modelos descargados deben revisarse antes de que alguien los cargue.
-- **Datos sensibles en máquinas de pruebas.** Los equipos necesitan evidencia de que los datos usados en una prueba eran los aprobados, sin que los datos salgan de la máquina. En el manifiesto solo se escriben digests, y los archivos pequeños y sensibles reciben un HMAC con clave para que ni siquiera su digest revele algo.
+- **Desarrolladores e ingenieros de ML** que descargan modelos, checkpoints y datasets de internet. Los formatos basados en pickle (`.pt`, `.pkl`, `.ckpt`, `.bin`, `.joblib`) ejecutan código al cargarse; `check` te avisa antes de que lo haga `torch.load`.
+- **Equipos de QA y de pruebas** que deben demostrar con qué datos y qué pesos se ejecutó una prueba o una evaluación, y que nada cambió durante la ejecución, sin que los datos salgan de la máquina.
+- **Vibe coders.** Un asistente de IA descarga paquetes, modelos y archivos de ejemplo por ti, y tú ejecutas lo que trajo. `modeloath check` es la revisión que no tendrías tiempo de hacer tú mismo.
+- **Cualquiera que reciba archivos**: un zip de un cliente, un adjunto de correo, una unidad compartida. Revisa antes de abrir.
+
+¿Por qué las dos mitades? Porque **el mismo archivo puede ser el peligroso**. Un checksum o una firma demuestra qué bytes tienes, no que esos bytes sean seguros: un modelo puede ser exactamente el que se publicó y aun así ejecutar código al cargarlo. modeloath comprueba el contenido *y* el sello.
 
 ### Pruebas, no promesas
 
 | Afirmación | Evidencia |
 |---|---|
 | Funciona en Linux, macOS y Windows | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) ejecuta la suite en los tres, con Python 3.10 y 3.12, en cada push |
-| Detecta lo que dice detectar | Más de 200 pruebas: vectores SHA-256 del NIST, inversiones de bits basadas en propiedades, pickles maliciosos, firmas falsificadas, reescrituras del ledger ([detalles](#pruebas)) |
+| Detecta lo que dice detectar | Más de 350 pruebas: vectores SHA-256 del NIST, inversiones de bits basadas en propiedades, pickles maliciosos y los trucos usados para ocultarlos, firmas falsificadas, reescrituras del ledger ([detalles](#pruebas)) |
 | La GitHub Action realmente falla ante una manipulación | CI envenena una respuesta en el [conjunto de evaluación de la demo](examples/demo-release) y exige que la action falle |
 | La firma sin claves funciona contra el Sigstore real | Un job de CI sella con su propia identidad OIDC en cada push y luego exige que una identidad incorrecta y un archivo manipulado sean rechazados |
 | modeloath confía en su propio sello | Cada versión es sellada por modeloath en CI; [verifícalo tú mismo](#verifica-una-versión-de-modeloath) |
@@ -87,6 +92,49 @@ pip install "modeloath[sigstore]"    # + keyless signing with Sigstore
 ```
 
 Python 3.10+ en Linux, macOS y Windows. La única dependencia obligatoria es `cryptography`.
+
+## Revisa cualquier archivo o carpeta
+
+```bash
+modeloath check ./downloads
+```
+
+```
+modeloath check downloads  (4 files)
+
+  DANGER   invoice.pdf.exe
+           double extension: looks like a .pdf file but is a .exe program
+  DANGER   model.pkl
+           imports posix.system, which can run code or touch files/network when loaded
+  CAREFUL  notes.txt
+           contains an AWS access key: anyone who gets this file can use it
+  OK       config.json
+           Nothing suspicious found.
+
+  SEAL     No seal here, so there is no way to tell whether these are the files
+             someone approved.
+           Whoever publishes them can add one with: modeloath seal downloads
+
+  VERDICT  DO NOT USE: do not open, load, run or extract these files.
+           modeloath looks for known tricks without opening or running anything. It
+             is not an antivirus.
+```
+
+No se abre, deserializa, extrae ni ejecuta nada. Si la carpeta tiene un sello, pasa la clave de quien lo aprobó (`--pubkey`, o `--cert-identity` y `--cert-oidc-issuer`) y `check` también demuestra que los archivos son los aprobados. `--json` da una respuesta legible por máquinas; `--strict` hace que los elementos CAREFUL también fallen.
+
+Qué busca:
+
+| Truco | Ejemplos | Resultado |
+|---|---|---|
+| Código oculto en archivos de modelo | Pickle, PyTorch, joblib (también comprimidos) y checkpoints heredados que importan `os.system`, `eval`, `subprocess`...; arrays de objetos de NumPy; capas `Lambda` de Keras | DANGER |
+| Programas disfrazados de otra cosa | `invoice.pdf.exe`, caracteres de inversión de derecha a izquierda en los nombres, un `.jpg` o `.csv` que en realidad es un programa de Windows, Linux o macOS, un pickle llamado `.txt` | DANGER |
+| Archivos comprimidos peligrosos | Entradas de zip o tar que escapan de la carpeta al extraerse (zip slip), enlaces que apuntan fuera de ella, programas dentro | DANGER |
+| Archivos comprimidos que rompen herramientas | Bombas zip, nombres de entrada duplicados, entradas protegidas con contraseña | CAREFUL |
+| Documentos activos | Macros de Office (VBA), JavaScript en PDF; acciones de lanzamiento en PDF | CAREFUL; DANGER |
+| Modelos que leen otros archivos | Datos externos de ONNX que apuntan fuera de la carpeta del modelo | DANGER |
+| Datos que no deben filtrarse | Claves de AWS, GitHub, OpenAI, Anthropic, Google, Hugging Face, Slack y Stripe, claves privadas, tarjetas de pago (validadas con Luhn), CPF (dígitos de control) | CAREFUL, nunca se muestran |
+
+> **No es un antivirus.** modeloath reconoce trucos conocidos en formatos de archivo; no detecta malware por firma ni por comportamiento. "Ningún problema conocido" no es una prueba de seguridad, y un archivo sellado solo es tan confiable como quien lo aprobó. Consulta el [modelo de amenazas](docs/THREAT_MODEL.md).
 
 ## Inicio rápido
 
@@ -110,7 +158,7 @@ verify release
 RESULT: FAIL
 ```
 
-Escanea un modelo descargado sin firmar nada:
+`scan` da los mismos hallazgos que `check`, en el formato anterior y más técnico:
 
 ```bash
 modeloath scan ./downloaded-model
@@ -202,8 +250,8 @@ Consulta el tamaño y la fecha de modificación periódicamente y vuelve a calcu
 
 | Código | Significado |
 |---|---|
-| `0` | Firma válida y todos los archivos coinciden |
-| `1` | Archivos modificados, añadidos o eliminados (`scan`: se encontró contenido peligroso) |
+| `0` | Firma válida y todos los archivos coinciden (`check`: ningún problema conocido, o solo elementos CAREFUL sin `--strict`) |
+| `1` | Archivos modificados, añadidos o eliminados (`scan`, `check`: se encontró contenido peligroso) |
 | `2` | Firma inválida o firmada por una clave no confiable |
 | `3` | Error de uso (falta una clave, manifiesto mal formado, sellado rechazado) |
 
@@ -287,7 +335,9 @@ Decisiones de diseño que vale la pena destacar:
 - **Árbol de Merkle con separación de dominios.** Las hojas y los nodos internos usan prefijos distintos (como en Certificate Transparency), de modo que una hoja nunca pueda hacerse pasar por un nodo interno. Cada hoja vincula la *ruta* del archivo con su hash, por lo que el intercambio del contenido de dos archivos se detecta.
 - **Las exclusiones van firmadas.** Los patrones de `--exclude` se almacenan dentro del manifiesto firmado. El verificador nunca acepta exclusiones desde la línea de comandos, así que nadie puede ocultar un archivo plantado al momento de verificar.
 - **Sin symlinks ni traversal.** Se rechazan los symlinks y las junctions, y las rutas del manifiesto se validan incluso cuando la firma es válida.
-- **El escáner de pickle nunca deserializa.** Recorre los opcodes con `pickletools`, resolviendo `GLOBAL`, `STACK_GLOBAL` y las cadenas memorizadas, y maneja los checkpoints zip de PyTorch y los pickles heredados concatenados. Los callables conocidos de ML (`torch._utils._rebuild_tensor_v2`, `collections.OrderedDict`, ...) se permiten; `os`, `subprocess`, `builtins.eval`, etc. se marcan como peligrosos; cualquier otro genera una advertencia.
+- **El escáner de pickle nunca deserializa.** Simula la pila de la máquina de pickle opcode por opcode, de modo que `STACK_GLOBAL` se resuelve a partir de los valores que realmente están en la pila (cadenas, memo, `DUP`), no de las últimas cadenas que aparecieron. Lee los flujos en trozos acotados (los argumentos enormes se saltan, no se cargan), abre compresión zlib, gzip, bz2 y xz, y sigue los checkpoints zip de PyTorch y los pickles heredados puestos uno tras otro. Los imports vistos antes de un byte roto se siguen reportando, ya que un cargador los ejecuta antes de fallar. Un callable cuyo nombre se calcula al cargar, una compresión que no puede abrir o un flujo que supera sus límites es peligroso, no "desconocido". Los callables conocidos de ML (`torch._utils._rebuild_tensor_v2`, `collections.OrderedDict`, ...) se permiten; `os`, `subprocess`, `builtins.eval`, etc. son peligrosos; cualquier otro genera una advertencia.
+- **Los nombres son datos, nunca instrucciones.** El firmante que se muestra es la clave o identidad de confianza contra la que se comprobó la firma, nunca el nombre que declara un manifiesto. Los nombres de archivos y de entradas de archivos comprimidos se muestran con los caracteres de control de terminal y de derecha a izquierda escapados.
+- **Solo se omite el manifiesto en uso.** Cualquier otro archivo con nombre de manifiesto se hashea y se reporta como los demás.
 - **Los secretos no pasan por argv.** La frase de contraseña de la clave se toma de `MODELOATH_KEY_PASSPHRASE`, nunca de una opción que quedaría en el historial del shell.
 
 Consulta [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) para saber contra qué protege `modeloath` y contra qué no.
@@ -299,11 +349,14 @@ pip install -e ".[dev,sigstore]"
 ruff check . && pytest
 ```
 
-La suite (más de 200 pruebas) cubre:
+La suite (más de 350 pruebas) cubre:
 
 - **Vectores SHA-256 NIST FIPS 180-2**, incluido el mensaje de un millón de `a`, procesado en streaming con tamaños de fragmento que cruzan los límites de bloque.
 - **Escenarios de manipulación:** archivos modificados, modificados con el mismo tamaño, añadidos, eliminados y renombrados; un atacante que edita tanto un archivo como el hash en su manifiesto; claves no confiables; un id de clave falsificado; exclusiones ampliadas; path traversal dentro de un manifiesto con firma válida.
 - **Checkpoints maliciosos:** payloads de `os.system` en los protocolos pickle 0, 2, 4 y 5, dentro de archivos zip de PyTorch y en pickles heredados concatenados; encabezados safetensors mal formados y superpuestos.
+- **Trucos para burlar el escáner:** cadenas señuelo sacadas de la pila, callables obtenidos del memo o calculados al cargar, cadenas de atributos `__dunder__`, payloads antes de un byte roto o en un segundo pickle sin encabezado, relleno enorme, archivos joblib comprimidos, pickles de protocolo 0 llamados `.txt`, encabezados JSON profundamente anidados, dtypes de objeto de NumPy anidados.
+- **Revisiones de contenido:** programas disfrazados, extensiones dobles, nombres de derecha a izquierda, zip slip, enlaces, bombas zip, entradas duplicadas, traversal en tar, macros de Office, acciones de PDF, capas `Lambda` de Keras, datos externos de ONNX y secretos repartidos entre bloques de lectura, siempre sin mostrarlos. Hypothesis alimenta bytes aleatorios bajo cada nombre de archivo para demostrar que nada falla.
+- **Texto no confiable:** un nombre de firmante falsificado, un archivo plantado con el nombre de un manifiesto, secuencias de escape de terminal en nombres de entradas de archivos comprimidos, un directorio cuyo nombre empieza con un guion.
 - **Pruebas basadas en propiedades (Hypothesis):** para cualquier contenido de archivo, se detecta la inversión de cualquier bit individual.
 - **El plugin de pytest, mediante sesiones internas de pytest (`pytester`):** las versiones manipuladas bloquean todas las pruebas, los firmantes no confiables son rechazados, una prueba que edita un dataset a mitad de la ejecución hace fallar la sesión, y tanto las ejecuciones rechazadas como las completadas terminan en el ledger.
 - **Ataques al ledger:** entradas editadas, vueltas a firmar, eliminadas, reordenadas e inyectadas, una clave incorrecta y una cola truncada con y sin `--expect-head`.
@@ -319,7 +372,7 @@ La suite (más de 200 pruebas) cubre:
 modeloath sella sus propias versiones. El [workflow de release](.github/workflows/release.yml) construye el wheel y el sdist, los sella sin claves con su propia identidad de GitHub, los verifica y adjunta `modeloath-release.manifest.json` a la versión de GitHub. Para comprobar los archivos que descargaste en `dist/`:
 
 ```bash
-modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.3.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.4.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## Hoja de ruta

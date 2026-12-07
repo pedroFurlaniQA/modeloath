@@ -1,6 +1,6 @@
 # Security policy
 
-modeloath exists to catch tampering, so a way to get tampered files past `modeloath verify` is a security bug.
+modeloath exists to catch tampering and booby-trapped files, so a way to get tampered files past `modeloath verify`, or a known trick past `modeloath check`, is a security bug.
 
 ## Reporting a vulnerability
 
@@ -19,7 +19,9 @@ You can expect an acknowledgement within 7 days. Once a fix is ready, it is rele
 - A modified, added or removed file that `verify`, `watch` or the pytest plugin does not report.
 - A manifest or ledger accepted with an invalid signature, from an untrusted key, or from an identity other than `--cert-identity`.
 - Path traversal, symlink escapes or code execution while sealing, scanning or verifying.
-- A pickle payload that runs code on load and is not flagged as dangerous by `modeloath scan`, using a callable on the denylist or outside the allowlist.
+- A pickle payload that runs code on load and is not flagged as dangerous by `modeloath check` / `scan`, using a callable on the denylist or outside the allowlist, or hidden from the scanner in any way.
+- A file in a format `check` claims to inspect (archives, Office, PDF, Keras, ONNX, NumPy, disguised programs) whose documented trick it misses.
+- A crafted file that crashes or hangs `check`, `scan` or `verify`, or makes them print something misleading (a forged signer, terminal escape sequences, a secret's value).
 
 ## Out of scope
 
