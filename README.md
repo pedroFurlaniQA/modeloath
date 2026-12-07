@@ -7,6 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/pedroFurlaniQA/modelseal/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/pedroFurlaniQA/modelseal/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://pypi.org/project/modelseal/"><img alt="PyPI" src="https://img.shields.io/pypi/v/modelseal"></a>
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-blue">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green"></a>
   <img alt="Signed with Sigstore" src="https://img.shields.io/badge/releases-signed%20with%20Sigstore-7d4cdb">
@@ -45,12 +46,6 @@
 ```bash
 pip install modelseal                # core: Ed25519 keys, scanning, pytest plugin
 pip install "modelseal[sigstore]"    # + keyless signing with Sigstore
-```
-
-Until the first PyPI release, install from GitHub:
-
-```bash
-pip install "modelseal[sigstore] @ git+https://github.com/pedroFurlaniQA/modelseal"
 ```
 
 Python 3.10+ on Linux, macOS and Windows. The only required dependency is `cryptography`.
