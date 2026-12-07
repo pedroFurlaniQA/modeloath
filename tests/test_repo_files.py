@@ -55,3 +55,28 @@ def test_release_seals_its_own_files_keylessly():
 def test_issue_templates_parse():
     for name in ("bug_report.yml", "feature_request.yml", "config.yml"):
         assert load(f".github/ISSUE_TEMPLATE/{name}")
+
+
+def test_files_the_ci_needs_are_not_gitignored():
+    """Local runs pass with untracked files; CI only sees what git tracks."""
+    import shutil
+    import subprocess
+
+    git = shutil.which("git")
+    if git is None or not (ROOT / ".git").exists():
+        pytest.skip("not a git checkout")
+    needed = ["examples/keys/demo.pub", "examples/demo-release/modelseal.manifest.json"]
+    ignored = subprocess.run([git, "check-ignore", *needed], cwd=ROOT, capture_output=True, text=True).stdout
+    assert ignored.strip() == "", f"gitignored but needed by CI: {ignored}"
+
+
+def test_private_keys_stay_ignored():
+    import shutil
+    import subprocess
+
+    git = shutil.which("git")
+    if git is None or not (ROOT / ".git").exists():
+        pytest.skip("not a git checkout")
+    for path in ("keys/approver.key", "examples/keys/demo.key", "secrets/pii.hmac"):
+        result = subprocess.run([git, "check-ignore", "-q", path], cwd=ROOT)
+        assert result.returncode == 0, f"{path} would be committed"

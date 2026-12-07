@@ -9,5 +9,5 @@ build/
 dist/
 
 # Never commit signing keys
-keys/
+/keys/
 *.key
