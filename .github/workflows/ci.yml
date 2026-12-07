@@ -104,9 +104,11 @@ jobs:
       - name: Seal keylessly as this workflow
         run: modelseal seal examples/demo-release --sigstore --no-browser --out "$RUNNER_TEMP/keyless.json"
       - name: Verify the workflow identity
-        run: >
-          modelseal verify examples/demo-release --manifest "$RUNNER_TEMP/keyless.json"
-          --cert-identity "$IDENTITY" --cert-oidc-issuer "$ISSUER"
+        run: |
+          modelseal verify examples/demo-release --manifest "$RUNNER_TEMP/keyless.json" \
+            --cert-identity "$IDENTITY" --cert-oidc-issuer "$ISSUER" | tee "$RUNNER_TEMP/verify.txt"
+          # The recorded signer must be the same identity users pass to --cert-identity.
+          grep -F "signed by $IDENTITY via $ISSUER" "$RUNNER_TEMP/verify.txt"
       - name: Verify through the action
         uses: ./
         with:

@@ -130,9 +130,27 @@ def _real_signer(identity_token: Any, staging: bool) -> SignFunction:
                 bundle = signer.sign_artifact(payload)
         except Exception as exc:
             raise KeylessError(f"Sigstore signing failed: {exc}") from exc
-        return json.loads(bundle.to_json()), identity_token.identity, identity_token.federated_issuer
+        identity = certificate_identity(bundle.signing_certificate) or identity_token.identity
+        return json.loads(bundle.to_json()), identity, identity_token.federated_issuer
 
     return sign
+
+
+def certificate_identity(certificate: Any) -> str | None:
+    """The identity a verifier matches with --cert-identity: the certificate's SAN.
+
+    For GitHub Actions this is the workflow URL
+    (https://github.com/OWNER/REPO/.github/workflows/FILE@REF), not the token's
+    `sub` claim; for people it is their email.
+    """
+    from cryptography import x509
+
+    try:
+        san = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    except x509.ExtensionNotFound:
+        return None
+    values = san.get_values_for_type(x509.UniformResourceIdentifier) + san.get_values_for_type(x509.RFC822Name)
+    return values[0] if values else None
 
 
 class SigstoreTrust:

@@ -226,3 +226,38 @@ def test_plugin_needs_both_identity_and_issuer(pytester, model_dir):
     result = pytester.runpytest("--modelseal-verify", str(model_dir), "--modelseal-cert-identity", WORKFLOW)
     assert result.ret != 0
     result.stderr.fnmatch_lines(["*--modelseal-cert-identity and --modelseal-cert-oidc-issuer*"])
+
+
+def _cert_with_san(*names):
+    import datetime
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "test")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(now)
+        .not_valid_after(now + datetime.timedelta(minutes=10))
+    )
+    if names:
+        builder = builder.add_extension(x509.SubjectAlternativeName(list(names)), critical=False)
+    return builder.sign(key, hashes.SHA256())
+
+
+def test_certificate_identity_is_the_workflow_url():
+    from cryptography import x509
+
+    from modelseal.keyless import certificate_identity
+
+    assert certificate_identity(_cert_with_san(x509.UniformResourceIdentifier(WORKFLOW))) == WORKFLOW
+    assert certificate_identity(_cert_with_san(x509.RFC822Name("ml-lead@example.com"))) == "ml-lead@example.com"
+    assert certificate_identity(_cert_with_san()) is None

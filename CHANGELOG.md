@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- Keyless signatures record the certificate's identity (for GitHub Actions, the workflow URL users pass to `--cert-identity`) instead of the token's `sub` claim. Verification was already correct; only the displayed signer changes.
+
 ## [0.2.0] - 2026-12-06
 
 ### Added
