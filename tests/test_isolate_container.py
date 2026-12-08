@@ -8,6 +8,8 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -30,10 +32,11 @@ def checkpoint(tmp_path, torch_stub):  # noqa: F811
 
 
 def run_python(tmp_path, code: str) -> subprocess.CompletedProcess:
-    """Run a snippet under exactly the restrictions the worker gets."""
-    source = tmp_path / "probe.pt"
+    """Run a snippet under exactly the restrictions the worker gets. Each call gets its own folder."""
+    work = Path(tempfile.mkdtemp(dir=tmp_path))
+    source = work / "probe.pt"
     source.write_bytes(b"x")
-    out = tmp_path / "out"
+    out = work / "out"
     out.mkdir()
     out.chmod(0o777)
     command = container_command(find_runtime(), DEFAULT_IMAGE, source, out, "convert", "modeloath-probe-" + os.urandom(4).hex())
