@@ -32,6 +32,8 @@
 <p align="center">
   <a href="#설치">설치</a> ·
   <a href="#어떤-파일이나-폴더든-검사하기">파일 검사</a> ·
+  <a href="#pickle-체크포인트를-safetensors로-변환하기">변환</a> ·
+  <a href="#벤치마크">벤치마크</a> ·
   <a href="#빠른-시작">빠른 시작</a> ·
   <a href="#키-없는-서명-sigstore">키 없는 서명</a> ·
   <a href="#테스트-실행-차단하기-pytest-플러그인">pytest 플러그인</a> ·
@@ -77,12 +79,14 @@
 
 | 주장 | 근거 |
 |---|---|
-| Linux, macOS, Windows에서 동작 | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml)가 push마다 세 운영체제에서 Python 3.10과 3.12로 테스트 스위트를 실행 |
-| 탐지한다고 말한 것을 실제로 탐지 | 350개 이상의 테스트: NIST SHA-256 벡터, 속성 기반 비트 반전, 악성 pickle과 이를 숨기는 수법, 위조 서명, 원장 재작성 ([자세히](#테스트)) |
+| Linux, macOS, Windows에서 동작 | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml)가 push마다 세 운영체제에서 테스트 스위트를 실행 (Linux와 Windows는 Python 3.10과 3.12, macOS는 3.12) |
+| 탐지한다고 말한 것을 실제로 탐지 | 480개 이상의 테스트: NIST SHA-256 벡터, 속성 기반 비트 반전, 악성 pickle과 이를 숨기는 수법, 위조 서명, 원장 재작성 ([자세히](#테스트)) |
 | GitHub Action이 변조 시 실제로 실패 | CI가 [데모 평가 세트](examples/demo-release)의 정답 하나를 오염시키고 액션이 실패해야 통과하도록 요구 |
 | 키 없는 서명이 실제 Sigstore에서 동작 | CI 작업이 push마다 자체 OIDC 신원으로 봉인한 뒤, 잘못된 신원과 변조된 파일이 거부되는지 확인 |
 | modeloath은 자신의 봉인을 신뢰 | 모든 릴리스는 CI에서 modeloath로 봉인됩니다. [직접 검증해 보세요](#modeloath-릴리스-검증) |
 | 위의 데모는 진짜 | [scripts/record_demo.py](scripts/record_demo.py)가 실제 명령으로 녹화합니다. 직접 실행해서 비교해 보세요 |
+| 다른 스캐너가 놓치는 공격을 차단 | 악성 파일 71개와 정상 파일 14개로 다른 스캐너 4개와 비교한 [공개 벤치마크](#벤치마크): modeloath는 71개를 모두 차단하고 오탐은 없음 |
+| 격리 컨테이너가 실제로 잠겨 있음 | CI 작업이 PyTorch 이미지를 빌드하고, 실제 컨테이너 안에서 다음을 요구: 네트워크 없음, `/out` 밖 쓰기 불가, root 아님, capability 없음, 악성 체크포인트 거부 |
 
 ## 설치
 
@@ -132,9 +136,58 @@ modeloath check downloads  (4 files)
 | 도구를 망가뜨리는 아카이브 | zip 폭탄, 중복된 항목 이름, 암호로 보호된 항목 | CAREFUL |
 | 능동형 문서 | Office 매크로(VBA), PDF JavaScript; PDF 실행(launch) 동작 | CAREFUL; DANGER |
 | 다른 파일을 읽는 모델 | 모델 폴더 밖을 가리키는 ONNX 외부 데이터 | DANGER |
+| 코드를 실행하는 템플릿과 설정 | Python 내부에 접근하는 Jinja 채팅 템플릿(GGUF, `tokenizer_config.json`, `.jinja`), 안전하지 않은 모듈을 호출하는 Keras 설정(`safe_mode` 우회) | DANGER |
+| 머신을 건드리는 모델 그래프 | TensorFlow와 TFLite의 `PyFunc`, `WriteFile`; `ReadFile`과 ONNX `PyOp` | DANGER; CAREFUL |
+| 설치할 때 실행되는 코드 | import 줄이 있는 `.pth` 파일; `package.json` 설치 훅; `trust_remote_code`가 실행할 Hugging Face `auto_map` | DANGER; CAREFUL |
+| 스캐너를 피해 숨긴 모델 | 모델처럼 이름 붙인 7z 또는 RAR 아카이브; 잘못된 safetensors 헤더(중복 키, dtype과 맞지 않는 데이터) | DANGER |
 | 유출되어서는 안 되는 데이터 | AWS, GitHub, OpenAI, Anthropic, Google, Hugging Face, Slack, Stripe 키, 개인 키, 결제 카드 번호(Luhn 검사), CPF(검증 숫자 확인) | CAREFUL, 절대 출력하지 않음 |
 
 > **백신 프로그램이 아닙니다.** modeloath은 파일 형식 속에 있는 알려진 수법을 알아볼 뿐, 시그니처나 행위를 기반으로 악성코드를 탐지하지 않습니다. "알려진 문제 없음"은 안전하다는 증명이 아니며, 봉인된 파일은 그것을 승인한 사람만큼만 신뢰할 수 있습니다. [위협 모델](docs/THREAT_MODEL.md)을 참고하세요.
+
+## pickle 체크포인트를 safetensors로 변환하기
+
+pickle 체크포인트는 불러오는 순간 코드를 실행할 수 있지만, safetensors 파일은 헤더와 텐서의 원시 바이트만 담고 있어서 그럴 수 없습니다. `convert`는 **체크포인트를 불러오지 않고** 앞의 것을 뒤의 것으로 바꿉니다. 제한된 리더가 `data.pkl`을 따라가며 일반적인 state dict에 필요한 것(텐서, 딕셔너리, 리스트, 숫자, 텍스트)만 허용하고, 텐서 바이트를 zip에서 바로 복사합니다. `os.system` 호출이나 사용자 정의 클래스처럼 그 밖의 것이 있으면 파일 전체를 거부하므로, payload는 실행되지도 출력에 들어가지도 않습니다.
+
+```bash
+modeloath convert classifier.pt
+```
+
+```
+modeloath convert classifier.pt
+  written  : classifier.safetensors
+  tensors  : 4 (2704 bytes), e.g. model.0.weight, model.0.bias, model.2.weight
+  left out : 2 value(s) that are not tensors (settings, counters, text)
+  source   : sha256 f6efe9cd843dfea0d816140bfaaf8d5cab69bb15a571e4164701f2ad6663c7ac
+  result   : sha256 4406460b38f4b4b248feb9a7e971b3e3fc8b4646244fe5c634218e3cd55ff92b
+  The checkpoint was read, never loaded: nothing in it ran. The result cannot run code when loaded.
+  Not checked: whether the weights themselves behave well. They are copied as they are.
+```
+
+payload가 있는 체크포인트는 아무것도 쓰기 전에 거부됩니다.
+
+```
+modeloath convert downloaded.pt
+  REFUSED  not converted: the scan found a problem first: downloaded/data.pkl: imports posix.system, which can run code or touch files/network when loaded
+           Nothing was written. Nothing from the file was run.
+```
+
+결과의 메타데이터에는 원본의 SHA-256이 기록되고, 무엇이든 교체하기 전에 엄격한 safetensors로 검사되며, 다른 파일처럼 봉인할 수 있습니다. `--out`은 경로를 정하고, `--force`는 기존 파일을 덮어쓰며, `--json`은 보고서를 출력하고, 거부되면 `1`을 반환합니다.
+
+> **변환이 하지 못하는 것:** 잘못 동작하도록 학습된 가중치(백도어)는 변환 후에도 그대로입니다. 변환은 코드를 없앨 뿐, 의도를 없애지는 않습니다.
+
+### 격리된 변환과 교차 검증
+
+더 믿기 어려운 파일이라면 `--isolated`로 같은 변환을 잠긴 컨테이너(Docker 또는 Podman) 안에서 실행합니다. `sandbox build`는 CPU용 PyTorch가 든 이미지를 한 번만 빌드하고, `crosscheck`가 이를 사용합니다.
+
+```bash
+modeloath convert model.pt --isolated
+modeloath sandbox build
+modeloath crosscheck model.pt
+```
+
+컨테이너에는 네트워크가 없고, 파일 시스템은 읽기 전용이며, capability가 없고, root로 실행되지 않으며, `no-new-privileges`가 켜져 있고, 메모리와 프로세스 수에 제한이 있습니다. 체크포인트는 읽기 전용으로 마운트되며 `/out`만 쓸 수 있습니다. gVisor가 설치되어 있으면 `--sandbox-runtime runsc`로 추가할 수 있습니다.
+
+`crosscheck`는 파일을 두 번 읽습니다. 한 번은 modeloath의 리더로, 한 번은 컨테이너 안에서 PyTorch 자체의 `torch.load(weights_only=True)`로 읽습니다. 그런 다음 모든 텐서(dtype, 형태, 바이트)를 비교합니다. 결과는 `MATCH`; 두 읽기가 서로 달라 파일을 속이려고 만든 것으로 취급해야 하는 `MISMATCH`; 또는 PyTorch의 제한된 로더가 파일을 거부해 두 번째 읽기가 없는 `UNCONFIRMED` 중 하나입니다. 이것은 증거이지 증명이 아닙니다. 컨테이너는 악성 파일이 읽히는 동안 할 수 있는 일을 제한하고, `MATCH`는 서로 독립된 두 리더가 같은 텐서를 봤다는 것을 보여 줍니다.
 
 ## 빠른 시작
 
@@ -342,6 +395,22 @@ modeloath seal ./release               modeloath verify ./release --pubkey model
 
 `modeloath`이 무엇을 방어하고 무엇을 방어하지 못하는지는 [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)를 참고하세요.
 
+## 벤치마크
+
+악성 파일 71개(pickle 가젯; PyTorch, joblib, NumPy 컨테이너; 공개된 우회 기법; Keras, GGUF, tokenizer 공격)와 실제 라이브러리로 작성한 정상 파일 14개로 코퍼스를 만들고, 스캐너 5개를 기본 설정으로 실행했습니다. 스캔 전에 payload 20개를 일부러 실행해 실제로 동작함을 확인했습니다. 악성 파일은 도구가 **차단**했을 때만 탐지로 셉니다.
+
+| 그룹 | 파일 수 | modeloath | modelaudit | fickling | picklescan | modelscan |
+|---|---|---|---|---|---|---|
+| pickle 가젯 | 45 | 45 | 43 | 45 | 29 | 17 |
+| 컨테이너(PyTorch, joblib, NumPy) | 9 | 9 | 9 | 2 | 3 | 3 |
+| 공개된 우회 기법 | 13 | 13 | 12 | 11 | 10 | 4 |
+| 기타 형식(Keras, GGUF, tokenizer) | 4 | 4 | 2 | 1 | 0 | 0 |
+| **전체** | **71** | **71** | **66** | **59** | **42** | **24** |
+
+정상 파일 14개 중 modeloath가 차단한 것은 없고(경고 5건), fickling은 5개를 차단했습니다.
+
+이 수치를 인용하기 전에 한계를 확인하세요. 코퍼스는 우리가 직접 작성했으므로 우리가 아는 기법 쪽으로 치우쳐 있습니다. modeloath는 첫 실행에서 71개 중 68개를 잡았고 이 코퍼스로 수정되었지만, 다른 도구들은 두 번째 기회를 얻지 못했습니다. picklescan과 fickling은 설계상 pickle만 읽습니다. 그리고 알려진 기법을 차단한다고 해서 파일이 무해하다는 것이 증명되지는 않습니다. 모든 파일, 버전, 명령은 [benchmark/RESULTS.md](benchmark/RESULTS.md)에 있고, [benchmark/](benchmark)의 스크립트로 다시 만들 수 있습니다.
+
 ## 테스트
 
 ```bash
@@ -349,7 +418,7 @@ pip install -e ".[dev,sigstore]"
 ruff check . && pytest
 ```
 
-테스트 스위트(350개 이상)는 다음을 다룹니다.
+테스트 스위트(480개 이상)는 다음을 다룹니다.
 
 - **NIST FIPS 180-2 SHA-256 벡터**: 100만 개의 `a` 메시지를 포함하며, 블록 경계를 가로지르는 청크 크기로 스트리밍합니다.
 - **변조 시나리오:** 수정, 크기가 같은 수정, 추가, 삭제, 이름 변경된 파일, 파일과 매니페스트 해시를 모두 고치는 공격자, 신뢰할 수 없는 키, 위조된 키 ID, 넓혀진 제외 목록, 유효하게 서명된 매니페스트 안의 경로 탐색.
@@ -366,13 +435,17 @@ ruff check . && pytest
 - **키 없는 서명:** 가짜 Sigstore(동일한 신원 규칙을 강제하는 로컬 CA)로 전체 흐름을 다룹니다. 잘못된 신원, 잘못된 발급자, 위조된 신원 클레임, 수정된 매니페스트, 키 기반 신뢰에 대한 키 없는 매니페스트와 그 반대, 키 없는 원장, CLI와 플러그인 옵션이 포함됩니다. 실제 Sigstore 왕복은 워크플로 자체의 신원으로 CI에서 실행됩니다.
 - **저장소 파일:** CI 워크플로와 액션은 YAML로 파싱되어야 하고, 키 없는 작업은 OIDC 토큰을 받을 수 있어야 하며, 어떤 액션 입력도 셸 스크립트 안에서 확장되어서는 안 됩니다.
 - **watch 모드:** 수정, 크기가 같은 수정, 추가, 삭제, 건드렸지만 바뀌지 않은 파일, 변경 후 복원된 파일, 실행 도중 데이터셋을 수정하는 실제 자식 프로세스, `--kill-on-change`, 종료 코드 전달, 봉인이 깨져서 시작조차 되지 않는 명령.
+- **형식 검사:** GGUF, tokenizer, `.jinja` 파일의 채팅 템플릿 인젝션, `auto_map`, TensorFlow·TFLite·ONNX 연산자, 코드를 호출하는 Keras 설정, 모델로 위장한 7z와 RAR 아카이브, 설치 훅, `.pth`의 import 줄, 엄격한 safetensors 헤더.
+- **변환:** 깨끗한 체크포인트는 하나의 storage를 공유하는 텐서까지 포함해 바이트 단위로 똑같이 변환됩니다. payload, Python 객체, 뷰, 빅엔디언 데이터, 없거나 크기가 틀린 storage, 잘린 파일은 거부되고 아무것도 쓰이지 않습니다. 무작위 입력도 거부 외의 결과를 내지 않습니다.
+- **실제 컨테이너(CI):** 네트워크 없음, `/out` 밖 쓰기 불가, root와 capability 없음, 컨테이너 안에서 거부되는 악성 체크포인트, 실제 PyTorch와 일치하는 교차 검증.
+- **벤치마크에서 찾은 문제:** 벤치마크가 드러낸 모든 빈틈에 테스트가 있습니다. NumPy 객체 배열(`.npy`, `.npz`) 안의 payload, 체크섬이 깨진 zip 체크포인트, 바이너리 파일의 숫자열을 카드 번호로 오인한 경우입니다.
 
 ## modeloath 릴리스 검증
 
 modeloath은 자신의 릴리스도 봉인합니다. [릴리스 워크플로](.github/workflows/release.yml)가 wheel과 sdist를 빌드하고, 자체 GitHub 신원으로 키 없이 봉인한 뒤 검증하고, `modeloath-release.manifest.json`을 GitHub 릴리스에 첨부합니다. `dist/`에 내려받은 파일을 확인하려면 다음을 실행하세요.
 
 ```bash
-modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.4.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.5.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## 로드맵
@@ -385,6 +458,9 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] 어떤 safetensors 텐서가 바뀌었는지 정확히 지목하는 텐서별 해시
 - [x] 일반 해시가 무차별 대입될 수 있는, 작고 엔트로피가 낮은 민감 파일을 위한 HMAC 모드
 - [x] Sigstore 키 없는 서명 (OIDC 신원, 단기 인증서, 공개 투명성 로그)
+- [x] `convert`: pickle 체크포인트를 불러오지 않고 safetensors로 변환
+- [x] 잠긴 컨테이너에서의 격리 변환과 실제 PyTorch와의 교차 검증
+- [x] 다른 모델 스캐너와 비교한 공개 벤치마크
 - [ ] 원장 헤드를 투명성 로그에 고정하여 `--expect-head` 없이도 제거된 끝부분을 탐지
 - [ ] 최신성 정책: 일정 기간보다 오래된 매니페스트, 또는 확인된 최신 매니페스트보다 오래된 매니페스트를 거부
 

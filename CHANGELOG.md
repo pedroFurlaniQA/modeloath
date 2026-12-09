@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-08
+
 ### Added
 
 - `modeloath convert CHECKPOINT`: writes the weights of a PyTorch checkpoint (`.pt`, `.pth`, `.bin`, `.ckpt`) as safetensors without loading it. The pickle is read by a small interpreter that knows only the steps plain weights need; anything else (a Python object, an unknown import, a view of another tensor, data that does not match its description) stops the conversion and nothing is written. The result records the SHA-256 of its source. Checked against real `torch.save` output tensor by tensor.
@@ -14,7 +16,6 @@ All notable changes to this project are documented here. The format follows [Kee
 - TensorFlow graphs (`.pb`), TFLite models and ONNX models are searched for operators that run Python or read and write files.
 - 7z and RAR archives are recognized. Under a model or data extension they are dangerous (the nullifAI trick); otherwise they are reported as unverified.
 - `package.json` install hooks and Python `.pth` files with `import` lines are reported.
-
 - `benchmark/`: a reproducible comparison with picklescan, modelscan, fickling and modelaudit on the same 85 files (71 real attacks, 14 ordinary files), with the corpus generator, a script that proves the payloads run, and the results in `benchmark/RESULTS.md`.
 
 ### Security
@@ -110,7 +111,8 @@ These close ways to get a payload past the scanner or to mislead a reader. Each 
 - Hash-chained ledger of signed run reports, with `--expect-head` to detect a removed tail.
 - Composite GitHub Action.
 
-[Unreleased]: https://github.com/pedroFurlaniQA/modeloath/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/pedroFurlaniQA/modeloath/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.5.0
 [0.4.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.4.0
 [0.3.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.3.0
 [0.2.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.2.0

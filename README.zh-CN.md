@@ -32,6 +32,8 @@
 <p align="center">
   <a href="#安装">安装</a> ·
   <a href="#检查任意文件或文件夹">检查文件</a> ·
+  <a href="#将-pickle-检查点转换为-safetensors">转换</a> ·
+  <a href="#基准测试">基准测试</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#sigstore-无密钥签名">无密钥签名</a> ·
   <a href="#pytest-插件">pytest 插件</a> ·
@@ -77,12 +79,14 @@
 
 | 声明 | 证据 |
 |---|---|
-| 可在 Linux、macOS 和 Windows 上运行 | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) 在每次推送时，用 Python 3.10 和 3.12 在这三个平台上运行测试套件 |
-| 说能拦截的，确实能拦截 | 350 多个测试：NIST SHA-256 测试向量、基于属性的比特翻转测试、恶意 pickle 以及用来隐藏它们的伎俩、伪造签名、账本改写（[详情](#测试)） |
+| 可在 Linux、macOS 和 Windows 上运行 | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) 在每次推送时在这三个平台上运行测试套件：Linux 和 Windows 上用 Python 3.10 和 3.12，macOS 上用 3.12 |
+| 说能拦截的，确实能拦截 | 480 多个测试：NIST SHA-256 测试向量、基于属性的比特翻转测试、恶意 pickle 以及用来隐藏它们的伎俩、伪造签名、账本改写（[详情](#测试)） |
 | GitHub Action 真的会在发现篡改时失败 | CI 会在[演示评估集](examples/demo-release)中污染一条答案，并要求该 Action 必须失败 |
 | 无密钥签名可对接真实的 Sigstore | 每次推送时，CI 任务都会用自己的 OIDC 身份封存，然后要求错误的身份和被篡改的文件都被拒绝 |
 | modeloath 信任自己的封存 | 每个发布版本都由 CI 中的 modeloath 封存；[你可以自己验证](#验证-modeloath-发布版本) |
 | 上面的演示是真实的 | [scripts/record_demo.py](scripts/record_demo.py) 通过真实命令录制；你可以自己运行并对比 |
+| 能拦下其他扫描器漏掉的攻击 | 一项[公开基准测试](#基准测试)用 71 个恶意文件和 14 个正常文件对比另外四款扫描器：modeloath 拦下全部 71 个，没有误报 |
+| 隔离容器确实被锁死 | 一个 CI 作业构建带 PyTorch 的镜像，并在真实容器内要求：无网络、不能写入 `/out` 以外的位置、非 root、没有 capability，且恶意检查点被拒绝 |
 
 ## 安装
 
@@ -132,9 +136,58 @@ modeloath check downloads  (4 files)
 | 会让工具出错的归档文件 | zip 炸弹、重复的条目名、受密码保护的条目 | CAREFUL |
 | 活动文档 | Office 宏（VBA）、PDF JavaScript；PDF 启动动作 | CAREFUL；DANGER |
 | 读取其他文件的模型 | 指向模型文件夹之外的 ONNX 外部数据 | DANGER |
+| 会执行代码的模板和配置 | 能触及 Python 内部的 Jinja 聊天模板（GGUF、`tokenizer_config.json`、`.jinja`）；调用不安全模块的 Keras 配置（绕过 `safe_mode`） | DANGER |
+| 会触碰本机的模型计算图 | TensorFlow 和 TFLite 中的 `PyFunc` 与 `WriteFile`；`ReadFile` 和 ONNX 的 `PyOp` | DANGER；CAREFUL |
+| 安装时运行的代码 | 带 import 行的 `.pth` 文件；`package.json` 的安装钩子；会被 `trust_remote_code` 执行的 Hugging Face `auto_map` | DANGER；CAREFUL |
+| 躲避扫描器的模型 | 以模型命名的 7z 或 RAR 压缩包；格式错误的 safetensors 头部（重复的键、与 dtype 不符的数据） | DANGER |
 | 绝不能泄露的数据 | AWS、GitHub、OpenAI、Anthropic、Google、Hugging Face、Slack 和 Stripe 的密钥，私钥，支付卡号（经 Luhn 校验），CPF（经校验位验证） | CAREFUL，从不打印 |
 
 > **不是杀毒软件。** modeloath 识别的是文件格式中已知的伎俩；它不会通过特征码或行为来检测恶意软件。“未发现已知问题”并不能证明安全，而一个已封存的文件，其可信程度也只取决于批准它的人。请参阅[威胁模型](docs/THREAT_MODEL.md)。
+
+## 将 pickle 检查点转换为 safetensors
+
+pickle 检查点在加载的那一刻就可能执行代码；safetensors 文件不会，因为它只包含一个头部和原始的张量字节。`convert` **在不加载检查点的情况下**把前者转换成后者：一个受限的读取器逐步读取 `data.pkl`，只允许普通 state dict 需要的内容（张量、字典、列表、数字、文本），并直接从 zip 中复制张量字节。其他任何东西，比如对 `os.system` 的调用或自定义类，都会让整个文件被拒绝，因此 payload 永远不会运行，也不会进入输出。
+
+```bash
+modeloath convert classifier.pt
+```
+
+```
+modeloath convert classifier.pt
+  written  : classifier.safetensors
+  tensors  : 4 (2704 bytes), e.g. model.0.weight, model.0.bias, model.2.weight
+  left out : 2 value(s) that are not tensors (settings, counters, text)
+  source   : sha256 f6efe9cd843dfea0d816140bfaaf8d5cab69bb15a571e4164701f2ad6663c7ac
+  result   : sha256 4406460b38f4b4b248feb9a7e971b3e3fc8b4646244fe5c634218e3cd55ff92b
+  The checkpoint was read, never loaded: nothing in it ran. The result cannot run code when loaded.
+  Not checked: whether the weights themselves behave well. They are copied as they are.
+```
+
+带 payload 的检查点在写入任何内容之前就会被拒绝：
+
+```
+modeloath convert downloaded.pt
+  REFUSED  not converted: the scan found a problem first: downloaded/data.pkl: imports posix.system, which can run code or touch files/network when loaded
+           Nothing was written. Nothing from the file was run.
+```
+
+结果会在元数据中记录源文件的 SHA-256，在替换任何文件之前按严格的 safetensors 格式检查，并且可以像其他文件一样被封签。`--out` 指定路径，`--force` 覆盖已有文件，`--json` 输出报告，被拒绝时返回 `1`。
+
+> **转换做不到的事：**被训练成有恶意行为的权重（后门）在转换后依然如此。它去除的是代码，不是意图。
+
+### 隔离转换与交叉核对
+
+对于更不可信的文件，`--isolated` 会在一个锁死的容器（Docker 或 Podman）中执行同样的转换。`sandbox build` 只需运行一次，构建带 CPU 版 PyTorch 的镜像，供 `crosscheck` 使用：
+
+```bash
+modeloath convert model.pt --isolated
+modeloath sandbox build
+modeloath crosscheck model.pt
+```
+
+容器没有网络，文件系统只读，没有任何 capability，不以 root 运行，启用 `no-new-privileges`，并限制内存和进程数。检查点以只读方式挂载，只有 `/out` 可写。安装了 gVisor 时，`--sandbox-runtime runsc` 会加上它。
+
+`crosscheck` 会把文件读两遍：一遍用 modeloath 的读取器，一遍在容器内用 PyTorch 自己的 `torch.load(weights_only=True)`。然后逐个比较张量（dtype、形状和字节）。结果是 `MATCH`；`MISMATCH`，表示两次读取不一致，应把该文件视为蓄意欺骗；或 `UNCONFIRMED`，表示 PyTorch 的受限加载器拒绝了该文件，没有第二次读取。这是证据，不是证明：容器限制了恶意文件在读取期间能造成的破坏，而 `MATCH` 表明两个独立的读取器看到了相同的张量。
 
 ## 快速开始
 
@@ -342,6 +395,22 @@ modeloath seal ./release               modeloath verify ./release --pubkey model
 
 关于 `modeloath` 能防护什么、不能防护什么，请参阅 [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)。
 
+## 基准测试
+
+我们构建了一个语料库，包含 71 个恶意文件（pickle gadget；PyTorch、joblib 和 NumPy 容器；已公开的绕过手法；针对 Keras、GGUF 和 tokenizer 的攻击）和 14 个由真实库写出的正常文件，并用五款扫描器的默认设置对其进行扫描。扫描前，我们特意运行了其中 20 个 payload，以证明它们确实有效。只有当工具**拦截**一个恶意文件时，才算检出。
+
+| 分组 | 文件数 | modeloath | modelaudit | fickling | picklescan | modelscan |
+|---|---|---|---|---|---|---|
+| pickle gadget | 45 | 45 | 43 | 45 | 29 | 17 |
+| 容器（PyTorch、joblib、NumPy） | 9 | 9 | 9 | 2 | 3 | 3 |
+| 已公开的绕过手法 | 13 | 13 | 12 | 11 | 10 | 4 |
+| 其他格式（Keras、GGUF、tokenizer） | 4 | 4 | 2 | 1 | 0 | 0 |
+| **合计** | **71** | **71** | **66** | **59** | **42** | **24** |
+
+在 14 个正常文件上，modeloath 没有拦截任何一个（5 个警告）；fickling 拦截了 5 个。
+
+引用这些数字之前请先了解其局限：语料库是我们自己写的，因此偏向我们已知的手法；modeloath 第一次运行时检出 71 个中的 68 个，并用这个语料库做了修正，而其他工具没有第二次机会；picklescan 和 fickling 按设计只读取 pickle；拦下已知手法永远不能证明文件无害。每个文件、版本和命令都在 [benchmark/RESULTS.md](benchmark/RESULTS.md) 中，[benchmark/](benchmark) 里的脚本可以重新生成它。
+
 ## 测试
 
 ```bash
@@ -349,7 +418,7 @@ pip install -e ".[dev,sigstore]"
 ruff check . && pytest
 ```
 
-测试套件（350 多个测试）涵盖：
+测试套件（480 多个测试）涵盖：
 
 - **NIST FIPS 180-2 SHA-256 测试向量**，包括由一百万个 `a` 组成的消息，并使用跨越块边界的分块大小进行流式处理。
 - **篡改场景：** 文件被修改、大小不变的修改、新增、删除和重命名；攻击者同时修改文件及其清单中的哈希；不受信任的密钥；伪造的密钥 ID；被放宽的排除规则；有效签名清单内的路径穿越。
@@ -366,13 +435,17 @@ ruff check . && pytest
 - **无密钥签名：** 用一个伪造的 Sigstore（执行同样身份规则的本地 CA）覆盖整条流程：错误的身份、错误的颁发者、伪造的身份声明、被编辑的清单、无密钥清单与基于密钥的信任互相验证，一个无密钥账本，以及 CLI 和插件选项。真实的 Sigstore 往返流程在 CI 中使用工作流自身的身份运行。
 - **仓库文件：** CI 工作流和 Action 必须能被解析为 YAML，无密钥任务必须能获取 OIDC 令牌，并且任何 Action 输入都不得在 shell 脚本内被展开。
 - **监控模式：** 被修改、大小不变的修改、新增、删除、仅被触碰但未改变、以及改动后又恢复的文件；一个会在运行中途修改数据集的真实子进程，`--kill-on-change`，退出码的传递，以及因封存已损坏而根本不会启动的命令。
+- **格式检查：**GGUF、tokenizer 和 `.jinja` 文件中的聊天模板注入，`auto_map`，TensorFlow、TFLite 和 ONNX 算子，调用代码的 Keras 配置，伪装成模型的 7z 和 RAR 压缩包，安装钩子，`.pth` 中的 import 行，以及严格的 safetensors 头部。
+- **转换：**干净的检查点逐字节转换，包括共享同一 storage 的张量；payload、Python 对象、视图、大端数据、缺失或大小错误的 storage 以及被截断的文件都会被拒绝，且不写入任何内容。随机输入除了拒绝之外不会引发任何其他结果。
+- **真实容器（CI）：**无网络、不能写入 `/out` 以外的位置、非 root 且没有 capability、恶意检查点在容器内被拒绝，以及交叉核对与真实 PyTorch 一致。
+- **基准测试的发现：**基准测试暴露的每个漏洞都有对应测试：NumPy 对象数组（`.npy`、`.npz`）中的 payload、校验和被破坏的 zip 检查点，以及二进制文件中被误认为卡号的数字串。
 
 ## 验证 modeloath 发布版本
 
 modeloath 会封存自己的发布版本。[发布工作流](.github/workflows/release.yml)会构建 wheel 和 sdist，用它自己的 GitHub 身份对它们做无密钥封存并验证，然后把 `modeloath-release.manifest.json` 附加到 GitHub release 上。要检查你下载到 `dist/` 中的文件：
 
 ```bash
-modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.4.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.5.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## 路线图
@@ -385,6 +458,9 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] 逐张量哈希，准确指出哪些 safetensors 张量发生了变化
 - [x] 面向小型、低熵敏感文件的 HMAC 模式，因为它们的明文哈希可能被暴力破解
 - [x] 使用 Sigstore 的无密钥签名（OIDC 身份、短期证书、公开透明日志）
+- [x] `convert`：不加载即可把 pickle 检查点转换为 safetensors
+- [x] 在锁死的容器中进行隔离转换，并与真实 PyTorch 交叉核对
+- [x] 与其他模型扫描器对比的公开基准测试
 - [ ] 把账本头部锚定到透明日志中，这样无需 `--expect-head` 也能发现尾部被删除
 - [ ] 新鲜度策略：拒绝早于给定时限的清单，或早于已见过的最新清单的清单
 

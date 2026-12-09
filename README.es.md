@@ -32,6 +32,8 @@
 <p align="center">
   <a href="#instalación">Instalación</a> ·
   <a href="#revisa-cualquier-archivo-o-carpeta">Revisar un archivo</a> ·
+  <a href="#convierte-checkpoints-pickle-a-safetensors">Convertir</a> ·
+  <a href="#benchmark">Benchmark</a> ·
   <a href="#inicio-rápido">Inicio rápido</a> ·
   <a href="#firma-sin-claves-sigstore">Firma sin claves</a> ·
   <a href="#protege-tus-ejecuciones-de-pruebas-plugin-de-pytest">Plugin de pytest</a> ·
@@ -77,12 +79,14 @@
 
 | Afirmación | Evidencia |
 |---|---|
-| Funciona en Linux, macOS y Windows | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) ejecuta la suite en los tres, con Python 3.10 y 3.12, en cada push |
-| Detecta lo que dice detectar | Más de 350 pruebas: vectores SHA-256 del NIST, inversiones de bits basadas en propiedades, pickles maliciosos y los trucos usados para ocultarlos, firmas falsificadas, reescrituras del ledger ([detalles](#pruebas)) |
+| Funciona en Linux, macOS y Windows | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) ejecuta la suite en los tres en cada push: Python 3.10 y 3.12 en Linux y Windows, 3.12 en macOS |
+| Detecta lo que dice detectar | Más de 480 pruebas: vectores SHA-256 del NIST, inversiones de bits basadas en propiedades, pickles maliciosos y los trucos usados para ocultarlos, firmas falsificadas, reescrituras del ledger ([detalles](#pruebas)) |
 | La GitHub Action realmente falla ante una manipulación | CI envenena una respuesta en el [conjunto de evaluación de la demo](examples/demo-release) y exige que la action falle |
 | La firma sin claves funciona contra el Sigstore real | Un job de CI sella con su propia identidad OIDC en cada push y luego exige que una identidad incorrecta y un archivo manipulado sean rechazados |
 | modeloath confía en su propio sello | Cada versión es sellada por modeloath en CI; [verifícalo tú mismo](#verifica-una-versión-de-modeloath) |
 | La demo de arriba es real | [scripts/record_demo.py](scripts/record_demo.py) la graba a partir de comandos en vivo; ejecútalo y compara |
+| Bloquea los ataques que otros escáneres dejan pasar | Un [benchmark público](#benchmark) con 71 archivos maliciosos y 14 legítimos frente a otros cuatro escáneres: modeloath bloquea los 71, sin ninguna falsa alarma |
+| El contenedor aislado está realmente cerrado | Un job de CI construye la imagen con PyTorch y exige, dentro del contenedor real: sin red, sin escritura fuera de `/out`, sin root, sin capabilities y un checkpoint malicioso rechazado |
 
 ## Instalación
 
@@ -132,9 +136,58 @@ Qué busca:
 | Archivos comprimidos que rompen herramientas | Bombas zip, nombres de entrada duplicados, entradas protegidas con contraseña | CAREFUL |
 | Documentos activos | Macros de Office (VBA), JavaScript en PDF; acciones de lanzamiento en PDF | CAREFUL; DANGER |
 | Modelos que leen otros archivos | Datos externos de ONNX que apuntan fuera de la carpeta del modelo | DANGER |
+| Plantillas y configuraciones que ejecutan código | Chat templates Jinja (GGUF, `tokenizer_config.json`, `.jinja`) que llegan al interior de Python; configuraciones de Keras que llaman módulos inseguros (evasiones de `safe_mode`) | DANGER |
+| Grafos de modelo que tocan la máquina | `PyFunc` y `WriteFile` en TensorFlow y TFLite; `ReadFile` y `PyOp` de ONNX | DANGER; CAREFUL |
+| Código que se ejecuta al instalar | Archivos `.pth` con una línea de import; hooks de instalación de `package.json`; un `auto_map` de Hugging Face que `trust_remote_code` ejecutaría | DANGER; CAREFUL |
+| Modelos ocultos a los escáneres | Un archivo 7z o RAR con nombre de modelo; cabeceras safetensors malformadas (claves repetidas, datos que no coinciden con el dtype) | DANGER |
 | Datos que no deben filtrarse | Claves de AWS, GitHub, OpenAI, Anthropic, Google, Hugging Face, Slack y Stripe, claves privadas, tarjetas de pago (validadas con Luhn), CPF (dígitos de control) | CAREFUL, nunca se muestran |
 
 > **No es un antivirus.** modeloath reconoce trucos conocidos en formatos de archivo; no detecta malware por firma ni por comportamiento. "Ningún problema conocido" no es una prueba de seguridad, y un archivo sellado solo es tan confiable como quien lo aprobó. Consulta el [modelo de amenazas](docs/THREAT_MODEL.md).
+
+## Convierte checkpoints pickle a safetensors
+
+Un checkpoint pickle puede ejecutar código en el momento en que se carga; un archivo safetensors no, porque solo contiene una cabecera y los bytes de los tensores. `convert` transforma uno en otro **sin cargar el checkpoint**: un lector restringido recorre `data.pkl`, permite solo lo que necesita un state dict normal (tensores, diccionarios, listas, números, texto) y copia los bytes de los tensores directamente del zip. Cualquier otra cosa, como una llamada a `os.system` o una clase propia, hace que se rechace el archivo entero, así que un payload nunca se ejecuta ni llega a la salida.
+
+```bash
+modeloath convert classifier.pt
+```
+
+```
+modeloath convert classifier.pt
+  written  : classifier.safetensors
+  tensors  : 4 (2704 bytes), e.g. model.0.weight, model.0.bias, model.2.weight
+  left out : 2 value(s) that are not tensors (settings, counters, text)
+  source   : sha256 f6efe9cd843dfea0d816140bfaaf8d5cab69bb15a571e4164701f2ad6663c7ac
+  result   : sha256 4406460b38f4b4b248feb9a7e971b3e3fc8b4646244fe5c634218e3cd55ff92b
+  The checkpoint was read, never loaded: nothing in it ran. The result cannot run code when loaded.
+  Not checked: whether the weights themselves behave well. They are copied as they are.
+```
+
+Un checkpoint con payload se rechaza antes de escribir nada:
+
+```
+modeloath convert downloaded.pt
+  REFUSED  not converted: the scan found a problem first: downloaded/data.pkl: imports posix.system, which can run code or touch files/network when loaded
+           Nothing was written. Nothing from the file was run.
+```
+
+El resultado guarda el SHA-256 del origen en sus metadatos, se comprueba como safetensors estricto antes de reemplazar nada y se puede sellar como cualquier otro archivo. `--out` elige la ruta, `--force` sobrescribe un archivo existente, `--json` da un informe y un rechazo devuelve `1`.
+
+> **Lo que la conversión no hace:** unos pesos entrenados para portarse mal (un backdoor) siguen así después de la conversión. Elimina código, no intenciones.
+
+### Conversión aislada y verificación cruzada
+
+Para un archivo en el que confías aún menos, `--isolated` hace la misma conversión dentro de un contenedor cerrado (Docker o Podman). `sandbox build` construye, una sola vez, una imagen con PyTorch para CPU, y `crosscheck` la usa:
+
+```bash
+modeloath convert model.pt --isolated
+modeloath sandbox build
+modeloath crosscheck model.pt
+```
+
+El contenedor no tiene red, tiene un sistema de archivos de solo lectura, ninguna capability, no se ejecuta como root, usa `no-new-privileges` y tiene límites de memoria y de procesos. El checkpoint se monta de solo lectura y solo `/out` admite escritura. `--sandbox-runtime runsc` añade gVisor donde esté instalado.
+
+`crosscheck` lee el archivo dos veces: con el lector de modeloath y con el propio `torch.load(weights_only=True)` de PyTorch dentro del contenedor. Después compara cada tensor (dtype, forma y bytes). La respuesta es `MATCH`; `MISMATCH`, cuando las dos lecturas no coinciden y el archivo debe tratarse como hecho para engañar; o `UNCONFIRMED`, cuando el cargador restringido de PyTorch rechaza el archivo y no hay segunda lectura. Esto es evidencia, no prueba: el contenedor limita lo que un archivo malicioso puede hacer mientras se lee, y un `MATCH` muestra que dos lectores independientes vieron los mismos tensores.
 
 ## Inicio rápido
 
@@ -342,6 +395,22 @@ Decisiones de diseño que vale la pena destacar:
 
 Consulta [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) para saber contra qué protege `modeloath` y contra qué no.
 
+## Benchmark
+
+Construimos un conjunto de 71 archivos maliciosos (gadgets de pickle; contenedores PyTorch, joblib y NumPy; evasiones publicadas; ataques en Keras, GGUF y tokenizer) y 14 archivos legítimos escritos por las bibliotecas reales, y ejecutamos cinco escáneres sobre él con su configuración por defecto. Antes del escaneo, 20 de los payloads se ejecutaron a propósito para demostrar que funcionan. Un archivo malicioso solo cuenta como detectado cuando la herramienta lo **bloquea**.
+
+| Grupo | Archivos | modeloath | modelaudit | fickling | picklescan | modelscan |
+|---|---|---|---|---|---|---|
+| Gadgets de pickle | 45 | 45 | 43 | 45 | 29 | 17 |
+| Contenedores (PyTorch, joblib, NumPy) | 9 | 9 | 9 | 2 | 3 | 3 |
+| Evasiones publicadas | 13 | 13 | 12 | 11 | 10 | 4 |
+| Otros formatos (Keras, GGUF, tokenizer) | 4 | 4 | 2 | 1 | 0 | 0 |
+| **Total** | **71** | **71** | **66** | **59** | **42** | **24** |
+
+En los 14 archivos legítimos, modeloath no bloqueó ninguno (5 avisos); fickling bloqueó 5.
+
+Lee los límites antes de citar estas cifras: el conjunto lo escribimos nosotros, así que se inclina hacia los trucos que conocemos; modeloath detectó 68 de 71 en su primera ejecución y se corrigió con este conjunto, mientras que las demás herramientas no tuvieron una segunda oportunidad; picklescan y fickling solo leen pickles, por diseño; y bloquear trucos conocidos nunca demuestra que un archivo sea inofensivo. Cada archivo, versión y comando está en [benchmark/RESULTS.md](benchmark/RESULTS.md), y los scripts de [benchmark/](benchmark) lo regeneran.
+
 ## Pruebas
 
 ```bash
@@ -349,7 +418,7 @@ pip install -e ".[dev,sigstore]"
 ruff check . && pytest
 ```
 
-La suite (más de 350 pruebas) cubre:
+La suite (más de 480 pruebas) cubre:
 
 - **Vectores SHA-256 NIST FIPS 180-2**, incluido el mensaje de un millón de `a`, procesado en streaming con tamaños de fragmento que cruzan los límites de bloque.
 - **Escenarios de manipulación:** archivos modificados, modificados con el mismo tamaño, añadidos, eliminados y renombrados; un atacante que edita tanto un archivo como el hash en su manifiesto; claves no confiables; un id de clave falsificado; exclusiones ampliadas; path traversal dentro de un manifiesto con firma válida.
@@ -366,13 +435,17 @@ La suite (más de 350 pruebas) cubre:
 - **Firma sin claves:** un Sigstore falso (una CA local que aplica las mismas reglas de identidad) cubre todo el flujo: identidad incorrecta, emisor incorrecto, declaración de identidad falsificada, manifiesto editado, manifiestos sin claves frente a confianza basada en claves y viceversa, un ledger sin claves, y las opciones de la CLI y del plugin. El recorrido completo contra el Sigstore real se ejecuta en CI con la identidad propia del workflow.
 - **Archivos del repositorio:** el workflow de CI y la action deben poder interpretarse como YAML, el job sin claves debe poder obtener un token OIDC, y ninguna entrada de la action puede expandirse dentro de un script de shell.
 - **Modo watch:** archivos modificados, modificados con el mismo tamaño, añadidos, eliminados, tocados pero sin cambios, y cambiados y luego restaurados; un proceso hijo real que edita un dataset a mitad de la ejecución, `--kill-on-change`, propagación del código de salida, y un comando que nunca arranca porque el sello está roto.
+- **Comprobaciones de formato:** inyección en chat templates de archivos GGUF, de tokenizer y `.jinja`, `auto_map`, operadores de TensorFlow, TFLite y ONNX, configuraciones de Keras que llaman código, archivos 7z y RAR que se hacen pasar por modelos, hooks de instalación, líneas de import en `.pth` y cabeceras safetensors estrictas.
+- **Conversión:** los checkpoints limpios se convierten byte a byte, incluidos tensores que comparten un mismo storage; payloads, objetos de Python, vistas, datos big-endian, storages ausentes o de tamaño incorrecto y archivos truncados se rechazan, y no se escribe nada. Una entrada aleatoria nunca produce otra cosa que un rechazo.
+- **El contenedor real (CI):** sin red, sin escritura fuera de `/out`, sin root y sin capabilities, un checkpoint malicioso rechazado dentro y la verificación cruzada coincidiendo con el PyTorch real.
+- **Hallazgos del benchmark:** cada fallo que expuso el benchmark tiene una prueba: payloads en arrays NumPy de objetos (`.npy`, `.npz`), un checkpoint zip con un checksum roto y secuencias de dígitos en archivos binarios confundidas con números de tarjeta.
 
 ## Verifica una versión de modeloath
 
 modeloath sella sus propias versiones. El [workflow de release](.github/workflows/release.yml) construye el wheel y el sdist, los sella sin claves con su propia identidad de GitHub, los verifica y adjunta `modeloath-release.manifest.json` a la versión de GitHub. Para comprobar los archivos que descargaste en `dist/`:
 
 ```bash
-modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.4.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.5.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## Hoja de ruta
@@ -385,6 +458,9 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] Hashes por tensor que nombran exactamente qué tensores de safetensors cambiaron
 - [x] Modo HMAC para archivos sensibles pequeños y de baja entropía, cuyos hashes simples podrían ser descifrados por fuerza bruta
 - [x] Firma sin claves con Sigstore (identidad OIDC, certificado de corta duración, log de transparencia público)
+- [x] `convert`: checkpoints pickle a safetensors sin cargarlos
+- [x] Conversión aislada y verificación cruzada contra el PyTorch real en un contenedor cerrado
+- [x] Benchmark público frente a otros escáneres de modelos
 - [ ] Anclar la cabecera del ledger en un log de transparencia, para que una cola eliminada sea detectable sin `--expect-head`
 - [ ] Política de vigencia: rechazar manifiestos más antiguos que una edad dada, o más antiguos que el último visto
 
