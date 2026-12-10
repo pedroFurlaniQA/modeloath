@@ -23,11 +23,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # macos-latest (Apple silicon) jobs were often cancelled for lack of
+        # runners. The Intel image of the same macOS has more capacity, and
+        # modeloath is pure Python, so the macOS behaviour (paths, files) is
+        # what is tested, not the processor.
+        os: [ubuntu-latest, windows-latest, macos-26-intel]
         python: ["3.10", "3.12"]
         exclude:
           # macOS runners are scarce; 3.10 is still covered on Linux and Windows.
-          - os: macos-latest
+          - os: macos-26-intel
             python: "3.10"
     runs-on: ${{ matrix.os }}
     steps:
