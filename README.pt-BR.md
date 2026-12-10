@@ -479,13 +479,13 @@ Editar, apagar ou reordenar qualquer entrada passada quebra a cadeia a partir da
 ## GitHub Action
 
 ```yaml
-- uses: pedroFurlaniQA/modeloath@v1
+- uses: pedroFurlaniQA/modeloath@v0.7.0
   with:
     directory: models/release
     pubkey: keys/approver.pub
 
 # or, for a release sealed keylessly by a workflow:
-- uses: pedroFurlaniQA/modeloath@v1
+- uses: pedroFurlaniQA/modeloath@v0.7.0
   with:
     directory: models/release
     cert-identity: https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main
@@ -581,7 +581,7 @@ A suíte (mais de 500 testes) cobre:
 O modeloath sela as próprias releases. O [workflow de release](.github/workflows/release.yml) gera o wheel e o sdist, sela os dois sem chave com a própria identidade do GitHub, verifica e anexa `modeloath-release.manifest.json` à release do GitHub. Para conferir os arquivos que você baixou para `dist/`:
 
 ```bash
-modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.6.1   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.7.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## Roadmap

@@ -479,13 +479,13 @@ modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub --expect-he
 ## GitHub Action
 
 ```yaml
-- uses: pedroFurlaniQA/modeloath@v1
+- uses: pedroFurlaniQA/modeloath@v0.7.0
   with:
     directory: models/release
     pubkey: keys/approver.pub
 
 # or, for a release sealed keylessly by a workflow:
-- uses: pedroFurlaniQA/modeloath@v1
+- uses: pedroFurlaniQA/modeloath@v0.7.0
   with:
     directory: models/release
     cert-identity: https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main
@@ -581,7 +581,7 @@ ruff check . && pytest
 modeloath は自身のリリースを自分で封印します。[リリースワークフロー](.github/workflows/release.yml)は wheel と sdist をビルドし、自身の GitHub ID でキーレス署名し、検証したうえで、`modeloath-release.manifest.json` を GitHub リリースに添付します。`dist/` にダウンロードしたファイルを確認するには、次のようにします。
 
 ```bash
-modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.6.1   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.7.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## ロードマップ
