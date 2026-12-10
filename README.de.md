@@ -524,7 +524,7 @@ Die Test-Suite (500+ Tests) deckt ab:
 modeloath versiegelt seine eigenen Releases. Der [Release-Workflow](.github/workflows/release.yml) baut das Wheel und das sdist, versiegelt sie schlüssellos mit seiner eigenen GitHub-Identität, verifiziert sie und hängt `modeloath-release.manifest.json` an das GitHub-Release an. So prüfen Sie Dateien, die Sie nach `dist/` heruntergeladen haben:
 
 ```bash
-modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.6.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.6.1   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## Roadmap

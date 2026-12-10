@@ -524,7 +524,7 @@ ruff check . && pytest
 modeloath 会封存自己的发布版本。[发布工作流](.github/workflows/release.yml)会构建 wheel 和 sdist，用它自己的 GitHub 身份对它们做无密钥封存并验证，然后把 `modeloath-release.manifest.json` 附加到 GitHub release 上。要检查你下载到 `dist/` 中的文件：
 
 ```bash
-modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.6.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.6.1   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## 路线图
