@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+False alarms found by checking the 200 most downloaded models on the Hugging Face Hub (48 of them warned before, 18 now; every remaining warning is a real reason to look first):
+
+- Card numbers: long decimals (`0.9123456789012345` in model cards and tokenizer scores), lists of small numbers (token ids, SVG path coordinates) and numbers in SVG drawings are no longer reported as payment cards. Cards are recognised as digits run together or in the groups printed on cards (4-4-4-4, Amex 4-6-5).
+- PyTorch checkpoints: raw tensor bytes in `archive/data/N` that happen to start like a pickle no longer warn "could not parse pickle stream". A real payload hidden there is still dangerous.
+- `torch.torch_version.TorchVersion`, saved by many checkpoints, is on the allowlist.
+- A private or gated Hub repository is reported once ("N file(s) could not be checked") instead of once per file, and the Hub is asked only once.
+
 ## [0.6.0] - 2026-12-09
 
 ### Added

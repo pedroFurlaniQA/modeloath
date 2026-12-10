@@ -72,3 +72,63 @@ def test_digit_runs_in_binary_files_are_not_card_numbers(tmp_path):
     text.write_bytes(b"name,card\nAna," + card + b"\n")
     assert scan_file(binary) == []
     assert any("payment card" in f.message for f in scan_file(text))
+
+
+# ----------------------------------------------------------------- found on the most downloaded Hub models
+
+
+def test_decimals_in_model_cards_and_tokenizers_are_not_card_numbers(tmp_path):
+    readme = tmp_path / "README.md"
+    readme.write_text("| accuracy | 0.4111111111111111 |\n| main_score | 92.41111111111111 |\n")
+    tokenizer = tmp_path / "tokenizer.json"
+    tokenizer.write_text('{"vocab": [["a", -12.4111111111111111], ["b", 1.4111111111111111e-05]]}')
+    assert scan_file(readme) == [] and scan_file(tokenizer) == []
+
+
+def test_number_lists_are_not_card_numbers(tmp_path):
+    # SVG path coordinates and token ids that happen to pass the Luhn check
+    for text in ("Q 225 1591 225 2325 \nQ 225 3069 495 3605", "220 201 669 720 1016 197 257 620 294 446 55 827 453 73"):
+        path = tmp_path / "data.txt"
+        path.write_text(text)
+        assert scan_file(path) == [], text
+
+
+def test_card_numbers_in_text_and_csv_are_still_found(tmp_path):
+    for text in (
+        "paid with 4111 1111 1111 1111.",
+        "id,card\n7,4111111111111111\n",
+        "card 4111-1111-1111-1111",
+        "amex 3782 822463 10005",
+    ):
+        path = tmp_path / "data.csv"
+        path.write_text(text)
+        assert any("payment card" in f.message for f in scan_file(path)), text
+
+
+def torch_zip(members: dict[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as zf:
+        zf.writestr("archive/data.pkl", pickle.dumps({"w": 1}, protocol=2))
+        for name, data in members.items():
+            zf.writestr(name, data)
+    return buffer.getvalue()
+
+
+def test_tensor_bytes_that_start_like_a_pickle_are_not_a_warning(tmp_path):
+    path = tmp_path / "pytorch_model.bin"
+    path.write_bytes(torch_zip({"archive/data/95": b"\x80\x02" + bytes(range(256)) * 4}))
+    assert WARNING not in severities(path) and DANGEROUS not in severities(path)
+
+
+def test_a_payload_hidden_in_a_tensor_member_is_still_dangerous(tmp_path):
+    path = tmp_path / "pytorch_model.bin"
+    path.write_bytes(torch_zip({"archive/data/0": b"\x80\x02" + PAYLOAD}))
+    assert DANGEROUS in severities(path)
+
+
+def test_svg_coordinates_are_not_card_numbers_but_secrets_in_svg_are_found(tmp_path):
+    drawing = tmp_path / "chart.svg"
+    drawing.write_text('<svg><path d="Q 3850 4084 4017 3804 L 3525 3184"/></svg>')
+    assert scan_file(drawing) == []
+    drawing.write_text('<svg><!-- AKIAIOSFODNN7EXAMPLE --><path d="Q 3850 4084 4017 3804"/></svg>')
+    assert any("anyone who gets this file" in f.message for f in scan_file(drawing))

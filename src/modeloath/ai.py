@@ -240,6 +240,7 @@ _SAFE_GLOBALS: dict[str, frozenset[str]] = {
     "copyreg": frozenset({"_reconstructor"}),
     "copy_reg": frozenset({"_reconstructor"}),
     "torch._utils": frozenset({"_rebuild_tensor", "_rebuild_tensor_v2", "_rebuild_parameter", "_rebuild_parameter_with_state"}),
+    "torch.torch_version": frozenset({"TorchVersion"}),  # a str subclass saved by many checkpoints
     "torch": frozenset(
         {
             "FloatStorage",
@@ -676,6 +677,9 @@ def _open_unchecked(zf: zipfile.ZipFile, info: zipfile.ZipInfo):
     return member
 
 
+_TENSOR_STORAGE = re.compile(r"(^|/)data/\d+$")
+
+
 def _scan_zip_checkpoint(path) -> list[Finding]:
     """PyTorch >= 1.6 saves a zip archive whose *.pkl members hold the pickles."""
     findings: list[Finding] = []
@@ -691,7 +695,12 @@ def _scan_zip_checkpoint(path) -> list[Finding]:
                 if not (info.filename.endswith(".pkl") or _looks_like_pickle_head(head)):
                     continue
                 with _open_unchecked(zf, info) as member:
-                    findings.extend(_scan_pickle_stream(member, info.filename, MAX_DECOMPRESSED))
+                    found = _scan_pickle_stream(member, info.filename, MAX_DECOMPRESSED)
+                if _TENSOR_STORAGE.search(info.filename) and not info.filename.endswith(".pkl"):
+                    # data/<n> holds raw tensor bytes that torch never unpickles;
+                    # some just happen to start like a pickle. Keep only real payloads.
+                    found = [f for f in found if f.severity == DANGEROUS]
+                findings.extend(found)
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, OSError, zlib.error) as exc:
         findings.append(Finding(WARNING, f"malformed zip archive: {exc}"))
     return findings

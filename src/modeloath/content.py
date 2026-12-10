@@ -450,7 +450,15 @@ SECRET_PATTERNS: dict[str, re.Pattern[bytes]] = {
     "Stripe live key": re.compile(rb"(?<![A-Za-z0-9])[rs]k_live_[0-9A-Za-z]{20,}"),
 }
 _CPF = re.compile(rb"(?<![\d.])(\d{3})\.(\d{3})\.(\d{3})-(\d{2})(?![\d-])")
-_CARD = re.compile(rb"(?<![\d-])(?:\d[ -]?){12,18}\d(?![\d-])")
+# Not after "digit." (the decimals of 0.9123456789012345, common in model cards
+# and tokenizer scores) and not before more decimals or an exponent.
+# Digits run together, or in the groups printed on cards (4-4-4-4[-3], Amex 4-6-5).
+# Free spacing would match any list of small numbers (SVG paths, token ids).
+_CARD = re.compile(
+    rb"(?<![\d-])(?<!\d\.)"
+    rb"(?:\d{13,19}|\d{4}([ -])\d{4}\1\d{4}\1\d{4}(?:\1\d{3})?|\d{4}([ -])\d{6}\2\d{5})"
+    rb"(?![\d-])(?!\.\d)(?![eE][-+]?\d)"
+)
 
 
 def valid_cpf(digits: str) -> bool:
@@ -546,7 +554,9 @@ def scan_content(path: Path, name: str, head: bytes) -> list[Finding]:
             findings += check_pdf(path)
         if head.startswith(_OLE_MAGIC):
             findings += check_ole(path)
-        findings += check_secrets(path, personal=b"\x00" not in head and not head.startswith(b"\x80"))
+        # Numbers in drawings are coordinates, not people's data; secrets are still looked for.
+        personal = b"\x00" not in head and not head.startswith(b"\x80") and ext != ".svg"
+        findings += check_secrets(path, personal=personal)
     except OSError as exc:
         findings.append(Finding(WARNING, f"could not read the file ({type(exc).__name__}); contents unverified"))
     return findings

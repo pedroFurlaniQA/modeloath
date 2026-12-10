@@ -104,7 +104,7 @@ def find_token() -> str | None:
 
 
 class HubError(ModelOathError):
-    pass
+    locked = False  # the Hub refused access (401/403): private or gated
 
 
 class _Http:
@@ -183,7 +183,9 @@ def _raise_for_status(response: http.client.HTTPResponse, what: str) -> None:
         hint = "not found: check the name and the revision"
     else:
         hint = f"the Hub answered HTTP {response.status}"
-    raise HubError(f"{what}: {hint}")
+    error = HubError(f"{what}: {hint}")
+    error.locked = response.status in (401, 403)
+    raise error
 
 
 class RemoteFile:
@@ -382,6 +384,7 @@ def scan_repo(target: str, max_download: int = DEFAULT_MAX_DOWNLOAD, include: Se
         commit = info["sha"]
         result = RepoScan(ref, commit)
         siblings = [s for s in info.get("siblings") or [] if isinstance(s, dict) and isinstance(s.get("rfilename"), str)]
+        locked: list[str] = []
         with tempfile.TemporaryDirectory(prefix="modeloath-hf-", ignore_cleanup_errors=True) as tmp:
             for sibling in sorted(siblings, key=lambda s: s["rfilename"]):
                 name = sibling["rfilename"]
@@ -395,9 +398,26 @@ def scan_repo(target: str, max_download: int = DEFAULT_MAX_DOWNLOAD, include: Se
                 size = sibling.get("size")
                 if not isinstance(size, int) or size < 0:
                     size = None
-                found = _check_one(http, _file_url(ref, hub, commit, name), name, size, max_download, Path(tmp), result)
+                if locked:  # one refusal means the whole repo is gated: don't ask again per file
+                    locked.append(name)
+                    continue
+                try:
+                    found = _check_one(http, _file_url(ref, hub, commit, name), name, size, max_download, Path(tmp), result)
+                except HubError as exc:
+                    if not exc.locked:
+                        raise
+                    locked.append(name)
+                    continue
                 if found:
                     result.findings[name] = found
+            if locked:
+                result.findings[locked[0]] = [
+                    Finding(
+                        WARNING,
+                        f"{len(locked)} file(s) could not be checked: the repository is private or gated: "
+                        "accept its terms on the Hub and set HF_TOKEN (or run `hf auth login`)",
+                    )
+                ]
         return result
     finally:
         http.close()
@@ -428,6 +448,8 @@ def _check_one(
         result.not_checked.append((name, size))
         return None
     except HubError as exc:
+        if exc.locked:
+            raise
         return [Finding(WARNING, f"could not be checked: {exc}")]
 
 

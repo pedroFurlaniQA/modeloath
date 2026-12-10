@@ -59,8 +59,10 @@ class _QuietServer(ThreadingHTTPServer):
 
 
 class FakeHub:
-    def __init__(self, files: dict[str, bytes], honour_ranges: bool = True, storage_host: str = "127.0.0.1") -> None:
-        self.files, self.honour_ranges, self.storage_host = files, honour_ranges, storage_host
+    def __init__(
+        self, files: dict[str, bytes], honour_ranges: bool = True, storage_host: str = "127.0.0.1", gated: bool = False
+    ) -> None:
+        self.files, self.honour_ranges, self.storage_host, self.gated = files, honour_ranges, storage_host, gated
         self.requests: list[tuple[str, str, str | None, str | None]] = []  # host, path, auth, range
         self.full_downloads: list[str] = []
         hub = self
@@ -82,6 +84,8 @@ class FakeHub:
                     }
                     return self._send(200, json.dumps(listing).encode())
                 prefix = f"/org/model/resolve/{COMMIT}/"
+                if path.startswith(prefix) and hub.gated:
+                    return self._send(403, b"{}")
                 if path.startswith(prefix):
                     self.send_response(302)
                     self.send_header("Location", f"http://{hub.storage_host}:{hub.port}/storage/{path[len(prefix) :]}?sig=1")
@@ -364,3 +368,11 @@ def test_a_stale_hf_home_falls_back_to_the_default_cache(tmp_path, monkeypatch):
     monkeypatch.setenv("HF_HOME", str(tmp_path / "does-not-exist"))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     assert hf.scan_cache().repos == ["org/model"]
+
+
+def test_a_gated_repo_is_reported_once_and_not_asked_for_every_file(hub):
+    fake = hub({f"file{i}.json": b"{}" for i in range(6)}, gated=True)
+    result = hf.scan_repo("hf://org/model")
+    messages = [f.message for items in result.findings.values() for f in items]
+    assert len(messages) == 1 and "6 file(s) could not be checked" in messages[0] and "gated" in messages[0]
+    assert sum("/resolve/" in path for _, path, _, _ in fake.requests) == 1
