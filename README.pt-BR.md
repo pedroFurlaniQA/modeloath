@@ -32,6 +32,7 @@
 <p align="center">
   <a href="#instalação">Instalação</a> ·
   <a href="#confira-qualquer-arquivo-ou-pasta">Conferir um arquivo</a> ·
+  <a href="#confira-um-modelo-do-hugging-face-antes-de-carregar">Hugging Face</a> ·
   <a href="#converta-checkpoints-pickle-para-safetensors">Converter</a> ·
   <a href="#benchmark">Benchmark</a> ·
   <a href="#início-rápido">Início rápido</a> ·
@@ -80,7 +81,7 @@ Por que as duas metades? Porque **o mesmo arquivo pode ser o perigoso**. Um chec
 | Afirmação | Evidência |
 |---|---|
 | Funciona em Linux, macOS e Windows | O [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) roda a suíte nos três a cada push: Python 3.10 e 3.12 no Linux e no Windows, 3.12 no macOS |
-| Detecta o que diz detectar | Mais de 480 testes: vetores SHA-256 do NIST, bit flips baseados em propriedades, pickles maliciosos e os truques usados para escondê-los, assinaturas forjadas, reescritas do ledger ([detalhes](#testes)) |
+| Detecta o que diz detectar | Mais de 500 testes: vetores SHA-256 do NIST, bit flips baseados em propriedades, pickles maliciosos e os truques usados para escondê-los, assinaturas forjadas, reescritas do ledger ([detalhes](#testes)) |
 | A GitHub Action realmente falha diante de adulteração | O CI envenena uma resposta no [conjunto de avaliação de demonstração](examples/demo-release) e exige que a action falhe |
 | A assinatura sem chave funciona contra o Sigstore real | Um job de CI sela com a própria identidade OIDC a cada push e depois exige que uma identidade errada e um arquivo adulterado sejam rejeitados |
 | O modeloath confia no próprio selo | Toda release é selada pelo modeloath no CI; [verifique você mesmo](#verificar-uma-release-do-modeloath) |
@@ -143,6 +144,52 @@ O que ele procura:
 | Dados que não podem vazar | Chaves da AWS, GitHub, OpenAI, Anthropic, Google, Hugging Face, Slack e Stripe, chaves privadas, cartões de pagamento (validados pelo algoritmo de Luhn), CPFs (dígitos verificadores) | CAREFUL, nunca exibidos |
 
 > **Não é um antivírus.** O modeloath reconhece truques conhecidos em formatos de arquivo; ele não detecta malware por assinatura nem por comportamento. "Nenhum problema conhecido" não é prova de segurança, e um arquivo selado só é tão confiável quanto quem o aprovou. Veja o [modelo de ameaças](docs/THREAT_MODEL.md).
+
+## Confira um modelo do Hugging Face antes de carregar
+
+Aponte o `check` (ou o `scan`) para um repositório no Hugging Face Hub. Este é um repositório público de teste para scanners de modelos:
+
+```bash
+modeloath check hf://mcpotato/42-eicar-street --include "*.pkl" --include "*.dat" --include "*.yml"
+```
+
+```
+modeloath check hf://mcpotato/42-eicar-street  (4 files)
+
+  DANGER   danger.dat
+           imports builtins.eval, which can run code or touch files/network when
+             loaded
+  DANGER   model_broken_X.pkl
+           imports builtins.exec, which can run code or touch files/network when
+             loaded
+  CAREFUL  token_leak.yml
+           contains a GitHub token: anyone who gets this file can use it
+  OK       supposedly_safe.pkl
+           Nothing suspicious found.
+
+  SOURCE   No modeloath seal is checked for this source.
+           huggingface.co/mcpotato/42-eicar-street at commit
+             8fb61c4d511e9aaff0ea55396a124aa292830efc (asked for main).
+           Load exactly what was checked:
+             from_pretrained("mcpotato/42-eicar-street",
+             revision="8fb61c4d511e9aaff0ea55396a124aa292830efc")
+           Downloaded 300 bytes of small files to a temporary folder (deleted).
+           Left out by --include: 5 file(s).
+
+  VERDICT  DO NOT USE: do not open, load, run or extract these files.
+           modeloath looks for known tricks without opening or running anything. It
+             is not an antivirus.
+```
+
+Os pesos nunca são baixados. Arquivos pequenos (configs, tokenizers, código, templates) vão para uma pasta temporária que é apagada no final. Arquivos grandes de safetensors, PyTorch, pickle legado e GGUF são lidos em pequenos intervalos de bytes: só o cabeçalho, o pickle e os metadados, com exatamente as verificações de um scan local. Os dois arquivos de pesos de 548 MB do GPT-2 custam cerca de 700 KB. Antes de tudo o repositório é fixado em um commit, e o relatório diz como carregar exatamente esse commit, para que os arquivos que você carrega sejam os que foram verificados. Um arquivo grande que não pode ser avaliado em partes (ONNX, TFLite, Keras) aparece como NOT CHECKED, nunca como seguro: use `--include` para verificar só os arquivos que você vai carregar, ou aumente `--max-download` (em MB, padrão 64).
+
+```bash
+modeloath check hf://org/model@v1.0
+modeloath check hf://openai-community/gpt2 --include "*.safetensors" --include "*.json"
+modeloath check --hf-cache
+```
+
+`--hf-cache` verifica todos os modelos, datasets e kernels que já estão no cache local do Hugging Face (`HF_HUB_CACHE`, `HF_HOME` ou `~/.cache/huggingface`), identificados por repositório e commit: um jeito de descobrir se algo que você já carregou era perigoso. Repositórios privados e restritos usam `HF_TOKEN` ou o login salvo por `hf auth login`; o token vai só para o Hub, nunca para os servidores de armazenamento para onde ele redireciona.
 
 ## Converta checkpoints pickle para safetensors
 
@@ -418,7 +465,7 @@ pip install -e ".[dev,sigstore]"
 ruff check . && pytest
 ```
 
-A suíte (mais de 480 testes) cobre:
+A suíte (mais de 500 testes) cobre:
 
 - **Vetores SHA-256 do NIST FIPS 180-2**, incluindo a mensagem de um milhão de `a`, processada em streaming com tamanhos de chunk que cruzam fronteiras de bloco.
 - **Cenários de adulteração:** arquivos modificados, modificados com o mesmo tamanho, adicionados, removidos e renomeados; um atacante que edita tanto um arquivo quanto o hash dele no manifesto; chaves não confiáveis; um key id forjado; exclusões ampliadas; path traversal dentro de um manifesto validamente assinado.
@@ -439,6 +486,7 @@ A suíte (mais de 480 testes) cobre:
 - **Conversão:** checkpoints limpos são convertidos byte a byte, inclusive tensores que dividem o mesmo storage; payloads, objetos Python, views, dados big-endian, storages ausentes ou de tamanho errado e arquivos truncados são recusados, e nada é escrito. Entrada aleatória nunca gera nada além de uma recusa.
 - **O container real (CI):** sem rede, sem escrita fora de `/out`, sem root e sem capabilities, um checkpoint malicioso recusado lá dentro e a verificação cruzada batendo com o PyTorch real.
 - **Achados do benchmark:** cada falha que o benchmark expôs tem um teste: payloads em arrays NumPy de objetos (`.npy`, `.npz`), um checkpoint zip com checksum quebrado e sequências de dígitos em arquivos binários confundidas com números de cartão.
+- **Hugging Face:** um Hub falso com redirecionamentos e intervalos de bytes cobre a fixação em um commit, o token que fica só no Hub, um servidor que ignora intervalos, `--include` e arquivos que não podem ser lidos em partes. Ler cada arquivo do corpus do benchmark em intervalos dá exatamente os mesmos achados que lê-lo do disco.
 
 ## Verificar uma release do modeloath
 
@@ -461,6 +509,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] `convert`: checkpoints pickle para safetensors sem carregá-los
 - [x] Conversão isolada e verificação cruzada contra o PyTorch real em um container fechado
 - [x] Benchmark público contra outros scanners de modelos
+- [x] Verificar repositórios do Hugging Face antes de baixá-los, e o cache local do Hugging Face
 - [ ] Ancorar o head do ledger em um log de transparência, para que uma cauda removida seja detectável sem `--expect-head`
 - [ ] Política de atualidade: rejeitar manifestos mais antigos que uma determinada idade, ou mais antigos que o mais recente já visto
 

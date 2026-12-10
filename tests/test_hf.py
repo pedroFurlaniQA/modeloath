@@ -1,0 +1,366 @@
+"""hf://org/name and --hf-cache, against a fake Hub on 127.0.0.1.
+
+The fake Hub answers the listing API, redirects every file to a second host
+(localhost, like the Hub's storage hosts) and serves byte ranges there, so
+these tests cover the same path as the real Hub: pinning, redirects, ranges,
+and the token staying on the Hub.
+
+Set MODELOATH_CORPUS to a folder built by benchmark/make_corpus.py to also
+check that reading every corpus file in ranges gives exactly the findings of
+reading it from disk.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import struct
+import threading
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+import pytest
+
+from modeloath import hf
+from modeloath.ai import DANGEROUS, WARNING, scan_file
+from modeloath.cli import main
+from modeloath.errors import ModelOathError
+
+COMMIT = "c0ffee" * 6 + "abcd"
+PAYLOAD = b"\x80\x02cos\nsystem\nX\x06\x00\x00\x00echo x\x85R."
+
+
+def zip_checkpoint(pickle_bytes: bytes, storages: int = 8) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as zf:
+        zf.writestr("archive/data.pkl", pickle_bytes)
+        for key in range(storages):
+            zf.writestr(f"archive/data/{key}", os.urandom(400_000))
+        zf.writestr("archive/version", "3\n")
+    return buffer.getvalue()
+
+
+def safetensors(tensors: dict[str, tuple[int, int]], data_len: int) -> bytes:
+    header = {
+        name: {"dtype": "U8", "shape": [end - start], "data_offsets": [start, end]} for name, (start, end) in tensors.items()
+    }
+    raw = json.dumps(header).encode()
+    return struct.pack("<Q", len(raw)) + raw + bytes(data_len)
+
+
+class _QuietServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):  # a client hanging up mid-body is expected here
+        pass
+
+
+class FakeHub:
+    def __init__(self, files: dict[str, bytes], honour_ranges: bool = True, storage_host: str = "127.0.0.1") -> None:
+        self.files, self.honour_ranges, self.storage_host = files, honour_ranges, storage_host
+        self.requests: list[tuple[str, str, str | None, str | None]] = []  # host, path, auth, range
+        self.full_downloads: list[str] = []
+        hub = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"  # keep-alive, like the real Hub
+
+            def log_message(self, *args):  # keep test output quiet
+                pass
+
+            def do_GET(self):
+                host = self.headers.get("Host", "")
+                hub.requests.append((host, self.path, self.headers.get("Authorization"), self.headers.get("Range")))
+                path = urlsplit(self.path).path
+                if path.startswith("/api/models/org/model/revision/"):
+                    listing = {
+                        "sha": COMMIT,
+                        "siblings": [{"rfilename": n, "size": len(d)} for n, d in hub.files.items()],
+                    }
+                    return self._send(200, json.dumps(listing).encode())
+                prefix = f"/org/model/resolve/{COMMIT}/"
+                if path.startswith(prefix):
+                    self.send_response(302)
+                    self.send_header("Location", f"http://{hub.storage_host}:{hub.port}/storage/{path[len(prefix) :]}?sig=1")
+                    self.send_header("Content-Length", "0")
+                    return self.end_headers()
+                if path.startswith("/storage/"):
+                    return self._serve(unquote(path[len("/storage/") :]))
+                return self._send(404, b"{}")
+
+            def _serve(self, name):
+                data = hub.files[name]
+                wanted = self.headers.get("Range")
+                if wanted and hub.honour_ranges:
+                    start, end = (int(x) for x in wanted.split("=")[1].split("-"))
+                    body = data[start : end + 1]
+                    self.send_response(206)
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
+                else:
+                    hub.full_downloads.append(name)
+                    body = data
+                    self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _send(self, status, body):
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        self.server = _QuietServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def hub(monkeypatch, tmp_path):
+    hubs = []
+
+    def make(files, **kwargs):
+        fake = FakeHub(files, **kwargs)
+        hubs.append(fake)
+        monkeypatch.setenv("HF_ENDPOINT", f"http://127.0.0.1:{fake.port}")
+        return fake
+
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    monkeypatch.delenv("HUGGING_FACE_HUB_TOKEN", raising=False)
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf-home"))
+    yield make
+    for fake in hubs:
+        fake.close()
+
+
+# ----------------------------------------------------------------- targets
+
+
+@pytest.mark.parametrize(
+    ("target", "kind", "repo", "revision"),
+    [
+        ("hf://org/model", "models", "org/model", "main"),
+        ("hf://org/model@v1.0", "models", "org/model", "v1.0"),
+        ("hf://gpt2", "models", "gpt2", "main"),
+        ("hf://datasets/org/data@abc", "datasets", "org/data", "abc"),
+        ("hf://org/model/", "models", "org/model", "main"),
+    ],
+)
+def test_targets_are_parsed(target, kind, repo, revision):
+    ref = hf.parse_target(target)
+    assert (ref.kind, ref.repo, ref.revision) == (kind, repo, revision)
+
+
+@pytest.mark.parametrize("target", ["hf://", "hf://a/b/c/d", "hf://org/..", "hf://org/model@"])
+def test_bad_targets_are_refused(target):
+    with pytest.raises(ModelOathError):
+        hf.parse_target(target)
+
+
+# ----------------------------------------------------------------- remote checks
+
+
+def test_large_files_are_read_in_ranges_without_their_weights(hub):
+    files = {
+        "pytorch_model.bin": zip_checkpoint(PAYLOAD),
+        "model.safetensors": safetensors({"w": (0, 3_000_000)}, 3_000_000),
+        "config.json": b'{"model_type": "bert"}',
+    }
+    fake = hub(files)
+    result = hf.scan_repo("hf://org/model", max_download=1024)
+    assert result.commit == COMMIT
+    assert DANGEROUS in [f.severity for f in result.findings["pytorch_model.bin"]]
+    assert "model.safetensors" not in result.findings
+    assert result.downloaded_bytes == len(files["config.json"])
+    assert fake.full_downloads == ["config.json"]
+    big = len(files["pytorch_model.bin"]) + len(files["model.safetensors"])
+    assert result.remote_bytes_read < big / 4
+
+
+def test_every_file_comes_from_the_pinned_commit(hub):
+    fake = hub({"config.json": b"{}"})
+    hf.scan_repo("hf://org/model@main", max_download=1024)
+    resolves = [path for _, path, _, _ in fake.requests if "/resolve/" in path]
+    assert resolves and all(f"/resolve/{COMMIT}/" in path for path in resolves)
+
+
+def test_remote_and_local_findings_are_identical(hub, tmp_path):
+    files = {
+        "a.bin": zip_checkpoint(PAYLOAD),
+        "b.pkl": PAYLOAD,
+        "c.pt": b"cos\nsystem\n(S'echo x'\ntR." + bytes(300_000),
+        "d.safetensors": safetensors({"x": (0, 10), "y": (5, 20)}, 20),
+        "e.gguf": b"GGUF" + bytes(200_000),
+    }
+    hub(files)
+    remote = hf.scan_repo("hf://org/model", max_download=0)
+    for name, data in files.items():
+        local = tmp_path / name
+        local.write_bytes(data)
+        assert remote.findings.get(name, []) == scan_file(local, name), name
+
+
+@pytest.mark.skipif(not os.environ.get("MODELOATH_CORPUS"), reason="set MODELOATH_CORPUS to a built benchmark corpus")
+def test_benchmark_corpus_reads_the_same_in_ranges(hub):
+    corpus = Path(os.environ["MODELOATH_CORPUS"])
+    files = {p.name: p.read_bytes() for p in sorted(corpus.iterdir()) if p.is_file() and p.name != "corpus.json"}
+    hub(files)
+    remote = hf.scan_repo("hf://org/model", max_download=0)
+    compared = 0
+    for name in files:
+        if name in [n for n, _ in remote.not_checked]:
+            continue
+        assert remote.findings.get(name, []) == scan_file(corpus / name, name), name
+        compared += 1
+    assert compared > len(files) / 2
+
+
+def test_files_that_cannot_be_read_in_parts_are_listed_as_not_checked(hub):
+    hub({"model.onnx": bytes(5000), "config.json": b"{}"})
+    result = hf.scan_repo("hf://org/model", max_download=100)
+    assert result.not_checked == [("model.onnx", 5000)]
+    assert "model.onnx" not in result.findings
+
+
+def test_include_picks_only_the_files_asked_for(hub):
+    hub({"model.onnx": bytes(5000), "model.safetensors": safetensors({}, 0), "config.json": b"{}"})
+    result = hf.scan_repo("hf://org/model", max_download=100, include=["*.safetensors", "config.json"])
+    assert result.paths == ["config.json", "model.safetensors"]
+    assert result.skipped == 1 and not result.not_checked
+
+
+def test_a_server_that_ignores_ranges_is_not_downloaded_whole(hub):
+    hub({"model.safetensors": safetensors({"w": (0, 500_000)}, 500_000)}, honour_ranges=False)
+    result = hf.scan_repo("hf://org/model", max_download=0)
+    (finding,) = result.findings["model.safetensors"]
+    assert finding.severity == WARNING and "ignored the byte range" in finding.message
+
+
+def test_token_goes_to_the_hub_and_never_to_storage(hub, monkeypatch):
+    monkeypatch.setenv("HF_TOKEN", "hf_secret")
+    # Storage on another host name, as on the real Hub.
+    files = {"config.json": b"{}", "model.safetensors": safetensors({"w": (0, 200_000)}, 200_000)}
+    fake = hub(files, storage_host="localhost")
+    hf.scan_repo("hf://org/model", max_download=1024)
+    hub_auth = {auth for host, _, auth, _ in fake.requests if host.startswith("127.0.0.1")}
+    storage_auth = {auth for host, _, auth, _ in fake.requests if host.startswith("localhost")}
+    assert all(host.startswith("localhost") for host, path, _, _ in fake.requests if path.startswith("/storage/"))
+    assert hub_auth == {"Bearer hf_secret"}
+    assert storage_auth == {None}
+
+
+def test_redirects_to_plain_http_are_refused_for_an_https_hub():
+    http = hf._Http(None, "https://huggingface.co")
+    with pytest.raises(hf.HubError, match="only HTTPS"):
+        http.open("http://example.com/file")
+
+
+def test_a_missing_repo_explains_itself(hub, monkeypatch):
+    fake = hub({})
+    monkeypatch.setenv("HF_ENDPOINT", f"http://127.0.0.1:{fake.port}/nothing-here")
+    with pytest.raises(hf.HubError, match="not found"):
+        hf.scan_repo("hf://org/model")
+
+
+# ----------------------------------------------------------------- CLI
+
+
+def test_check_says_which_commit_to_load_and_what_was_not_checked(hub, capsys):
+    hub({"model.onnx": bytes(5000), "config.json": b"{}"})
+    assert main(["check", "hf://org/model", "--max-download", "0.001"]) == 0
+    out = capsys.readouterr().out
+    assert COMMIT in out and "NOT CHECKED: model.onnx" in out
+    assert "were NOT checked" in out
+    assert main(["check", "hf://org/model", "--max-download", "0.001", "--strict"]) == 1
+
+
+def test_check_json_and_exit_code_for_a_dangerous_repo(hub, capsys):
+    hub({"pytorch_model.bin": zip_checkpoint(PAYLOAD)})
+    assert main(["check", "hf://org/model", "--json", "--max-download", "0"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["verdict"] == "do-not-use" and "pytorch_model.bin" in report["danger"]
+
+
+def test_a_path_and_hf_cache_together_are_refused(capsys):
+    assert main(["scan", "x", "--hf-cache"]) != 0
+
+
+# ----------------------------------------------------------------- local cache
+
+
+def make_cache(root: Path, files: dict[str, bytes]) -> Path:
+    repo = root / "models--org--model"
+    snap = repo / "snapshots" / COMMIT
+    snap.mkdir(parents=True)
+    (repo / "blobs").mkdir()
+    (repo / "refs").mkdir()
+    (repo / "refs" / "main").write_text(COMMIT)
+    for name, data in files.items():
+        (snap / name).write_bytes(data)
+    return repo
+
+
+def test_cache_scan_names_the_repo_and_commit(tmp_path):
+    make_cache(tmp_path, {"pytorch_model.bin": zip_checkpoint(PAYLOAD), "config.json": b"{}"})
+    result = hf.scan_cache(str(tmp_path))
+    assert result.repos == ["org/model"]
+    shown = f"org/model@{COMMIT[:10]}/pytorch_model.bin"
+    assert shown in result.paths
+    assert DANGEROUS in [f.severity for f in result.findings[shown]]
+
+
+def test_cache_links_to_blobs_are_followed_but_links_elsewhere_are_not(tmp_path):
+    repo = make_cache(tmp_path / "hub", {})
+    blob = repo / "blobs" / "abc123"
+    blob.write_bytes(PAYLOAD)
+    outside = tmp_path / "elsewhere.bin"
+    outside.write_bytes(PAYLOAD)
+    snap = repo / "snapshots" / COMMIT
+    try:
+        (snap / "model.pkl").symlink_to(blob)
+        (snap / "escape.pkl").symlink_to(outside)
+    except OSError:
+        pytest.skip("this system cannot create symbolic links")
+    result = hf.scan_cache(str(tmp_path / "hub"))
+    prefix = f"org/model@{COMMIT[:10]}/"
+    assert DANGEROUS in [f.severity for f in result.findings[prefix + "model.pkl"]]
+    (finding,) = result.findings[prefix + "escape.pkl"]
+    assert "outside this repository" in finding.message
+
+
+def test_cache_cli(tmp_path, capsys):
+    make_cache(tmp_path, {"config.json": b"{}"})
+    assert main(["check", "--hf-cache", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "1 repository in the Hugging Face cache" in out
+
+
+def test_missing_cache_is_an_error(tmp_path):
+    with pytest.raises(ModelOathError, match="no Hugging Face cache"):
+        hf.scan_cache(str(tmp_path / "none"))
+
+
+def test_kernels_in_the_cache_are_checked_too(tmp_path):
+    kernel = tmp_path / "kernels--org--fast-ops" / "snapshots" / COMMIT
+    kernel.mkdir(parents=True)
+    (kernel / "ops.pkl").write_bytes(PAYLOAD)
+    result = hf.scan_cache(str(tmp_path))
+    assert result.repos == ["kernels/org/fast-ops"]
+    assert DANGEROUS in [f.severity for f in result.findings[f"kernels/org/fast-ops@{COMMIT[:10]}/ops.pkl"]]
+
+
+def test_a_stale_hf_home_falls_back_to_the_default_cache(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    make_cache(home / ".cache" / "huggingface" / "hub", {"config.json": b"{}"})
+    monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "does-not-exist"))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    assert hf.scan_cache().repos == ["org/model"]

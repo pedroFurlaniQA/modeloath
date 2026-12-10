@@ -31,6 +31,7 @@ from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 
 from .findings import DANGEROUS, INFO, WARNING, Finding
+from .source import open_binary, size_of
 
 MAX_TEXT_SCAN = 64 * 1024 * 1024  # secrets / personal data: bytes read per file
 MAX_STREAM_SCAN = 512 * 1024 * 1024  # Keras .h5, ONNX, PDF, OLE: bytes searched per file
@@ -164,10 +165,10 @@ def check_disguise(name: str, head: bytes) -> list[Finding]:
 # --------------------------------------------------------------------- archives
 
 
-def check_zip(path: Path) -> list[Finding]:
+def check_zip(path) -> list[Finding]:
     findings: list[Finding] = []
     try:
-        with zipfile.ZipFile(path) as zf:
+        with open_binary(path) as fh, zipfile.ZipFile(fh) as zf:
             members = zf.infolist()
             if len(members) > MAX_ARCHIVE_MEMBERS:
                 findings.append(
@@ -211,12 +212,12 @@ def check_zip(path: Path) -> list[Finding]:
                 with zf.open(info) as member:
                     head = member.read(4096)
                 findings.extend(f.within(info.filename) for f in check_disguise(info.filename, head))
-            if total > BOMB_TOTAL and total > BOMB_RATIO * max(path.stat().st_size, 1):
+            archive_size = size_of(path)
+            if total > BOMB_TOTAL and total > BOMB_RATIO * max(archive_size, 1):
                 findings.append(
                     Finding(
                         WARNING,
-                        f"archive expands to {total // (1024 * 1024)} MiB from {path.stat().st_size // 1024} KiB: "
-                        "possible zip bomb",
+                        f"archive expands to {total // (1024 * 1024)} MiB from {archive_size // 1024} KiB: possible zip bomb",
                     )
                 )
             duplicates = [n for n, c in names.items() if c > 1]

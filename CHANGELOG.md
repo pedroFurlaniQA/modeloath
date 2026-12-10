@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- `modeloath check hf://org/name` (and `scan`): checks a Hugging Face Hub repository before anything is loaded. The repository is pinned to one commit and the report says how to load that exact commit. Small files are downloaded to a temporary folder and get every check; large safetensors, PyTorch zip, legacy pickle and GGUF files are read in byte ranges, so their weights are never downloaded (GPT-2's two 548 MB weight files cost about 700 KB). Large files that cannot be judged in parts are listed as not checked, and `--strict` fails on them. `--include GLOB` picks the files to check; `--max-download MB` sets what is downloaded whole. `hf://org/name@revision` and `hf://datasets/org/name` work too.
+- `modeloath check --hf-cache [DIR]`: checks every model, dataset and kernel already in the local Hugging Face cache, named by repository and commit, each blob once. Links that leave a repository's blobs folder are reported and not followed.
+- Private and gated repositories use `HF_TOKEN` or the token saved by `hf auth login`. The token is sent only to the Hub, never to the storage hosts it redirects to, and only over HTTPS (plain HTTP only when `HF_ENDPOINT` itself is a plain-HTTP mirror).
+- A file the local antivirus removes right after download is reported as dangerous instead of unreadable.
+
 ## [0.5.0] - 2026-12-08
 
 ### Added

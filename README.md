@@ -32,6 +32,7 @@
 <p align="center">
   <a href="#installation">Installation</a> ·
   <a href="#check-any-file-or-folder">Check a file</a> ·
+  <a href="#check-a-hugging-face-model-before-you-load-it">Hugging Face</a> ·
   <a href="#convert-pickle-checkpoints-to-safetensors">Convert</a> ·
   <a href="#benchmark">Benchmark</a> ·
   <a href="#quick-start">Quick start</a> ·
@@ -78,7 +79,7 @@ Why both halves? Because **the same file can be the dangerous one**. A checksum 
 | Claim | Evidence |
 |---|---|
 | Works on Linux, macOS and Windows | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) runs the suite on all three on every push: Python 3.10 and 3.12 on Linux and Windows, 3.12 on macOS |
-| Catches what it says it catches | 480+ tests: NIST SHA-256 vectors, property-based bit flips, malicious pickles and the tricks used to hide them, forged signatures, ledger rewrites ([details](#testing)) |
+| Catches what it says it catches | 500+ tests: NIST SHA-256 vectors, property-based bit flips, malicious pickles and the tricks used to hide them, forged signatures, ledger rewrites ([details](#testing)) |
 | The GitHub Action really fails on tampering | CI poisons one answer in the [demo eval set](examples/demo-release) and requires the action to fail |
 | Keyless signing works against the real Sigstore | A CI job seals with its own OIDC identity on every push, then requires a wrong identity and a tampered file to be rejected |
 | modeloath trusts its own seal | Every release is sealed by modeloath in CI; [verify it yourself](#verify-a-modeloath-release) |
@@ -141,6 +142,52 @@ What it looks for:
 | Data that must not leak | AWS, GitHub, OpenAI, Anthropic, Google, Hugging Face, Slack and Stripe keys, private keys, payment cards (Luhn-checked), CPFs (check digits) | CAREFUL, never printed |
 
 > **Not an antivirus.** modeloath recognizes known tricks in file formats; it does not detect malware by signature or behavior. "No known problems" is not a proof of safety, and a sealed file is only as trustworthy as whoever approved it. See the [threat model](docs/THREAT_MODEL.md).
+
+## Check a Hugging Face model before you load it
+
+Point `check` (or `scan`) at a repository on the Hugging Face Hub. This one is a public test repository for model scanners:
+
+```bash
+modeloath check hf://mcpotato/42-eicar-street --include "*.pkl" --include "*.dat" --include "*.yml"
+```
+
+```
+modeloath check hf://mcpotato/42-eicar-street  (4 files)
+
+  DANGER   danger.dat
+           imports builtins.eval, which can run code or touch files/network when
+             loaded
+  DANGER   model_broken_X.pkl
+           imports builtins.exec, which can run code or touch files/network when
+             loaded
+  CAREFUL  token_leak.yml
+           contains a GitHub token: anyone who gets this file can use it
+  OK       supposedly_safe.pkl
+           Nothing suspicious found.
+
+  SOURCE   No modeloath seal is checked for this source.
+           huggingface.co/mcpotato/42-eicar-street at commit
+             8fb61c4d511e9aaff0ea55396a124aa292830efc (asked for main).
+           Load exactly what was checked:
+             from_pretrained("mcpotato/42-eicar-street",
+             revision="8fb61c4d511e9aaff0ea55396a124aa292830efc")
+           Downloaded 300 bytes of small files to a temporary folder (deleted).
+           Left out by --include: 5 file(s).
+
+  VERDICT  DO NOT USE: do not open, load, run or extract these files.
+           modeloath looks for known tricks without opening or running anything. It
+             is not an antivirus.
+```
+
+The weights are never downloaded. Small files (configs, tokenizers, code, templates) go to a temporary folder that is deleted afterwards. Large safetensors, PyTorch, legacy pickle and GGUF files are read in small byte ranges: only the header, the pickle and the metadata, with exactly the checks a local scan runs. GPT-2's two 548 MB weight files take about 700 KB. The repository is pinned to one commit first, and the report says how to load that exact commit, so the files you load are the files that were checked. A large file that cannot be judged in parts (ONNX, TFLite, Keras) is listed as NOT CHECKED, never as safe: use `--include` to check only the files you will load, or raise `--max-download` (in MB, default 64).
+
+```bash
+modeloath check hf://org/model@v1.0
+modeloath check hf://openai-community/gpt2 --include "*.safetensors" --include "*.json"
+modeloath check --hf-cache
+```
+
+`--hf-cache` checks every model, dataset and kernel already in the local Hugging Face cache (`HF_HUB_CACHE`, `HF_HOME` or `~/.cache/huggingface`), named by repository and commit: a way to find out whether something you already loaded was dangerous. Private and gated repositories use `HF_TOKEN` or the login saved by `hf auth login`; the token goes only to the Hub, never to the storage hosts it redirects to.
 
 ## Convert pickle checkpoints to safetensors
 
@@ -416,7 +463,7 @@ pip install -e ".[dev,sigstore]"
 ruff check . && pytest
 ```
 
-The suite (480+ tests) covers:
+The suite (500+ tests) covers:
 
 - **NIST FIPS 180-2 SHA-256 vectors**, including the one-million-`a` message, streamed with chunk sizes that cross block boundaries.
 - **Tampering scenarios:** modified, same-size modified, added, removed and renamed files; an attacker who edits both a file and its manifest hash; untrusted keys; a forged key id; widened exclusions; path traversal inside a validly signed manifest.
@@ -437,6 +484,7 @@ The suite (480+ tests) covers:
 - **Conversion:** clean checkpoints convert byte for byte, including tensors that share one storage; payloads, Python objects, views, big-endian data, missing or wrong-sized storages and truncated files are refused, and nothing is written. Random input never raises anything but a refusal.
 - **The real container (CI):** no network, no writes outside `/out`, no root and no capabilities, a malicious checkpoint refused inside it, and the cross-check agreeing with real PyTorch.
 - **Benchmark findings:** every gap the benchmark exposed has a test: payloads in NumPy object arrays (`.npy`, `.npz`), a zip checkpoint with a broken checksum, and digit runs in binary files mistaken for card numbers.
+- **Hugging Face:** a fake Hub with redirects and byte ranges covers pinning to one commit, the token staying on the Hub, a server that ignores ranges, `--include` and files that cannot be read in parts. Reading every file of the benchmark corpus in ranges gives exactly the findings of reading it from disk.
 
 ## Verify a modeloath release
 
@@ -459,6 +507,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] `convert`: pickle checkpoints to safetensors without loading them
 - [x] Isolated conversion and a cross-check against real PyTorch in a locked-down container
 - [x] Public benchmark against other model scanners
+- [x] Check Hugging Face repositories before downloading them, and the local Hugging Face cache
 - [ ] Anchor the ledger head in a transparency log, so a removed tail is detectable without `--expect-head`
 - [ ] Freshness policy: reject manifests older than a given age, or older than the latest seen
 

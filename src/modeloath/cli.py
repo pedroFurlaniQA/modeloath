@@ -397,6 +397,53 @@ def _scan_target(target: Path) -> tuple[list[str], dict[str, list[Finding]]]:
     return listing.files + listing.symlinks, findings
 
 
+def _scan_any(args: argparse.Namespace) -> tuple[str, list[str], dict[str, list[Finding]], list[str] | None]:
+    """(label, paths, findings, source lines) for a local path, hf://org/name, or --hf-cache.
+
+    source lines is None for a local path; otherwise it says where the files
+    came from and what was and was not read.
+    """
+    from . import hf
+
+    if args.hf_cache is not None:
+        if args.path:
+            raise ModelOathError("give either a path or --hf-cache, not both")
+        cache = hf.scan_cache(args.hf_cache or None)
+        lines = [
+            f"{len(cache.repos)} repositor{'y' if len(cache.repos) == 1 else 'ies'} in the Hugging Face cache at {cache.root}.",
+            "These are files already on this machine: anything marked DANGER here may already have been loaded.",
+        ]
+        return f"Hugging Face cache {cache.root}", cache.paths, cache.findings, lines
+    if not args.path:
+        raise ModelOathError("give a file, a folder, hf://org/name, or --hf-cache")
+    if hf.is_hf_target(args.path):
+        repo = hf.scan_repo(args.path, int(args.max_download * 1024 * 1024), args.include or ())
+        lines = [
+            f"huggingface.co/{repo.ref.display} at commit {repo.commit} (asked for {repo.ref.revision}).",
+            f"Load exactly what was checked: {repo.load_hint}",
+            f"Downloaded {hf.human(repo.downloaded_bytes)} of small files to a temporary folder (deleted)."
+            + (
+                f" Read {hf.human(repo.remote_bytes_read)} of the large files in parts, without their weights."
+                if repo.remote_bytes_read
+                else ""
+            ),
+        ]
+        if repo.skipped:
+            lines.append(f"Left out by --include: {repo.skipped} file(s).")
+        if repo.not_checked:
+            shown = ", ".join(f"{name} ({hf.human(size)})" for name, size in repo.not_checked[:6])
+            more = f" and {len(repo.not_checked) - 6} more" if len(repo.not_checked) > 6 else ""
+            lines.append(
+                f"NOT CHECKED: {shown}{more}. Too big to download (--max-download) and not a format that can be read "
+                "in parts. Do not load them without checking, or use --include to pick only the files you load."
+            )
+        args.unchecked = [name for name, _ in repo.not_checked]
+        return args.path, [p for p in repo.paths if p not in args.unchecked], repo.findings, lines
+    target = Path(args.path)
+    paths, scanned = _scan_target(target)
+    return str(target), paths, scanned, None
+
+
 def cmd_convert(args: argparse.Namespace) -> int:
     from .convert import convert
     from .errors import ConversionRefused
@@ -516,14 +563,15 @@ def cmd_sandbox_build(args: argparse.Namespace) -> int:
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
-    target = Path(args.path)
-    paths, scanned = _scan_target(target)
+    label, paths, scanned, source = _scan_any(args)
     findings = {k: [f.to_dict() for f in v] for k, v in scanned.items() if v}
 
     if args.json:
         print(json.dumps(findings, indent=2))
     else:
-        print(f"scan {target} ({len(paths)} files)")
+        print(f"scan {printable(label)} ({len(paths)} files)")
+        for line in source or []:
+            print(f"  source    : {line}")
         _print_findings(findings, args.verbose)
     dangerous = any(f["severity"] == DANGEROUS for items in findings.values() for f in items)
     return EXIT_INTEGRITY if dangerous else EXIT_OK
@@ -588,14 +636,21 @@ def _print_block(label: str, title: str, lines: list[str]) -> None:
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    target = Path(args.path)
-    paths, scanned = _scan_target(target)
+    args.unchecked = []
+    label, paths, scanned, source = _scan_any(args)
+    unchecked = args.unchecked
     danger = {p: [f.message for f in fs if f.severity == DANGEROUS] for p, fs in scanned.items()}
     careful = {p: [f.message for f in fs if f.severity == WARNING] for p, fs in scanned.items()}
     danger = {p: m for p, m in danger.items() if m}
     careful = {p: m for p, m in careful.items() if m and p not in danger}
     clean = [p for p in paths if p not in danger and p not in careful]
-    seal = _check_seal(target, args)
+    if source is None:
+        seal = _check_seal(Path(label), args)
+    else:
+        seal = {
+            "status": "not-applicable",
+            "lines": ["No modeloath seal is checked for this source.", *source],
+        }
 
     seal_failed = seal["status"] == "failed"
     if danger or seal_failed:
@@ -605,6 +660,11 @@ def cmd_check(args: argparse.Namespace) -> int:
             "look-first",
             "LOOK FIRST: nothing proven harmful, but read the CAREFUL items before you use or share these files.",
         )
+    elif unchecked:
+        verdict, headline = (
+            "partly-checked",
+            f"NO KNOWN PROBLEMS in the {len(paths)} files checked, but {len(unchecked)} were NOT checked (see SOURCE).",
+        )
     else:
         verdict, headline = "no-known-problems", "NO KNOWN PROBLEMS found in these files."
 
@@ -612,19 +672,20 @@ def cmd_check(args: argparse.Namespace) -> int:
         print(
             json.dumps(
                 {
-                    "path": str(target),
+                    "path": label,
                     "files": len(paths),
                     "verdict": verdict,
                     "danger": danger,
                     "careful": careful,
                     "clean": len(clean),
+                    "not_checked": unchecked,
                     "seal": {k: v for k, v in seal.items() if k != "authentic"},
                 },
                 indent=2,
             )
         )
     else:
-        print(f"modeloath check {target}  ({len(paths)} file{'s' if len(paths) != 1 else ''})")
+        print(f"modeloath check {printable(label)}  ({len(paths)} file{'s' if len(paths) != 1 else ''})")
         print()
         for path, messages in danger.items():
             _print_block("DANGER", path, messages)
@@ -635,7 +696,7 @@ def cmd_check(args: argparse.Namespace) -> int:
             title = clean[0] if len(clean) == 1 else f"{len(clean)} {'other ' if danger or careful else ''}{what}"
             _print_block("OK", title, ["Nothing suspicious found."])
         print()
-        seal_label = {"verified": "SEALED", "failed": "BROKEN"}.get(seal["status"], "SEAL")
+        seal_label = {"verified": "SEALED", "failed": "BROKEN"}.get(seal["status"], "SEAL" if source is None else "SOURCE")
         _print_block(seal_label, seal["lines"][0], seal["lines"][1:])
         print()
         notes = [headline]
@@ -646,7 +707,7 @@ def cmd_check(args: argparse.Namespace) -> int:
 
     if seal_failed and not seal.get("authentic", True):
         return EXIT_AUTHENTICITY
-    if danger or seal_failed or (careful and args.strict):
+    if danger or seal_failed or ((careful or unchecked) and args.strict):
         return EXIT_INTEGRITY
     return EXIT_OK
 
@@ -687,6 +748,30 @@ def build_parser() -> argparse.ArgumentParser:
         group.add_argument("--image", metavar="IMAGE", help=f"container image to run in (default: {default_image})")
         group.add_argument("--container-runtime", metavar="NAME", help="docker or podman (default: whichever is installed)")
         group.add_argument("--sandbox-runtime", metavar="NAME", help="extra isolation layer if installed, e.g. runsc (gVisor)")
+
+    def add_source_args(p: argparse.ArgumentParser) -> None:
+        group = p.add_argument_group("Hugging Face")
+        group.add_argument(
+            "--hf-cache",
+            nargs="?",
+            const="",
+            metavar="DIR",
+            help="check every model already in the local Hugging Face cache (default: HF_HUB_CACHE or ~/.cache/huggingface/hub)",
+        )
+        group.add_argument(
+            "--include",
+            action="append",
+            metavar="GLOB",
+            help="for hf://: only check files matching this pattern, e.g. '*.safetensors' (repeatable)",
+        )
+        group.add_argument(
+            "--max-download",
+            type=float,
+            default=64,
+            metavar="MB",
+            help="for hf://: download files up to this size to check them fully (default 64); "
+            "larger safetensors, PyTorch and GGUF files are read in parts",
+        )
 
     def add_trust_args(p: argparse.ArgumentParser, pubkey_help: str = "trusted public key (PEM)") -> None:
         trust = p.add_argument_group("who must have signed (one of)")
@@ -788,7 +873,8 @@ def build_parser() -> argparse.ArgumentParser:
         "documents) for known tricks, without opening or running them, and check their seal "
         "if there is one. Exit code: 0 no known problems, 1 dangerous or changed, 2 bad signature.",
     )
-    p.add_argument("path", help="a file or a folder")
+    p.add_argument("path", nargs="?", help="a file, a folder, or hf://org/name[@revision] on the Hugging Face Hub")
+    add_source_args(p)
     add_trust_args(p, "public key of whoever approved the files (to check their seal)")
     p.add_argument("--manifest", help=f"seal to check (default: <folder>/{MANIFEST_NAME})")
     p.add_argument("--hmac-key", metavar="PATH", help="secret HMAC key, if the seal has sensitive files")
@@ -835,7 +921,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_sandbox_build)
 
     p = sub.add_parser("scan", help="static safety scan of model files (no signing)")
-    p.add_argument("path")
+    p.add_argument("path", nargs="?", help="a file, a folder, or hf://org/name[@revision] on the Hugging Face Hub")
+    add_source_args(p)
     p.add_argument("--json", action="store_true")
     p.add_argument("-v", "--verbose", action="store_true")
     p.set_defaults(func=cmd_scan)

@@ -32,6 +32,7 @@
 <p align="center">
   <a href="#安装">安装</a> ·
   <a href="#检查任意文件或文件夹">检查文件</a> ·
+  <a href="#加载-hugging-face-模型之前先检查">Hugging Face</a> ·
   <a href="#将-pickle-检查点转换为-safetensors">转换</a> ·
   <a href="#基准测试">基准测试</a> ·
   <a href="#快速开始">快速开始</a> ·
@@ -80,7 +81,7 @@
 | 声明 | 证据 |
 |---|---|
 | 可在 Linux、macOS 和 Windows 上运行 | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) 在每次推送时在这三个平台上运行测试套件：Linux 和 Windows 上用 Python 3.10 和 3.12，macOS 上用 3.12 |
-| 说能拦截的，确实能拦截 | 480 多个测试：NIST SHA-256 测试向量、基于属性的比特翻转测试、恶意 pickle 以及用来隐藏它们的伎俩、伪造签名、账本改写（[详情](#测试)） |
+| 说能拦截的，确实能拦截 | 500 多个测试：NIST SHA-256 测试向量、基于属性的比特翻转测试、恶意 pickle 以及用来隐藏它们的伎俩、伪造签名、账本改写（[详情](#测试)） |
 | GitHub Action 真的会在发现篡改时失败 | CI 会在[演示评估集](examples/demo-release)中污染一条答案，并要求该 Action 必须失败 |
 | 无密钥签名可对接真实的 Sigstore | 每次推送时，CI 任务都会用自己的 OIDC 身份封存，然后要求错误的身份和被篡改的文件都被拒绝 |
 | modeloath 信任自己的封存 | 每个发布版本都由 CI 中的 modeloath 封存；[你可以自己验证](#验证-modeloath-发布版本) |
@@ -143,6 +144,52 @@ modeloath check downloads  (4 files)
 | 绝不能泄露的数据 | AWS、GitHub、OpenAI、Anthropic、Google、Hugging Face、Slack 和 Stripe 的密钥，私钥，支付卡号（经 Luhn 校验），CPF（经校验位验证） | CAREFUL，从不打印 |
 
 > **不是杀毒软件。** modeloath 识别的是文件格式中已知的伎俩；它不会通过特征码或行为来检测恶意软件。“未发现已知问题”并不能证明安全，而一个已封存的文件，其可信程度也只取决于批准它的人。请参阅[威胁模型](docs/THREAT_MODEL.md)。
+
+## 加载 Hugging Face 模型之前先检查
+
+把 `check`（或 `scan`）指向 Hugging Face Hub 上的一个仓库。下面这个是给模型扫描器用的公开测试仓库：
+
+```bash
+modeloath check hf://mcpotato/42-eicar-street --include "*.pkl" --include "*.dat" --include "*.yml"
+```
+
+```
+modeloath check hf://mcpotato/42-eicar-street  (4 files)
+
+  DANGER   danger.dat
+           imports builtins.eval, which can run code or touch files/network when
+             loaded
+  DANGER   model_broken_X.pkl
+           imports builtins.exec, which can run code or touch files/network when
+             loaded
+  CAREFUL  token_leak.yml
+           contains a GitHub token: anyone who gets this file can use it
+  OK       supposedly_safe.pkl
+           Nothing suspicious found.
+
+  SOURCE   No modeloath seal is checked for this source.
+           huggingface.co/mcpotato/42-eicar-street at commit
+             8fb61c4d511e9aaff0ea55396a124aa292830efc (asked for main).
+           Load exactly what was checked:
+             from_pretrained("mcpotato/42-eicar-street",
+             revision="8fb61c4d511e9aaff0ea55396a124aa292830efc")
+           Downloaded 300 bytes of small files to a temporary folder (deleted).
+           Left out by --include: 5 file(s).
+
+  VERDICT  DO NOT USE: do not open, load, run or extract these files.
+           modeloath looks for known tricks without opening or running anything. It
+             is not an antivirus.
+```
+
+权重永远不会被下载。小文件（配置、tokenizer、代码、模板）下载到一个临时文件夹，结束后删除。大的 safetensors、PyTorch、旧版 pickle 和 GGUF 文件按小段字节范围读取：只读头部、pickle 和元数据，检查项与本地扫描完全相同。GPT-2 的两个 548 MB 权重文件只需读取约 700 KB。仓库会先固定到一个 commit，报告会告诉你如何加载这个确切的 commit，确保你加载的正是被检查过的文件。无法分段判断的大文件（ONNX、TFLite、Keras）会列为 NOT CHECKED，绝不会算作安全：用 `--include` 只检查你要加载的文件，或调高 `--max-download`（单位 MB，默认 64）。
+
+```bash
+modeloath check hf://org/model@v1.0
+modeloath check hf://openai-community/gpt2 --include "*.safetensors" --include "*.json"
+modeloath check --hf-cache
+```
+
+`--hf-cache` 会检查本地 Hugging Face 缓存（`HF_HUB_CACHE`、`HF_HOME` 或 `~/.cache/huggingface`）里已有的每个模型、数据集和 kernel，按仓库和 commit 标明：用来查明你已经加载过的东西是否危险。私有和受限仓库使用 `HF_TOKEN` 或 `hf auth login` 保存的登录；token 只发给 Hub，绝不会发给它重定向到的存储主机。
 
 ## 将 pickle 检查点转换为 safetensors
 
@@ -418,7 +465,7 @@ pip install -e ".[dev,sigstore]"
 ruff check . && pytest
 ```
 
-测试套件（480 多个测试）涵盖：
+测试套件（500 多个测试）涵盖：
 
 - **NIST FIPS 180-2 SHA-256 测试向量**，包括由一百万个 `a` 组成的消息，并使用跨越块边界的分块大小进行流式处理。
 - **篡改场景：** 文件被修改、大小不变的修改、新增、删除和重命名；攻击者同时修改文件及其清单中的哈希；不受信任的密钥；伪造的密钥 ID；被放宽的排除规则；有效签名清单内的路径穿越。
@@ -439,6 +486,7 @@ ruff check . && pytest
 - **转换：**干净的检查点逐字节转换，包括共享同一 storage 的张量；payload、Python 对象、视图、大端数据、缺失或大小错误的 storage 以及被截断的文件都会被拒绝，且不写入任何内容。随机输入除了拒绝之外不会引发任何其他结果。
 - **真实容器（CI）：**无网络、不能写入 `/out` 以外的位置、非 root 且没有 capability、恶意检查点在容器内被拒绝，以及交叉核对与真实 PyTorch 一致。
 - **基准测试的发现：**基准测试暴露的每个漏洞都有对应测试：NumPy 对象数组（`.npy`、`.npz`）中的 payload、校验和被破坏的 zip 检查点，以及二进制文件中被误认为卡号的数字串。
+- **Hugging Face：**一个带重定向和字节范围的假 Hub 覆盖了固定到 commit、token 只留在 Hub、忽略范围请求的服务器、`--include`，以及无法分段读取的文件。把基准测试语料中的每个文件按范围读取，得到的结果与从磁盘读取完全相同。
 
 ## 验证 modeloath 发布版本
 
@@ -461,6 +509,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] `convert`：不加载即可把 pickle 检查点转换为 safetensors
 - [x] 在锁死的容器中进行隔离转换，并与真实 PyTorch 交叉核对
 - [x] 与其他模型扫描器对比的公开基准测试
+- [x] 在下载之前检查 Hugging Face 仓库，以及本地 Hugging Face 缓存
 - [ ] 把账本头部锚定到透明日志中，这样无需 `--expect-head` 也能发现尾部被删除
 - [ ] 新鲜度策略：拒绝早于给定时限的清单，或早于已见过的最新清单的清单
 

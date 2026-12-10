@@ -26,6 +26,7 @@ from pathlib import Path, PurePosixPath
 
 from .content import MAX_CONFIG_BYTES, MAX_STREAM_SCAN, _stream
 from .findings import DANGEROUS, WARNING, Finding
+from .source import open_binary, size_of
 
 MAX_TEMPLATE_BYTES = 4 * 1024 * 1024
 MAX_GGUF_KEYS = 1_000_000
@@ -136,11 +137,11 @@ class _Gguf:
             raise _Malformed
 
 
-def check_gguf(path: Path) -> list[Finding]:
+def check_gguf(path) -> list[Finding]:
     """Read GGUF metadata and inspect every chat template it carries."""
-    size = path.stat().st_size
+    size = size_of(path)
     try:
-        with open(path, "rb") as fh:
+        with open_binary(path) as fh:
             if fh.read(4) != b"GGUF":
                 return [Finding(WARNING, "file does not start with the GGUF magic")]
             gguf = _Gguf(fh, size)

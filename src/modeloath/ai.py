@@ -25,6 +25,7 @@ from pathlib import Path, PurePosixPath
 from .content import scan_content
 from .findings import DANGEROUS, INFO, WARNING, Finding
 from .formats import scan_formats
+from .source import open_binary, size_of
 
 __all__ = ["DANGEROUS", "INFO", "WARNING", "Finding", "classify", "safetensors_layout", "scan_file", "scan_pickle_bytes"]
 
@@ -621,19 +622,21 @@ def _compression(head: bytes) -> str | None:
     return "zlib" if _is_zlib(head) else None
 
 
-def _open_decompressed(path: Path, kind: str):
+def _open_decompressed(path, kind: str):
+    # gzip, bz2 and lzma open a path themselves, or read from a file object (a remote file).
+    src = path if isinstance(path, (str, Path)) else open_binary(path)
     if kind == "gzip":
-        return gzip.open(path, "rb")
+        return gzip.open(src, "rb")
     if kind == "bz2":
-        return bz2.open(path, "rb")
+        return bz2.open(src, "rb")
     if kind in ("xz", "lzma"):
-        return lzma.open(path, "rb")
+        return lzma.open(src, "rb")
     if kind == "zlib":
-        return _ZlibStream(open(path, "rb"))  # noqa: SIM115 - closed by the wrapper
+        return _ZlibStream(open_binary(path))  # closed by the wrapper
     return None
 
 
-def _scan_compressed_pickle(path: Path, kind: str) -> list[Finding]:
+def _scan_compressed_pickle(path, kind: str) -> list[Finding]:
     stream = _open_decompressed(path, kind)
     if stream is None:
         return [
@@ -651,8 +654,8 @@ def _scan_compressed_pickle(path: Path, kind: str) -> list[Finding]:
         return [Finding(WARNING, f"{kind} stream is corrupt ({type(exc).__name__}); contents unverified")]
 
 
-def _scan_pickle_file(path: Path) -> list[Finding]:
-    with open(path, "rb") as fh:
+def _scan_pickle_file(path) -> list[Finding]:
+    with open_binary(path) as fh:
         return _scan_pickle_stream(fh, "")
 
 
@@ -670,11 +673,11 @@ def _open_unchecked(zf: zipfile.ZipFile, info: zipfile.ZipInfo):
     return member
 
 
-def _scan_zip_checkpoint(path: Path) -> list[Finding]:
+def _scan_zip_checkpoint(path) -> list[Finding]:
     """PyTorch >= 1.6 saves a zip archive whose *.pkl members hold the pickles."""
     findings: list[Finding] = []
     try:
-        with zipfile.ZipFile(path) as zf:
+        with open_binary(path) as fh, zipfile.ZipFile(fh) as zf:
             for info in zf.infolist():
                 if info.is_dir() or info.flag_bits & 0x1:
                     continue
@@ -696,10 +699,10 @@ def _scan_zip_checkpoint(path: Path) -> list[Finding]:
 # --------------------------------------------------------------------------
 
 
-def _read_safetensors_header(path: Path) -> tuple[dict | None, int, str | None]:
+def _read_safetensors_header(path) -> tuple[dict | None, int, str | None]:
     """(header, header_len, problem). header is None when problem is set."""
-    size = path.stat().st_size
-    with open(path, "rb") as fh:
+    size = size_of(path)
+    with open_binary(path) as fh:
         raw = fh.read(8)
         if len(raw) < 8:
             return None, 0, "safetensors file too small to hold a header"
@@ -756,13 +759,13 @@ def _safetensors_tensor_problem(name: str, info: dict, length: int) -> str | Non
     return None
 
 
-def check_safetensors(path: Path) -> list[Finding]:
+def check_safetensors(path) -> list[Finding]:
     """Validate the safetensors header: bounds, offsets, no gaps or overlaps."""
     header, header_len, problem = _read_safetensors_header(path)
     if header is None:
         return [Finding(WARNING, problem or "unreadable safetensors header")]
 
-    data_len = path.stat().st_size - 8 - header_len
+    data_len = size_of(path) - 8 - header_len
     ranges: list[tuple[int, int]] = []
     for name, info in header.items():
         if name == "__metadata__":
@@ -802,7 +805,7 @@ def _looks_like_pickle_head(head: bytes) -> bool:
     return len(head) >= 2 and head[0] == 0x80 and head[1] <= 5
 
 
-def _is_headerless_pickle(path: Path) -> bool:
+def _is_headerless_pickle(path) -> bool:
     """True when the file starts with a protocol 0/1 pickle that a loader would accept.
 
     pickle.load stops at the first STOP and ignores what follows, so trailing
@@ -812,7 +815,7 @@ def _is_headerless_pickle(path: Path) -> bool:
     """
     imports: Imports = set()
     try:
-        with open(path, "rb") as fh:
+        with open_binary(path) as fh:
             reader = _Reader(fh)
             _walk_pickle(reader, imports, [MAX_PICKLE_OPS])
             return bool(imports) or not reader.peek1()
@@ -875,10 +878,10 @@ def _npy_stream(stream, label: str = "") -> list[Finding]:
     return findings
 
 
-def _npz_object_arrays(path: Path) -> list[Finding]:
+def _npz_object_arrays(path) -> list[Finding]:
     findings: list[Finding] = []
     try:
-        with zipfile.ZipFile(path) as zf:
+        with open_binary(path) as fh, zipfile.ZipFile(fh) as zf:
             for info in zf.infolist()[:10_000]:
                 if info.filename.endswith(".npy") and not info.flag_bits & 0x1:
                     with zf.open(info) as member:
@@ -888,12 +891,12 @@ def _npz_object_arrays(path: Path) -> list[Finding]:
     return findings
 
 
-def _npy_file(path: Path) -> list[Finding]:
-    with open(path, "rb") as fh:
+def _npy_file(path) -> list[Finding]:
+    with open_binary(path) as fh:
         return _npy_stream(fh)
 
 
-def _decompressed_head(path: Path, kind: str) -> bytes:
+def _decompressed_head(path, kind: str) -> bytes:
     try:
         stream = _open_decompressed(path, kind)
         if stream is None:
@@ -904,7 +907,8 @@ def _decompressed_head(path: Path, kind: str) -> bytes:
         return b""
 
 
-def _model_format_findings(path: Path, head: bytes) -> list[Finding]:
+def _model_format_findings(path, head: bytes) -> list[Finding]:
+    """path is a local Path or a remote file (see source.py)."""
     ext = path.suffix.lower()
     suffixes = [s.lower() for s in path.suffixes]
     if ext == ".safetensors":

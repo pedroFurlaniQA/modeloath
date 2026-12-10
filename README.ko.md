@@ -32,6 +32,7 @@
 <p align="center">
   <a href="#설치">설치</a> ·
   <a href="#어떤-파일이나-폴더든-검사하기">파일 검사</a> ·
+  <a href="#hugging-face-모델을-로드하기-전에-검사하기">Hugging Face</a> ·
   <a href="#pickle-체크포인트를-safetensors로-변환하기">변환</a> ·
   <a href="#벤치마크">벤치마크</a> ·
   <a href="#빠른-시작">빠른 시작</a> ·
@@ -80,7 +81,7 @@
 | 주장 | 근거 |
 |---|---|
 | Linux, macOS, Windows에서 동작 | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml)가 push마다 세 운영체제에서 테스트 스위트를 실행 (Linux와 Windows는 Python 3.10과 3.12, macOS는 3.12) |
-| 탐지한다고 말한 것을 실제로 탐지 | 480개 이상의 테스트: NIST SHA-256 벡터, 속성 기반 비트 반전, 악성 pickle과 이를 숨기는 수법, 위조 서명, 원장 재작성 ([자세히](#테스트)) |
+| 탐지한다고 말한 것을 실제로 탐지 | 500개 이상의 테스트: NIST SHA-256 벡터, 속성 기반 비트 반전, 악성 pickle과 이를 숨기는 수법, 위조 서명, 원장 재작성 ([자세히](#테스트)) |
 | GitHub Action이 변조 시 실제로 실패 | CI가 [데모 평가 세트](examples/demo-release)의 정답 하나를 오염시키고 액션이 실패해야 통과하도록 요구 |
 | 키 없는 서명이 실제 Sigstore에서 동작 | CI 작업이 push마다 자체 OIDC 신원으로 봉인한 뒤, 잘못된 신원과 변조된 파일이 거부되는지 확인 |
 | modeloath은 자신의 봉인을 신뢰 | 모든 릴리스는 CI에서 modeloath로 봉인됩니다. [직접 검증해 보세요](#modeloath-릴리스-검증) |
@@ -143,6 +144,52 @@ modeloath check downloads  (4 files)
 | 유출되어서는 안 되는 데이터 | AWS, GitHub, OpenAI, Anthropic, Google, Hugging Face, Slack, Stripe 키, 개인 키, 결제 카드 번호(Luhn 검사), CPF(검증 숫자 확인) | CAREFUL, 절대 출력하지 않음 |
 
 > **백신 프로그램이 아닙니다.** modeloath은 파일 형식 속에 있는 알려진 수법을 알아볼 뿐, 시그니처나 행위를 기반으로 악성코드를 탐지하지 않습니다. "알려진 문제 없음"은 안전하다는 증명이 아니며, 봉인된 파일은 그것을 승인한 사람만큼만 신뢰할 수 있습니다. [위협 모델](docs/THREAT_MODEL.md)을 참고하세요.
+
+## Hugging Face 모델을 로드하기 전에 검사하기
+
+`check`(또는 `scan`)에 Hugging Face Hub의 저장소를 지정하세요. 이것은 모델 스캐너용 공개 테스트 저장소입니다:
+
+```bash
+modeloath check hf://mcpotato/42-eicar-street --include "*.pkl" --include "*.dat" --include "*.yml"
+```
+
+```
+modeloath check hf://mcpotato/42-eicar-street  (4 files)
+
+  DANGER   danger.dat
+           imports builtins.eval, which can run code or touch files/network when
+             loaded
+  DANGER   model_broken_X.pkl
+           imports builtins.exec, which can run code or touch files/network when
+             loaded
+  CAREFUL  token_leak.yml
+           contains a GitHub token: anyone who gets this file can use it
+  OK       supposedly_safe.pkl
+           Nothing suspicious found.
+
+  SOURCE   No modeloath seal is checked for this source.
+           huggingface.co/mcpotato/42-eicar-street at commit
+             8fb61c4d511e9aaff0ea55396a124aa292830efc (asked for main).
+           Load exactly what was checked:
+             from_pretrained("mcpotato/42-eicar-street",
+             revision="8fb61c4d511e9aaff0ea55396a124aa292830efc")
+           Downloaded 300 bytes of small files to a temporary folder (deleted).
+           Left out by --include: 5 file(s).
+
+  VERDICT  DO NOT USE: do not open, load, run or extract these files.
+           modeloath looks for known tricks without opening or running anything. It
+             is not an antivirus.
+```
+
+가중치는 절대 내려받지 않습니다. 작은 파일(설정, 토크나이저, 코드, 템플릿)은 임시 폴더에 받았다가 끝나면 지웁니다. 큰 safetensors, PyTorch, 구형 pickle, GGUF 파일은 작은 바이트 범위로 읽습니다. 헤더, pickle, 메타데이터만 읽으며, 검사 내용은 로컬 스캔과 똑같습니다. GPT-2의 548 MB 가중치 파일 두 개를 검사하는 데 약 700 KB만 읽습니다. 먼저 저장소를 하나의 커밋에 고정하고, 보고서는 바로 그 커밋을 로드하는 방법을 알려 주므로 로드하는 파일이 곧 검사한 파일입니다. 부분만 보고는 판단할 수 없는 큰 파일(ONNX, TFLite, Keras)은 NOT CHECKED로 표시하며 절대 안전하다고 하지 않습니다. `--include`로 로드할 파일만 검사하거나 `--max-download`(MB 단위, 기본 64)를 올리세요.
+
+```bash
+modeloath check hf://org/model@v1.0
+modeloath check hf://openai-community/gpt2 --include "*.safetensors" --include "*.json"
+modeloath check --hf-cache
+```
+
+`--hf-cache`는 로컬 Hugging Face 캐시(`HF_HUB_CACHE`, `HF_HOME` 또는 `~/.cache/huggingface`)에 이미 있는 모든 모델, 데이터셋, 커널을 저장소와 커밋 이름으로 검사합니다. 이미 로드한 것이 위험했는지 확인하는 방법입니다. 비공개 및 접근 제한 저장소는 `HF_TOKEN`이나 `hf auth login`으로 저장한 로그인을 사용합니다. 토큰은 Hub로만 가고, Hub가 리디렉션하는 스토리지 호스트로는 절대 가지 않습니다.
 
 ## pickle 체크포인트를 safetensors로 변환하기
 
@@ -418,7 +465,7 @@ pip install -e ".[dev,sigstore]"
 ruff check . && pytest
 ```
 
-테스트 스위트(480개 이상)는 다음을 다룹니다.
+테스트 스위트(500개 이상)는 다음을 다룹니다.
 
 - **NIST FIPS 180-2 SHA-256 벡터**: 100만 개의 `a` 메시지를 포함하며, 블록 경계를 가로지르는 청크 크기로 스트리밍합니다.
 - **변조 시나리오:** 수정, 크기가 같은 수정, 추가, 삭제, 이름 변경된 파일, 파일과 매니페스트 해시를 모두 고치는 공격자, 신뢰할 수 없는 키, 위조된 키 ID, 넓혀진 제외 목록, 유효하게 서명된 매니페스트 안의 경로 탐색.
@@ -439,6 +486,7 @@ ruff check . && pytest
 - **변환:** 깨끗한 체크포인트는 하나의 storage를 공유하는 텐서까지 포함해 바이트 단위로 똑같이 변환됩니다. payload, Python 객체, 뷰, 빅엔디언 데이터, 없거나 크기가 틀린 storage, 잘린 파일은 거부되고 아무것도 쓰이지 않습니다. 무작위 입력도 거부 외의 결과를 내지 않습니다.
 - **실제 컨테이너(CI):** 네트워크 없음, `/out` 밖 쓰기 불가, root와 capability 없음, 컨테이너 안에서 거부되는 악성 체크포인트, 실제 PyTorch와 일치하는 교차 검증.
 - **벤치마크에서 찾은 문제:** 벤치마크가 드러낸 모든 빈틈에 테스트가 있습니다. NumPy 객체 배열(`.npy`, `.npz`) 안의 payload, 체크섬이 깨진 zip 체크포인트, 바이너리 파일의 숫자열을 카드 번호로 오인한 경우입니다.
+- **Hugging Face:** 리디렉션과 바이트 범위를 지원하는 가짜 Hub로 커밋 고정, Hub에만 머무는 토큰, 범위 요청을 무시하는 서버, `--include`, 부분적으로 읽을 수 없는 파일을 테스트합니다. 벤치마크 코퍼스의 모든 파일을 범위로 읽은 결과는 디스크에서 읽은 결과와 정확히 같습니다.
 
 ## modeloath 릴리스 검증
 
@@ -461,6 +509,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] `convert`: pickle 체크포인트를 불러오지 않고 safetensors로 변환
 - [x] 잠긴 컨테이너에서의 격리 변환과 실제 PyTorch와의 교차 검증
 - [x] 다른 모델 스캐너와 비교한 공개 벤치마크
+- [x] 내려받기 전에 Hugging Face 저장소 검사, 그리고 로컬 Hugging Face 캐시 검사
 - [ ] 원장 헤드를 투명성 로그에 고정하여 `--expect-head` 없이도 제거된 끝부분을 탐지
 - [ ] 최신성 정책: 일정 기간보다 오래된 매니페스트, 또는 확인된 최신 매니페스트보다 오래된 매니페스트를 거부
 
