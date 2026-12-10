@@ -34,6 +34,7 @@
   <a href="#检查任意文件或文件夹">检查文件</a> ·
   <a href="#加载-hugging-face-模型之前先检查">Hugging Face</a> ·
   <a href="#为每一次加载把关">加载防护</a> ·
+  <a href="#有意接受某个发现">例外</a> ·
   <a href="#将-pickle-检查点转换为-safetensors">转换</a> ·
   <a href="#基准测试">基准测试</a> ·
   <a href="#快速开始">快速开始</a> ·
@@ -220,6 +221,23 @@ modeloath guard --strict -- python -m pytest
 要在不改代码的情况下保护一个程序，用 `modeloath guard` 运行它。它启动的每个 Python 进程都会带上防护，即使那个 Python 没有安装 modeloath；如果防护无法启动，程序就不会运行。`--pickle` 还会保护 `pickle.load` 和 `pickle.loads`。
 
 不在覆盖范围内：防护开启之前就已绑定的函数（之前执行过的 `from torch import load`）、用自己的 `Unpickler` 反序列化的代码，以及 `trust_remote_code` 导入的自定义模型代码（`modeloath check hf://...` 会先报告 `auto_map`）。用 `-I`、`-E` 或 `-S` 启动的 Python 会忽略 `PYTHONPATH`，因此 `modeloath guard` 无法覆盖它。
+
+## 有意接受某个发现
+
+有些发现是真实的，但对你来说仍可接受：使用 `getattr` 的检查点格式，或你自己的 `trust_remote_code` 模型。例外文件记录这一决定，其余检查照常进行，也不会有人为了放行一个文件而把检查关掉。
+
+```text
+# file | finding (part of its text) | until | why | sha256 (required to accept a DANGER)
+hf://Bingsu/adetailer/person_yolov8n-seg.pt | imports __builtin__.getattr | 2027-03-31 | ultralytics checkpoint: getattr(Detect, "forward"), read with pickletools | sha256=38fc8aaae97cb6e70be4ec44770005b26ed473471362afcda62a0037d7ccf432
+config.json | custom code (auto_map) | 2027-01-31 | our own modeling code, reviewed in PR 12
+```
+
+```bash
+modeloath check hf://Bingsu/adetailer --exceptions accepted.txt
+modeloath guard --exceptions accepted.txt -- python app.py
+```
+
+每行写明文件（模式；`hf://org/name/...` 将其限定在一个仓库）、发现文本的一部分、不超过一年的截止日期和原因。接受 DANGER 发现还需要文件的 sha256：文件一旦变化，例外就不再生效。只有 `--exceptions` 或 `MODELOATH_EXCEPTIONS` 指定时才会读取该文件，绝不从被检查的文件中读取，因此下载的内容无法赦免自己。缺少任何部分的行会终止运行。已接受的发现仍会显示在 ACCEPTED 下并附上原因；过期的例外、已变化的文件以及没有匹配任何内容的例外也会报告。`check`、`scan`、`modeloath.guard(exceptions=...)` 和 `modeloath guard` 读取同一个文件；启用守卫时，已接受的文件可以加载，并以警告形式显示该接受。
 
 ## 将 pickle 检查点转换为 safetensors
 
@@ -518,6 +536,7 @@ ruff check . && pytest
 - **基准测试的发现：**基准测试暴露的每个漏洞都有对应测试：NumPy 对象数组（`.npy`、`.npz`）中的 payload、校验和被破坏的 zip 检查点，以及二进制文件中被误认为卡号的数字串。
 - **Hugging Face：**一个带重定向和字节范围的假 Hub 覆盖了固定到 commit、token 只留在 Hub、忽略范围请求的服务器、`--include`，以及无法分段读取的文件。把基准测试语料中的每个文件按范围读取，得到的结果与从磁盘读取完全相同。
 - **加载防护：**在 `guard()` 之前和之后加载的替身库、没有 pickle 后缀的路径、保持原位置的已打开文件、内存缓冲区、URL、无法重读的流、tar 和 zstd 容器、`strict`、`unguarded()`、`unguard()`，以及 `modeloath guard -- python` 保护一个从不导入 modeloath 的程序，同时照常运行它自己的 `sitecustomize`。
+- **例外：** 每个格式错误的行都会带行号被拒绝，位于被检查文件夹内的例外文件被拒绝，未指定时不读取任何文件，接受警告和 DANGER，缺少哈希时拒绝 DANGER，文件已变化，例外已过期，例外未匹配任何内容，限定于单个 Hub 仓库的规则，以及加载守卫加载已接受的文件（按读取的字节计算哈希）并在文件变化后拒绝。
 
 ## 验证 modeloath 发布版本
 
@@ -542,6 +561,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] 与其他模型扫描器对比的公开基准测试
 - [x] 在下载之前检查 Hugging Face 仓库，以及本地 Hugging Face 缓存
 - [x] 加载防护：torch、joblib、pandas 或 numpy 加载每个模型文件之前先检查它
+- [x] 例外文件：已接受的发现带有原因、截止日期，DANGER 还需文件哈希
 - [ ] 把账本头部锚定到透明日志中，这样无需 `--expect-head` 也能发现尾部被删除
 - [ ] 新鲜度策略：拒绝早于给定时限的清单，或早于已见过的最新清单的清单
 

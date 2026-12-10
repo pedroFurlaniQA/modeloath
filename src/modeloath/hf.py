@@ -36,6 +36,7 @@ from urllib.parse import quote, urljoin, urlsplit
 from . import __version__
 from .errors import ModelOathError
 from .findings import DANGEROUS, WARNING, Finding
+from .hashing import sha256_file
 
 DEFAULT_ENDPOINT = "https://huggingface.co"
 DEFAULT_MAX_DOWNLOAD = 64 * 1024 * 1024
@@ -326,6 +327,7 @@ class RepoScan:
     remote_bytes_read: int = 0
     not_checked: list[tuple[str, int | None]] = field(default_factory=list)
     skipped: int = 0
+    sha256: dict[str, str] = field(default_factory=dict)  # from the Hub's LFS listing, or hashed on download
 
     @property
     def load_hint(self) -> str:
@@ -401,6 +403,9 @@ def scan_repo(target: str, max_download: int = DEFAULT_MAX_DOWNLOAD, include: Se
             if not _safe_name(name):
                 result.findings[name] = [Finding(DANGEROUS, "file name escapes the repository folder; not downloaded")]
                 continue
+            lfs = sibling.get("lfs")
+            if isinstance(lfs, dict) and isinstance(lfs.get("sha256"), str):
+                result.sha256[name] = lfs["sha256"].lower()
             size = sibling.get("size")
             todo.append((name, size if isinstance(size, int) and size >= 0 else None))
         with tempfile.TemporaryDirectory(prefix="modeloath-hf-", ignore_cleanup_errors=True) as tmp:
@@ -440,6 +445,7 @@ def _check_all(
         result.downloaded_bytes += part.downloaded_bytes
         result.remote_bytes_read += part.remote_bytes_read
         result.not_checked += part.not_checked
+        result.sha256.update(part.sha256)
         if found:
             result.findings[name] = found
 
@@ -497,6 +503,7 @@ def _check_one(
             if _quarantined(local):
                 return [Finding(DANGEROUS, "the antivirus on this computer blocked this file as soon as it was downloaded")]
             found = scan_file(local, name)
+            result.sha256[name] = sha256_file(local)
             with contextlib.suppress(OSError):
                 local.unlink()
             return found
@@ -557,6 +564,7 @@ class CacheScan:
     repos: list[str] = field(default_factory=list)
     paths: list[str] = field(default_factory=list)
     findings: dict[str, list[Finding]] = field(default_factory=dict)
+    files: dict[str, Path] = field(default_factory=dict)  # shown name -> the blob on disk
 
 
 def _repo_label(folder: str) -> str | None:
@@ -603,6 +611,7 @@ def scan_cache(explicit: str | None = None) -> CacheScan:
                     else:
                         real = path.resolve()
                     key = str(real)
+                    result.files[shown] = real
                     if key not in seen:
                         seen[key] = scan_file(real, rel)
                     if seen[key]:

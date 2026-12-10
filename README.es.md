@@ -34,6 +34,7 @@
   <a href="#revisa-cualquier-archivo-o-carpeta">Revisar un archivo</a> ·
   <a href="#revisa-un-modelo-de-hugging-face-antes-de-cargarlo">Hugging Face</a> ·
   <a href="#protege-cada-carga">Guarda</a> ·
+  <a href="#acepta-un-hallazgo-a-propósito">Excepciones</a> ·
   <a href="#convierte-checkpoints-pickle-a-safetensors">Convertir</a> ·
   <a href="#benchmark">Benchmark</a> ·
   <a href="#inicio-rápido">Inicio rápido</a> ·
@@ -220,6 +221,23 @@ modeloath guard --strict -- python -m pytest
 Para proteger un programa sin tocar su código, ejecútalo con `modeloath guard`. Cada proceso Python que inicia recibe la guarda, incluso uno cuyo Python no tiene modeloath instalado; si la guarda no puede activarse, el programa no se ejecuta. `--pickle` también protege `pickle.load` y `pickle.loads`.
 
 No cubierto: una función capturada antes de activar la guarda (`from torch import load` ejecutado antes), código que deserializa con su propio `Unpickler` y código de modelo personalizado que importa `trust_remote_code` (`modeloath check hf://...` informa del `auto_map` antes). Un Python iniciado con `-I`, `-E` o `-S` ignora `PYTHONPATH`, así que `modeloath guard` no lo alcanza.
+
+## Acepta un hallazgo a propósito
+
+Algunos hallazgos son reales y aun así aceptables para ti: un formato de checkpoint que usa `getattr`, tu propio modelo con `trust_remote_code`. Un archivo de excepciones registra esa decisión, para que el resto de las comprobaciones siga activo y nadie las desactive solo para dejar pasar un archivo.
+
+```text
+# file | finding (part of its text) | until | why | sha256 (required to accept a DANGER)
+hf://Bingsu/adetailer/person_yolov8n-seg.pt | imports __builtin__.getattr | 2027-03-31 | ultralytics checkpoint: getattr(Detect, "forward"), read with pickletools | sha256=38fc8aaae97cb6e70be4ec44770005b26ed473471362afcda62a0037d7ccf432
+config.json | custom code (auto_map) | 2027-01-31 | our own modeling code, reviewed in PR 12
+```
+
+```bash
+modeloath check hf://Bingsu/adetailer --exceptions accepted.txt
+modeloath guard --exceptions accepted.txt -- python app.py
+```
+
+Cada línea indica el archivo (un patrón; `hf://org/nombre/...` lo limita a un repositorio), parte del texto del hallazgo, una fecha de fin como máximo a un año y el motivo. Aceptar un hallazgo DANGER también exige el sha256 del archivo: si el archivo cambia, la excepción deja de valer. El archivo solo se lee cuando `--exceptions` o `MODELOATH_EXCEPTIONS` lo indican, nunca desde los archivos que se comprueban, así que una descarga no puede perdonarse a sí misma. Una línea incompleta detiene la ejecución. Los hallazgos aceptados se siguen mostrando, en ACCEPTED, con su motivo; también se informan las excepciones vencidas, los archivos modificados y las excepciones que no coinciden con nada. `check`, `scan`, `modeloath.guard(exceptions=...)` y `modeloath guard` leen el mismo archivo; con la guarda, un archivo aceptado se carga y la aceptación aparece como aviso.
 
 ## Convierte checkpoints pickle a safetensors
 
@@ -518,6 +536,7 @@ La suite (más de 500 pruebas) cubre:
 - **Hallazgos del benchmark:** cada fallo que expuso el benchmark tiene una prueba: payloads en arrays NumPy de objetos (`.npy`, `.npz`), un checkpoint zip con un checksum roto y secuencias de dígitos en archivos binarios confundidas con números de tarjeta.
 - **Hugging Face:** un Hub falso con redirecciones y rangos de bytes cubre la fijación a un commit, el token que se queda en el Hub, un servidor que ignora los rangos, `--include` y archivos que no se pueden leer por partes. Leer cada archivo del corpus del benchmark por rangos da exactamente los mismos hallazgos que leerlo del disco.
 - **Guarda de carga:** una biblioteca sustituta cargada antes y después de `guard()`, rutas sin sufijo de pickle, archivos abiertos devueltos a su posición, buffers en memoria, URLs, streams que no se pueden releer, contenedores tar y zstd, `strict`, `unguarded()`, `unguard()` y `modeloath guard -- python` protegiendo un programa que nunca importa modeloath, sin dejar de ejecutar su propio `sitecustomize`.
+- **Excepciones:** cada línea mal formada rechazada con su número de línea, un archivo dentro de la carpeta comprobada rechazado, nada leído sin indicarlo, avisos y DANGER aceptados, DANGER rechazado sin el hash, un archivo modificado, una excepción vencida, una que no coincide con nada, una regla limitada a un repositorio del Hub, y la guarda cargando un archivo aceptado (con hash de los bytes que lee) y rechazándolo una vez modificado.
 
 ## Verifica una versión de modeloath
 
@@ -542,6 +561,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] Benchmark público frente a otros escáneres de modelos
 - [x] Revisar repositorios de Hugging Face antes de descargarlos, y la caché local de Hugging Face
 - [x] Guarda de carga: cada archivo de modelo revisado justo antes de que torch, joblib, pandas o numpy lo carguen
+- [x] Archivo de excepciones: hallazgos aceptados con motivo, fecha de fin y, para DANGER, el hash del archivo
 - [ ] Anclar la cabecera del ledger en un log de transparencia, para que una cola eliminada sea detectable sin `--expect-head`
 - [ ] Política de vigencia: rechazar manifiestos más antiguos que una edad dada, o más antiguos que el último visto
 

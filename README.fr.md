@@ -34,6 +34,7 @@
   <a href="#vérifier-nimporte-quel-fichier-ou-dossier">Vérifier un fichier</a> ·
   <a href="#vérifier-un-modèle-hugging-face-avant-de-le-charger">Hugging Face</a> ·
   <a href="#protéger-chaque-chargement">Garde</a> ·
+  <a href="#accepter-un-résultat-en-connaissance-de-cause">Exceptions</a> ·
   <a href="#convertir-des-checkpoints-pickle-en-safetensors">Convertir</a> ·
   <a href="#benchmark">Benchmark</a> ·
   <a href="#démarrage-rapide">Démarrage rapide</a> ·
@@ -220,6 +221,23 @@ modeloath guard --strict -- python -m pytest
 Pour protéger un programme sans toucher à son code, lancez-le avec `modeloath guard`. Chaque processus Python qu'il démarre reçoit la garde, même si ce Python n'a pas modeloath installé ; si la garde ne peut pas démarrer, le programme ne tourne pas. `--pickle` protège aussi `pickle.load` et `pickle.loads`.
 
 Non couvert : une fonction capturée avant l'activation de la garde (`from torch import load` exécuté plus tôt), le code qui désérialise avec son propre `Unpickler`, et le code de modèle personnalisé qu'importe `trust_remote_code` (`modeloath check hf://...` signale `auto_map` avant). Un Python lancé avec `-I`, `-E` ou `-S` ignore `PYTHONPATH`, donc `modeloath guard` ne peut pas l'atteindre.
+
+## Accepter un résultat en connaissance de cause
+
+Certains résultats sont réels et pourtant acceptables pour vous : un format de checkpoint qui utilise `getattr`, votre propre modèle avec `trust_remote_code`. Un fichier d'exceptions consigne cette décision, pour que les autres vérifications restent actives et que personne ne les coupe pour laisser passer un fichier.
+
+```text
+# file | finding (part of its text) | until | why | sha256 (required to accept a DANGER)
+hf://Bingsu/adetailer/person_yolov8n-seg.pt | imports __builtin__.getattr | 2027-03-31 | ultralytics checkpoint: getattr(Detect, "forward"), read with pickletools | sha256=38fc8aaae97cb6e70be4ec44770005b26ed473471362afcda62a0037d7ccf432
+config.json | custom code (auto_map) | 2027-01-31 | our own modeling code, reviewed in PR 12
+```
+
+```bash
+modeloath check hf://Bingsu/adetailer --exceptions accepted.txt
+modeloath guard --exceptions accepted.txt -- python app.py
+```
+
+Chaque ligne indique le fichier (un motif ; `hf://org/nom/...` le limite à un dépôt), une partie du texte du résultat, une date de fin à un an au plus et la raison. Accepter un résultat DANGER exige aussi le sha256 du fichier : si le fichier change, l'exception ne s'applique plus. Le fichier n'est lu que si `--exceptions` ou `MODELOATH_EXCEPTIONS` le désigne, jamais depuis les fichiers vérifiés : un téléchargement ne peut pas s'absoudre lui-même. Une ligne incomplète arrête l'exécution. Les résultats acceptés restent affichés, sous ACCEPTED, avec leur raison ; les exceptions expirées, les fichiers modifiés et les exceptions qui ne correspondent à rien sont aussi signalés. `check`, `scan`, `modeloath.guard(exceptions=...)` et `modeloath guard` lisent le même fichier ; avec la garde, un fichier accepté se charge et l'acceptation apparaît comme avertissement.
 
 ## Convertir des checkpoints pickle en safetensors
 
@@ -518,6 +536,7 @@ La suite (plus de 500 tests) couvre :
 - **Trouvailles du benchmark :** chaque faille révélée par le benchmark a un test : payloads dans des tableaux NumPy d'objets (`.npy`, `.npz`), un checkpoint zip avec une somme de contrôle cassée, et des suites de chiffres dans des fichiers binaires prises pour des numéros de carte.
 - **Hugging Face :** un faux Hub avec redirections et plages d'octets couvre le figeage sur un commit, le token qui reste sur le Hub, un serveur qui ignore les plages, `--include` et les fichiers illisibles par morceaux. Lire chaque fichier du corpus du benchmark par plages donne exactement les mêmes résultats que le lire sur le disque.
 - **Garde de chargement :** une bibliothèque de substitution chargée avant et après `guard()`, des chemins sans suffixe pickle, des fichiers ouverts remis à leur position, des buffers en mémoire, des URL, des flux impossibles à relire, des conteneurs tar et zstd, `strict`, `unguarded()`, `unguard()`, et `modeloath guard -- python` protégeant un programme qui n'importe jamais modeloath tout en exécutant son propre `sitecustomize`.
+- **Exceptions :** chaque ligne mal formée refusée avec son numéro, un fichier situé dans le dossier vérifié refusé, rien de lu sans être désigné, avertissements et DANGER acceptés, DANGER refusé sans le hash, un fichier modifié, une exception expirée, une qui ne correspond à rien, une règle limitée à un dépôt du Hub, et la garde qui charge un fichier accepté (haché à partir des octets lus) puis le refuse une fois modifié.
 
 ## Vérifier une release de modeloath
 
@@ -542,6 +561,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] Benchmark public face à d'autres scanners de modèles
 - [x] Vérifier les dépôts Hugging Face avant de les télécharger, ainsi que le cache local de Hugging Face
 - [x] Une garde de chargement : chaque fichier de modèle vérifié juste avant que torch, joblib, pandas ou numpy le charge
+- [x] Fichier d'exceptions : résultats acceptés avec une raison, une date de fin et, pour DANGER, le hash du fichier
 - [ ] Ancrer la tête du journal dans un journal de transparence, afin qu'une queue supprimée soit détectable sans `--expect-head`
 - [ ] Politique de fraîcheur : rejeter les manifestes plus anciens qu'un âge donné, ou plus anciens que le dernier manifeste vu
 

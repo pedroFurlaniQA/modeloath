@@ -10,12 +10,13 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, exceptions
 from .ai import DANGEROUS, scan_file
 from .attest import append_to_ledger, artifact_record, build_run_report, utc_now, verify_ledger
 from .errors import ModelOathError
+from .exceptions import Outcome
 from .findings import WARNING, Finding, printable
-from .hashing import generate_hmac_key, hmac_key_id, load_hmac_key, save_hmac_key
+from .hashing import generate_hmac_key, hmac_key_id, load_hmac_key, save_hmac_key, sha256_file
 from .keyless import SigstoreSigner, SigstoreTrust, obtain_identity_token
 from .manifest import (
     DEFAULT_CHUNK_SIZE,
@@ -413,6 +414,7 @@ def _scan_any(args: argparse.Namespace) -> tuple[str, list[str], dict[str, list[
             f"{len(cache.repos)} repositor{'y' if len(cache.repos) == 1 else 'ies'} in the Hugging Face cache at {cache.root}.",
             "These are files already on this machine: anything marked DANGER here may already have been loaded.",
         ]
+        args.sha256_of = lambda name: sha256_file(cache.files[name]) if name in cache.files else None
         return f"Hugging Face cache {cache.root}", cache.paths, cache.findings, lines
     if not args.path:
         raise ModelOathError("give a file, a folder, hf://org/name, or --hf-cache")
@@ -438,10 +440,37 @@ def _scan_any(args: argparse.Namespace) -> tuple[str, list[str], dict[str, list[
                 "in parts. Do not load them without checking, or use --include to pick only the files you load."
             )
         args.unchecked = [name for name, _ in repo.not_checked]
+        args.sha256_of = repo.sha256.get
         return args.path, [p for p in repo.paths if p not in args.unchecked], repo.findings, lines
     target = Path(args.path)
     paths, scanned = _scan_target(target)
+
+    def local_sha256(name: str) -> str | None:
+        file = target if not target.is_dir() else target / name
+        return sha256_file(file) if file.is_file() and not file.is_symlink() else None
+
+    args.sha256_of = local_sha256
     return str(target), paths, scanned, None
+
+
+def _with_exceptions(args: argparse.Namespace, label: str, scanned: dict[str, list[Finding]]) -> Outcome:
+    rules = exceptions.from_args(args.exceptions, args.path)
+    return exceptions.apply(rules, scanned, label, getattr(args, "sha256_of", lambda _: None))
+
+
+def _accepted_dict(outcome: Outcome) -> dict[str, list[dict[str, str]]]:
+    return {
+        path: [
+            {
+                **a.finding.to_dict(),
+                "reason": a.rule.reason,
+                "until": a.rule.until.isoformat(),
+                "exception_line": str(a.rule.line),
+            }
+            for a in items
+        ]
+        for path, items in outcome.accepted.items()
+    }
 
 
 def cmd_convert(args: argparse.Namespace) -> int:
@@ -574,6 +603,9 @@ def cmd_guard(args: argparse.Namespace) -> int:
         env["MODELOATH_GUARD"] = "strict" if args.strict else "1"
         if args.pickle:
             env["MODELOATH_GUARD_PICKLE"] = "1"
+        if args.exceptions:
+            exceptions.load(args.exceptions)  # a broken file stops here, not inside the command
+            env[exceptions.ENV] = str(Path(args.exceptions).resolve())
         env["PYTHONPATH"] = os.pathsep.join(p for p in (tmp, env.get("PYTHONPATH", "")) if p)
         what = "torch, joblib, pandas, numpy" + (" and pickle" if args.pickle else "")
         print(f"modeloath guard: model files are checked before {what} load them", file=sys.stderr)
@@ -593,16 +625,28 @@ def cmd_sandbox_build(args: argparse.Namespace) -> int:
 
 def cmd_scan(args: argparse.Namespace) -> int:
     label, paths, scanned, source = _scan_any(args)
-    findings = {k: [f.to_dict() for f in v] for k, v in scanned.items() if v}
+    outcome = _with_exceptions(args, label, scanned)
+    findings = {k: [f.to_dict() for f in v] for k, v in outcome.findings.items() if v}
 
     if args.json:
+        if outcome.accepted or outcome.notes:
+            # Still a map of path -> findings; accepted ones carry their reason and end date.
+            for path, items in _accepted_dict(outcome).items():
+                findings.setdefault(path, []).extend(items)
         print(json.dumps(findings, indent=2))
+        for note in outcome.notes:
+            print(f"modeloath: {note}", file=sys.stderr)
     else:
         print(f"scan {printable(label)} ({len(paths)} files)")
         for line in source or []:
             print(f"  source    : {line}")
         _print_findings(findings, args.verbose)
-    dangerous = any(f["severity"] == DANGEROUS for items in findings.values() for f in items)
+        for path, items in outcome.accepted.items():
+            for a in items:
+                print(f"    [accepted until {a.rule.until}] {path}: {a.finding.message} ({a.rule.reason})")
+        for note in outcome.notes:
+            print(f"  exception : {note}")
+    dangerous = any(f.severity == DANGEROUS for items in outcome.findings.values() for f in items)
     return EXIT_INTEGRITY if dangerous else EXIT_OK
 
 
@@ -667,12 +711,14 @@ def _print_block(label: str, title: str, lines: list[str]) -> None:
 def cmd_check(args: argparse.Namespace) -> int:
     args.unchecked = []
     label, paths, scanned, source = _scan_any(args)
+    outcome = _with_exceptions(args, label, scanned)
+    scanned = outcome.findings
     unchecked = args.unchecked
     danger = {p: [f.message for f in fs if f.severity == DANGEROUS] for p, fs in scanned.items()}
     careful = {p: [f.message for f in fs if f.severity == WARNING] for p, fs in scanned.items()}
     danger = {p: m for p, m in danger.items() if m}
     careful = {p: m for p, m in careful.items() if m and p not in danger}
-    clean = [p for p in paths if p not in danger and p not in careful]
+    clean = [p for p in paths if p not in danger and p not in careful and p not in outcome.accepted]
     if source is None:
         seal = _check_seal(Path(label), args)
     else:
@@ -708,6 +754,8 @@ def cmd_check(args: argparse.Namespace) -> int:
                     "careful": careful,
                     "clean": len(clean),
                     "not_checked": unchecked,
+                    "accepted": _accepted_dict(outcome),
+                    "exception_notes": outcome.notes,
                     "seal": {k: v for k, v in seal.items() if k != "authentic"},
                 },
                 indent=2,
@@ -720,6 +768,12 @@ def cmd_check(args: argparse.Namespace) -> int:
             _print_block("DANGER", path, messages)
         for path, messages in careful.items():
             _print_block("CAREFUL", path, messages)
+        for path, items in outcome.accepted.items():
+            _print_block(
+                "ACCEPTED", path, [f"{a.finding.message} -- accepted until {a.rule.until}: {a.rule.reason}" for a in items]
+            )
+        if outcome.notes:
+            _print_block("EXCEPT", "Exceptions that did not apply:", outcome.notes)
         if clean:
             what = "file" if len(clean) == 1 else "files"
             title = clean[0] if len(clean) == 1 else f"{len(clean)} {'other ' if danger or careful else ''}{what}"
@@ -779,6 +833,12 @@ def build_parser() -> argparse.ArgumentParser:
         group.add_argument("--sandbox-runtime", metavar="NAME", help="extra isolation layer if installed, e.g. runsc (gVisor)")
 
     def add_source_args(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "--exceptions",
+            metavar="FILE",
+            help="findings your team has accepted, each with a reason and an end date "
+            "(default: MODELOATH_EXCEPTIONS; never read from the files being checked)",
+        )
         group = p.add_argument_group("Hugging Face")
         group.add_argument(
             "--hf-cache",
@@ -906,6 +966,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--strict", action="store_true", help="also refuse files with warnings, not only dangerous ones")
     p.add_argument("--pickle", action="store_true", help="also guard pickle.load and pickle.loads")
+    p.add_argument("--exceptions", metavar="FILE", help="findings your team has accepted (see check --exceptions)")
     p.set_defaults(func=cmd_guard, cmd=[])
 
     p = sub.add_parser(

@@ -80,26 +80,32 @@ PICKLE_LOADERS = (
 _PICKLE_SUFFIXES = frozenset({".pkl", ".pickle", ".pt", ".pth", ".bin", ".ckpt", ".joblib"})
 
 _lock = threading.RLock()
-_state: dict[str, Any] = {"on": False, "strict": False, "loaders": (), "patched": [], "finder": None}
+_state: dict[str, Any] = {"on": False, "strict": False, "loaders": (), "patched": [], "finder": None, "rules": []}
 _local = threading.local()  # .depth: guarded calls in progress; .off: inside unguarded()
 _cache: dict[tuple, list[Finding]] = {}
+_hashes: dict[tuple, str] = {}
 
 
 # ----------------------------------------------------------------- public API
 
 
-def guard(strict: bool = False, pickle: bool = False) -> None:
+def guard(strict: bool = False, pickle: bool = False, exceptions: str | os.PathLike[str] | None = None) -> None:
     """Check model files before torch, joblib, pandas and numpy load them.
 
     strict: also refuse files with warnings, not only dangerous ones.
     pickle: also guard pickle.load and pickle.loads. Off by default because
     many libraries pickle their own data all the time (multiprocessing, caches).
+    exceptions: a file of findings your team accepted (default: MODELOATH_EXCEPTIONS).
+    Accepted findings do not block the load but are still reported as warnings.
     """
+    from . import exceptions as accepted
+
+    rules = accepted.from_args(os.fspath(exceptions) if exceptions is not None else None)
     with _lock:
         if _state["on"]:
             unguard()
         loaders = LOADERS + (PICKLE_LOADERS if pickle else ())
-        _state.update(on=True, strict=strict, loaders=loaders, patched=[])
+        _state.update(on=True, strict=strict, loaders=loaders, patched=[], rules=rules)
         for module in {loader.module for loader in loaders}:
             if module in sys.modules:
                 _patch_module(module, sys.modules[module])
@@ -115,8 +121,9 @@ def unguard() -> None:
             setattr(owner, attr, original)
         if _state["finder"] in sys.meta_path:
             sys.meta_path.remove(_state["finder"])
-        _state.update(on=False, patched=[], finder=None)
+        _state.update(on=False, patched=[], finder=None, rules=[])
         _cache.clear()
+        _hashes.clear()
 
 
 def is_guarded() -> bool:
@@ -285,7 +292,7 @@ def _check(target: Any, loader: _Loader, label: str) -> None:
             if findings is None:
                 findings = _scan(NamedPath(path, name), name, head, loader)
                 _cache[key] = findings
-            return _decide(findings, label, shown)
+            return _decide(_accept(findings, path.resolve().as_posix(), lambda: _file_sha256(path, key)), label, shown)
     elif unverified is None:
         seekable = getattr(target, "seekable", None)
         if callable(seekable) and seekable() and hasattr(target, "read"):
@@ -297,6 +304,10 @@ def _check(target: Any, loader: _Loader, label: str) -> None:
                 name = os.path.basename(name) if isinstance(name, str) else "stream"
                 source.name = name
                 findings = _scan(source, name, head, loader)
+                where = getattr(target, "name", None)
+                where = Path(where).resolve().as_posix() if isinstance(where, str) else name
+                # The hash is of the bytes the loader will read, never taken from the file name.
+                findings = _accept(findings, where, lambda: _stream_sha256(source))
             finally:
                 source.restore()
             return _decide(findings, label, shown)
@@ -338,6 +349,40 @@ def _findings(found: list[Finding] | None, loader: _Loader) -> list[Finding]:
     # The loader may still find one inside (a tar or zstd container), so the
     # file cannot be called safe.
     return [Finding(DANGEROUS, "modeloath cannot read this file's format, so it cannot tell whether loading it runs code")]
+
+
+def _file_sha256(path: Path, key: tuple) -> str:
+    from .hashing import sha256_file
+
+    if key not in _hashes:
+        _hashes[key] = sha256_file(path)
+    return _hashes[key]
+
+
+def _stream_sha256(source: Any) -> str:
+    import hashlib
+
+    digest = hashlib.sha256()
+    with source.open_binary() as fh:
+        while chunk := fh.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _accept(findings: list[Finding], shown: str, sha256: Any) -> list[Finding]:
+    """Findings left after the team's exceptions; accepted ones come back as warnings, never silently."""
+    rules = _state["rules"]
+    if not rules or not findings:
+        return findings
+    from .exceptions import apply
+
+    outcome = apply(rules, {shown: findings}, "", lambda _: sha256())
+    left = list(outcome.findings.get(shown, []))
+    for item in outcome.accepted.get(shown, []):
+        until, reason = item.rule.until, item.rule.reason
+        left.append(Finding(WARNING, f"accepted until {until} ({reason}): {item.finding.message}"))
+    left += [Finding(WARNING, note) for note in outcome.notes if "matched nothing" not in note]
+    return left
 
 
 def _decide(findings: list[Finding], label: str, shown: str) -> None:

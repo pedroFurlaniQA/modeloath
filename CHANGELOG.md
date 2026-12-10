@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Exceptions file (`--exceptions FILE` on `check` and `scan`, `modeloath guard --exceptions FILE`, `modeloath.guard(exceptions=...)`, or `MODELOATH_EXCEPTIONS`): findings your team has looked at and accepted, one per line with the file, part of the finding's text, an end date at most a year away and the reason. Accepting a DANGER finding also needs the file's sha256, so a changed file is no longer accepted. The file is never read unless named and never from the files being checked; a malformed line stops the run. Accepted findings are still shown (ACCEPTED, and `accepted` in JSON), along with expired exceptions, changed files and exceptions that match nothing (`exception_notes`).
+- `hf://` checks remember each file's sha256 (from the Hub's LFS listing, or hashed on download), and `--hf-cache` the blob behind each file, so exceptions can be pinned to them.
+
 ## [0.6.1] - 2026-12-10
 
 ### Changed

@@ -415,3 +415,22 @@ def test_files_checked_together_give_the_same_report_in_the_same_order(hub):
         }
         assert list(again.findings) == list(first.findings)
         assert again.downloaded_bytes == first.downloaded_bytes == sum(len(d) for d in files.values())
+
+
+def test_an_exception_can_be_scoped_to_one_hub_repo_and_pinned_to_the_file(hub, tmp_path, capsys):
+    import hashlib
+    from datetime import date, timedelta
+
+    hub({"model.pkl": PAYLOAD, "README.md": b"# model\n"})
+    until = (date.today() + timedelta(days=30)).isoformat()
+    accepted = tmp_path / "accepted.txt"
+    accepted.write_text(
+        f"hf://org/model/*.pkl | os.system | {until} | test fixture | sha256={hashlib.sha256(PAYLOAD).hexdigest()}\n"
+    )
+    assert main(["check", "hf://org/model", "--json", "--exceptions", str(accepted)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["danger"] == {} and report["accepted"]["model.pkl"][0]["reason"] == "test fixture"
+
+    other = tmp_path / "other-repo.txt"
+    other.write_text(f"hf://someone/else/*.pkl | os.system | {until} | test | sha256={hashlib.sha256(PAYLOAD).hexdigest()}\n")
+    assert main(["check", "hf://org/model", "--json", "--exceptions", str(other)]) == 1

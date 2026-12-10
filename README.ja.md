@@ -34,6 +34,7 @@
   <a href="#任意のファイルやフォルダーをチェックする">ファイルをチェック</a> ·
   <a href="#hugging-face-のモデルを読み込む前にチェックする">Hugging Face</a> ·
   <a href="#すべての読み込みを守る">ロードガード</a> ·
+  <a href="#検出結果を意図して受け入れる">例外</a> ·
   <a href="#pickle-チェックポイントを-safetensors-に変換する">変換</a> ·
   <a href="#ベンチマーク">ベンチマーク</a> ·
   <a href="#クイックスタート">クイックスタート</a> ·
@@ -220,6 +221,23 @@ modeloath guard --strict -- python -m pytest
 コードに手を入れずにプログラムを守るには、`modeloath guard` の下で実行します。そこから起動されるすべての Python プロセスにガードがかかり、modeloath がインストールされていない Python でも同じです。ガードを開始できなければ、プログラムは実行されません。`--pickle` を付けると `pickle.load` と `pickle.loads` も守ります。
 
 対象外：ガードを有効にする前に束縛された関数（先に実行された `from torch import load`）、独自の `Unpickler` で復元するコード、`trust_remote_code` がインポートするカスタムモデルのコード（`modeloath check hf://...` が事前に `auto_map` を報告します）。`-I`、`-E`、`-S` 付きで起動した Python は `PYTHONPATH` を無視するため、`modeloath guard` は届きません。
+
+## 検出結果を意図して受け入れる
+
+検出結果が本物でも、あなたにとっては問題ない場合があります。`getattr` を使うチェックポイント形式や、自分たちの `trust_remote_code` モデルなどです。例外ファイルはその判断を記録するので、ほかのチェックは有効のまま残り、1 つのファイルを通すためにチェックを切る必要がなくなります。
+
+```text
+# file | finding (part of its text) | until | why | sha256 (required to accept a DANGER)
+hf://Bingsu/adetailer/person_yolov8n-seg.pt | imports __builtin__.getattr | 2027-03-31 | ultralytics checkpoint: getattr(Detect, "forward"), read with pickletools | sha256=38fc8aaae97cb6e70be4ec44770005b26ed473471362afcda62a0037d7ccf432
+config.json | custom code (auto_map) | 2027-01-31 | our own modeling code, reviewed in PR 12
+```
+
+```bash
+modeloath check hf://Bingsu/adetailer --exceptions accepted.txt
+modeloath guard --exceptions accepted.txt -- python app.py
+```
+
+各行には、ファイル（パターン。`hf://org/name/...` で 1 つのリポジトリに限定）、検出結果の文の一部、1 年以内の終了日、理由を書きます。DANGER の検出結果を受け入れるには、ファイルの sha256 も必要です。ファイルが変わると例外は適用されません。このファイルは `--exceptions` か `MODELOATH_EXCEPTIONS` で指定したときだけ読み込まれ、チェック対象のファイルからは決して読み込まれないため、ダウンロードしたものが自分自身を許可することはできません。項目が欠けた行があると実行は止まります。受け入れた検出結果も ACCEPTED の下に理由付きで表示され、期限切れの例外、変更されたファイル、何にも一致しない例外も報告されます。`check`、`scan`、`modeloath.guard(exceptions=...)`、`modeloath guard` はすべて同じファイルを読みます。ガード有効時は、受け入れたファイルは読み込まれ、受け入れたことが警告として表示されます。
 
 ## pickle チェックポイントを safetensors に変換する
 
@@ -518,6 +536,7 @@ ruff check . && pytest
 - **ベンチマークで見つかった問題：**ベンチマークが明らかにした穴にはすべてテストがあります。NumPy のオブジェクト配列（`.npy`、`.npz`）内の payload、チェックサムが壊された zip チェックポイント、バイナリファイル内の数字列をカード番号と誤認したケースです。
 - **Hugging Face：**リダイレクトとバイト範囲に対応した偽の Hub で、コミットへの固定、Hub から外に出ないトークン、範囲指定を無視するサーバー、`--include`、部分的に読めないファイルをテストします。ベンチマークのコーパスのすべてのファイルを範囲指定で読んだ結果は、ディスクから読んだ結果と完全に一致します。
 - **ロードガード：**`guard()` の前後に読み込まれる代役ライブラリ、pickle の拡張子がないパス、元の位置に戻される開いたファイル、メモリ上のバッファ、URL、読み直せないストリーム、tar と zstd のコンテナ、`strict`、`unguarded()`、`unguard()`、そして modeloath を一度もインポートしないプログラムを守りつつ、そのプログラム自身の `sitecustomize` も実行する `modeloath guard -- python` をテストします。
+- **例外：** 不正な行はすべて行番号付きで拒否、チェック対象フォルダ内の例外ファイルは拒否、指定がなければ何も読まない、警告と DANGER の受け入れ、ハッシュなしの DANGER は拒否、変更されたファイル、期限切れの例外、何にも一致しない例外、Hub の 1 リポジトリに限定したルール、そして受け入れたファイルを（読み込むバイトからハッシュを計算して）ロードし、変更後は拒否するロードガードをテストします。
 
 ## modeloath リリースを検証する
 
@@ -542,6 +561,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] 他のモデルスキャナーとの公開ベンチマーク
 - [x] ダウンロード前の Hugging Face リポジトリと、ローカルの Hugging Face キャッシュのチェック
 - [x] ロードガード：torch、joblib、pandas、numpy がモデルファイルを読み込む直前に毎回チェック
+- [x] 例外ファイル：理由と終了日、DANGER の場合はファイルのハッシュ付きで検出結果を受け入れる
 - [ ] 台帳の先頭を透明性ログにアンカーし、`--expect-head` なしでも削除された末尾を検出できるようにする
 - [ ] 鮮度ポリシー：指定した期間より古いマニフェスト、または確認済みの最新より古いマニフェストを拒否する
 

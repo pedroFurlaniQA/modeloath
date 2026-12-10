@@ -34,6 +34,7 @@
   <a href="#check-any-file-or-folder">Check a file</a> ·
   <a href="#check-a-hugging-face-model-before-you-load-it">Hugging Face</a> ·
   <a href="#guard-every-load">Guard</a> ·
+  <a href="#accept-a-finding-on-purpose">Exceptions</a> ·
   <a href="#convert-pickle-checkpoints-to-safetensors">Convert</a> ·
   <a href="#benchmark">Benchmark</a> ·
   <a href="#quick-start">Quick start</a> ·
@@ -218,6 +219,23 @@ modeloath guard --strict -- python -m pytest
 To protect a program without touching its code, run it under `modeloath guard`. Every Python process it starts gets the guard, even one whose Python does not have modeloath installed; if the guard cannot start, the program does not run. `--pickle` also guards `pickle.load` and `pickle.loads`.
 
 Not covered: a function bound before the guard was on (`from torch import load` executed earlier), code that unpickles through its own `Unpickler`, and custom model code that `trust_remote_code` imports (`modeloath check hf://...` reports `auto_map` first). Python started with `-I`, `-E` or `-S` ignores `PYTHONPATH`, so `modeloath guard` cannot reach it.
+
+## Accept a finding on purpose
+
+Some findings are real and still fine for you: a checkpoint format that uses `getattr`, your own `trust_remote_code` model. An exceptions file records that decision, so the rest of the checks stay on and nobody switches them off to get past one file.
+
+```text
+# file | finding (part of its text) | until | why | sha256 (required to accept a DANGER)
+hf://Bingsu/adetailer/person_yolov8n-seg.pt | imports __builtin__.getattr | 2027-03-31 | ultralytics checkpoint: getattr(Detect, "forward"), read with pickletools | sha256=38fc8aaae97cb6e70be4ec44770005b26ed473471362afcda62a0037d7ccf432
+config.json | custom code (auto_map) | 2027-01-31 | our own modeling code, reviewed in PR 12
+```
+
+```bash
+modeloath check hf://Bingsu/adetailer --exceptions accepted.txt
+modeloath guard --exceptions accepted.txt -- python app.py
+```
+
+Each line names the file (a pattern; `hf://org/name/...` limits it to one repository), part of the finding's text, an end date at most a year away, and why. Accepting a DANGER finding also needs the file's sha256: if the file changes, the exception no longer applies. The file is only read when `--exceptions` or `MODELOATH_EXCEPTIONS` names it, never from the files being checked, so a download cannot pardon itself. A line missing any part stops the run. Accepted findings are still printed, under ACCEPTED, with their reason; expired exceptions, changed files and exceptions that match nothing are reported too. `check`, `scan`, `modeloath.guard(exceptions=...)` and `modeloath guard` all read the same file; with the guard, an accepted file loads and the acceptance is shown as a warning.
 
 ## Convert pickle checkpoints to safetensors
 
@@ -516,6 +534,7 @@ The suite (500+ tests) covers:
 - **Benchmark findings:** every gap the benchmark exposed has a test: payloads in NumPy object arrays (`.npy`, `.npz`), a zip checkpoint with a broken checksum, and digit runs in binary files mistaken for card numbers.
 - **Hugging Face:** a fake Hub with redirects and byte ranges covers pinning to one commit, the token staying on the Hub, a server that ignores ranges, `--include` and files that cannot be read in parts. Reading every file of the benchmark corpus in ranges gives exactly the findings of reading it from disk.
 - **Load guard:** a stand-in library loaded before and after `guard()`, paths without a pickle suffix, open files left where they were, in-memory buffers, URLs, unreadable streams, tar and zstd containers, `strict`, `unguarded()`, `unguard()`, and `modeloath guard -- python` protecting a program that never imports modeloath while still running its own `sitecustomize`.
+- **Exceptions:** every malformed line refused with its line number, a file inside the checked folder refused, nothing read unless named, warnings and DANGER accepted, DANGER refused without the hash, a changed file, an expired exception, one that matches nothing, a rule scoped to one Hub repository, and the load guard loading an accepted file (hashed from the bytes it reads) and refusing it once changed.
 
 ## Verify a modeloath release
 
@@ -540,6 +559,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] Public benchmark against other model scanners
 - [x] Check Hugging Face repositories before downloading them, and the local Hugging Face cache
 - [x] A load guard: every model file checked right before torch, joblib, pandas or numpy loads it
+- [x] Exceptions file: accepted findings with a reason, an end date and, for DANGER, the file's hash
 - [ ] Anchor the ledger head in a transparency log, so a removed tail is detectable without `--expect-head`
 - [ ] Freshness policy: reject manifests older than a given age, or older than the latest seen
 
