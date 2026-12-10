@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-09
+
 ### Added
 
 - `modeloath check hf://org/name` (and `scan`): checks a Hugging Face Hub repository before anything is loaded. The repository is pinned to one commit and the report says how to load that exact commit. Small files are downloaded to a temporary folder and get every check; large safetensors, PyTorch zip, legacy pickle and GGUF files are read in byte ranges, so their weights are never downloaded (GPT-2's two 548 MB weight files cost about 700 KB). Large files that cannot be judged in parts are listed as not checked, and `--strict` fails on them. `--include GLOB` picks the files to check; `--max-download MB` sets what is downloaded whole. `hf://org/name@revision` and `hf://datasets/org/name` work too.
@@ -120,7 +122,8 @@ These close ways to get a payload past the scanner or to mislead a reader. Each 
 - Hash-chained ledger of signed run reports, with `--expect-head` to detect a removed tail.
 - Composite GitHub Action.
 
-[Unreleased]: https://github.com/pedroFurlaniQA/modeloath/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/pedroFurlaniQA/modeloath/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.6.0
 [0.5.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.5.0
 [0.4.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.4.0
 [0.3.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.3.0
