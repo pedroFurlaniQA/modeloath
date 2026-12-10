@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- `check hf://` is much faster on big GGUF repositories: skipping a vocabulary's tiny strings no longer stops the read-ahead (one 64 KiB request per block before), and the files of a repository are checked 8 at a time. Measured alone, one after the other: unsloth/gemma-4-26B-A4B-it-GGUF 414 s → 31 s, unsloth/Qwen3.8-27B-GGUF 435 s → 21 s, with the same findings. What is checked has not changed.
+
 ### Fixed
 
 False alarms found by checking the 200 most downloaded models on the Hugging Face Hub (48 of them warned before, 18 now; every remaining warning is a real reason to look first):

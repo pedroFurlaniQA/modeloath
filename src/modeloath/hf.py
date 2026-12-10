@@ -25,8 +25,10 @@ import http.client
 import json
 import os
 import tempfile
+import threading
 from collections import OrderedDict
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote, urljoin, urlsplit
@@ -41,6 +43,7 @@ BLOCK = 64 * 1024
 CACHED_BLOCKS = 1024  # up to 64 MiB of a remote file kept in memory
 MAX_SPAN = 64  # at most 4 MiB per request
 TIMEOUT = 60
+WORKERS = 8  # files of one repo checked at the same time, each over its own connection
 MAX_REDIRECTS = 5
 REPO_TYPES = {"models": "models", "datasets": "datasets", "spaces": "spaces"}
 # Kernels are compiled code that `kernels` loads into the process: check them like models.
@@ -282,7 +285,11 @@ class _RemoteReader:
         out = bytearray()
         while n > 0:
             index, offset = divmod(self._pos, BLOCK)
-            chunk = self._remote.block(index, streaming=self._pos == self._last_end)[offset : offset + n]
+            # Reading on, or hopping forward less than a block (GGUF skips each of a
+            # vocabulary's tiny strings), is reading straight through: read ahead.
+            # Longer jumps (zip members past tensor data) are not.
+            streaming = self._last_end >= 0 and 0 <= self._pos - self._last_end < BLOCK
+            chunk = self._remote.block(index, streaming=streaming)[offset : offset + n]
             out += chunk
             self._pos += len(chunk)
             self._last_end = self._pos
@@ -373,10 +380,10 @@ def _quarantined(local: Path) -> bool:
 
 
 def scan_repo(target: str, max_download: int = DEFAULT_MAX_DOWNLOAD, include: Sequence[str] = ()) -> RepoScan:
-
     ref = parse_target(target)
     hub = endpoint()
-    http = _Http(find_token(), hub)
+    token = find_token()
+    http = _Http(token, hub)
     try:
         info = http.get_json(_api_url(ref, hub))
         if not isinstance(info, dict) or not isinstance(info.get("sha"), str):
@@ -384,43 +391,97 @@ def scan_repo(target: str, max_download: int = DEFAULT_MAX_DOWNLOAD, include: Se
         commit = info["sha"]
         result = RepoScan(ref, commit)
         siblings = [s for s in info.get("siblings") or [] if isinstance(s, dict) and isinstance(s.get("rfilename"), str)]
-        locked: list[str] = []
+        todo: list[tuple[str, int | None]] = []
+        for sibling in sorted(siblings, key=lambda s: s["rfilename"]):
+            name = sibling["rfilename"]
+            if include and not _included(name, include):
+                result.skipped += 1
+                continue
+            result.paths.append(name)
+            if not _safe_name(name):
+                result.findings[name] = [Finding(DANGEROUS, "file name escapes the repository folder; not downloaded")]
+                continue
+            size = sibling.get("size")
+            todo.append((name, size if isinstance(size, int) and size >= 0 else None))
         with tempfile.TemporaryDirectory(prefix="modeloath-hf-", ignore_cleanup_errors=True) as tmp:
-            for sibling in sorted(siblings, key=lambda s: s["rfilename"]):
-                name = sibling["rfilename"]
-                if include and not _included(name, include):
-                    result.skipped += 1
-                    continue
-                result.paths.append(name)
-                if not _safe_name(name):
-                    result.findings[name] = [Finding(DANGEROUS, "file name escapes the repository folder; not downloaded")]
-                    continue
-                size = sibling.get("size")
-                if not isinstance(size, int) or size < 0:
-                    size = None
-                if locked:  # one refusal means the whole repo is gated: don't ask again per file
-                    locked.append(name)
-                    continue
-                try:
-                    found = _check_one(http, _file_url(ref, hub, commit, name), name, size, max_download, Path(tmp), result)
-                except HubError as exc:
-                    if not exc.locked:
-                        raise
-                    locked.append(name)
-                    continue
-                if found:
-                    result.findings[name] = found
-            if locked:
-                result.findings[locked[0]] = [
-                    Finding(
-                        WARNING,
-                        f"{len(locked)} file(s) could not be checked: the repository is private or gated: "
-                        "accept its terms on the Hub and set HF_TOKEN (or run `hf auth login`)",
-                    )
-                ]
+            _check_all(http, token, hub, ref, commit, todo, max_download, Path(tmp), result)
         return result
     finally:
         http.close()
+
+
+def _check_all(
+    http: _Http,
+    token: str | None,
+    hub: str,
+    ref: RepoRef,
+    commit: str,
+    todo: list[tuple[str, int | None]],
+    max_download: int,
+    tmp: Path,
+    result: RepoScan,
+) -> None:
+    """Check files WORKERS at a time; results are merged in name order, so output never depends on timing."""
+    local = threading.local()
+    opened: list[_Http] = []
+    guard = threading.Lock()
+
+    def check(item: tuple[str, int | None]) -> tuple[list[Finding] | None, RepoScan]:
+        name, size = item
+        if not hasattr(local, "http"):
+            local.http = _Http(token, hub)
+            with guard:
+                opened.append(local.http)
+        part = RepoScan(ref, commit)
+        found = _check_one(local.http, _file_url(ref, hub, commit, name), name, size, max_download, tmp, part)
+        return found, part
+
+    def merge(name: str, found: list[Finding] | None, part: RepoScan) -> None:
+        result.downloaded_bytes += part.downloaded_bytes
+        result.remote_bytes_read += part.remote_bytes_read
+        result.not_checked += part.not_checked
+        if found:
+            result.findings[name] = found
+
+    locked: list[str] = []
+    if todo:
+        # The first file alone: if the Hub refuses it, the repo is gated and nothing else is asked for.
+        name, size = todo[0]
+        part = RepoScan(ref, commit)
+        try:
+            found = _check_one(http, _file_url(ref, hub, commit, name), name, size, max_download, tmp, part)
+            merge(name, found, part)
+        except HubError as exc:
+            if not exc.locked:
+                raise
+            locked = [n for n, _ in todo]
+    if not locked and len(todo) > 1:
+        try:
+            with ThreadPoolExecutor(WORKERS) as pool:
+                futures = [pool.submit(check, item) for item in todo[1:]]
+                try:
+                    for (name, _), future in zip(todo[1:], futures, strict=True):
+                        try:
+                            merge(name, *future.result())
+                        except HubError as exc:
+                            if not exc.locked:
+                                raise
+                            locked.append(name)
+                except BaseException:
+                    for future in futures:
+                        future.cancel()
+                    raise
+        finally:
+            for conn in opened:
+                conn.close()
+    if locked:
+        result.findings[locked[0]] = [
+            Finding(
+                WARNING,
+                f"{len(locked)} file(s) could not be checked: the repository is private or gated: "
+                "accept its terms on the Hub and set HF_TOKEN (or run `hf auth login`)",
+            )
+        ]
 
 
 def _check_one(

@@ -376,3 +376,42 @@ def test_a_gated_repo_is_reported_once_and_not_asked_for_every_file(hub):
     messages = [f.message for items in result.findings.values() for f in items]
     assert len(messages) == 1 and "6 file(s) could not be checked" in messages[0] and "gated" in messages[0]
     assert sum("/resolve/" in path for _, path, _, _ in fake.requests) == 1
+
+
+# ------------------------------------------------------------------ speed: GGUF vocabularies, many files
+
+
+def _gguf_with_vocabulary(tokens: int, template: str) -> bytes:
+    def string(text: str) -> bytes:
+        return struct.pack("<Q", len(text.encode())) + text.encode()
+
+    vocab = struct.pack("<IIQ", 9, 8, tokens) + b"".join(string(f"tok{i}") for i in range(tokens))
+    pairs = [("tokenizer.ggml.tokens", vocab), ("tokenizer.chat_template", struct.pack("<I", 8) + string(template))]
+    body = b"".join(string(k) + v for k, v in pairs)
+    return b"GGUF" + struct.pack("<IQQ", 3, 0, len(pairs)) + body + bytes(32 * 1024 * 1024)  # the tensors
+
+
+def test_a_gguf_vocabulary_is_read_ahead_not_one_block_per_request(hub):
+    # ~4 MB of tiny strings, each skipped with a short seek: that is still reading straight through
+    fake = hub({"model.gguf": _gguf_with_vocabulary(250_000, "{{ ''.__class__.__mro__ }}")})
+    result = hf.scan_repo("hf://org/model", max_download=1024)
+    assert any(f.severity == DANGEROUS for f in result.findings["model.gguf"])
+    ranges = [r for _, path, _, r in fake.requests if r and path.startswith("/storage/")]
+    assert len(ranges) <= 10, len(ranges)  # one 64 KiB block per request would be ~65
+    assert result.remote_bytes_read < 9 * 1024 * 1024  # read ahead at most doubles: the 32 MB of tensors stay put
+
+
+def test_files_checked_together_give_the_same_report_in_the_same_order(hub):
+    files = {f"part{i:02}.json": b"{}" for i in range(30)}
+    files.update({"z_payload.pkl": PAYLOAD, "a_payload.pkl": PAYLOAD, "m_key.txt": b"AKIAIOSFODNN7EXAMPLE\n"})
+    hub(files)
+    first = hf.scan_repo("hf://org/model")
+    assert list(first.findings) == ["a_payload.pkl", "m_key.txt", "z_payload.pkl"]
+    assert first.paths == sorted(files)
+    for _ in range(3):
+        again = hf.scan_repo("hf://org/model")
+        assert {k: [f.message for f in v] for k, v in again.findings.items()} == {
+            k: [f.message for f in v] for k, v in first.findings.items()
+        }
+        assert list(again.findings) == list(first.findings)
+        assert again.downloaded_bytes == first.downloaded_bytes == sum(len(d) for d in files.values())
