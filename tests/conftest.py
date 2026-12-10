@@ -42,6 +42,16 @@ def make_torch_zip(obj) -> bytes:
     return buf.getvalue()
 
 
+@pytest.fixture(autouse=True)
+def own_scan_cache(tmp_path_factory, monkeypatch):
+    """Each test gets an empty results cache and its own key: never the user's real ones."""
+    base = tmp_path_factory.mktemp("scancache")
+    monkeypatch.setenv("MODELOATH_CACHE_DIR", str(base / "cache"))
+    monkeypatch.setenv("MODELOATH_CACHE_KEY", str(base / "config" / "cache.key"))
+    monkeypatch.delenv("MODELOATH_NO_CACHE", raising=False)
+    return base
+
+
 @pytest.fixture(scope="session")
 def private_key():
     return generate_private_key()

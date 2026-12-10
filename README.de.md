@@ -148,6 +148,10 @@ Wonach es sucht:
 
 > **Kein Virenscanner.** modeloath erkennt bekannte Tricks in Dateiformaten; es erkennt Malware weder anhand von Signaturen noch anhand ihres Verhaltens. „Keine bekannten Probleme“ ist kein Beweis für Sicherheit, und eine versiegelte Datei ist nur so vertrauenswürdig wie derjenige, der sie freigegeben hat. Siehe das [Bedrohungsmodell](docs/THREAT_MODEL.md).
 
+### Erneutes Prüfen geht schnell
+
+modeloath merkt sich, was es in jeder Datei gefunden hat, anhand des SHA-256 der Datei, sodass ein bereits geprüfter Ordner in Sekunden erneut geprüft ist: Unveränderte Dateien werden nur gehasht, was 6- bis über 200-mal schneller ist, als sie zu prüfen (ein 1-GB-Ordner mit Checkpoints: 19,6 s beim ersten Mal, 1,4 s beim nächsten). Ein Ergebnis wird nur für dieselben Bytes, denselben Dateinamen und denselben modeloath-Code wiederverwendet: Jede Änderung an einer Datei oder ein Update von modeloath führt zu einer neuen Prüfung. Die Ergebnisse sind mit einem Schlüssel signiert, der getrennt vom Cache liegt, sodass ein von anderswo kopierter Cache-Ordner keine schädliche Datei als sauber markieren kann. `--no-cache` (oder `MODELOATH_NO_CACHE=1`) prüft jede Datei neu; `modeloath cache` zeigt, wo die Ergebnisse liegen, und `modeloath cache clear` löscht sie.
+
 ## Ein Hugging-Face-Modell vor dem Laden prüfen
 
 Richten Sie `check` (oder `scan`) auf ein Repository im Hugging Face Hub. Dieses hier ist ein öffentliches Test-Repository für Modell-Scanner:
@@ -575,6 +579,7 @@ Die Test-Suite (500+ Tests) deckt ab:
 - **Lade-Schutz:** eine Ersatzbibliothek, die vor und nach `guard()` geladen wird, Pfade ohne Pickle-Endung, geöffnete Dateien, die an ihrer Position bleiben, Puffer im Speicher, URLs, nicht erneut lesbare Streams, tar- und zstd-Container, `strict`, `unguarded()`, `unguard()` sowie `modeloath guard -- python`, das ein Programm schützt, das modeloath nie importiert, und dabei dessen eigenes `sitecustomize` ausführt.
 - **Ausnahmen:** jede fehlerhafte Zeile mit Zeilennummer abgelehnt, eine Datei im geprüften Ordner abgelehnt, nichts gelesen ohne Angabe, Warnungen und DANGER akzeptiert, DANGER ohne Hash abgelehnt, eine geänderte Datei, eine abgelaufene Ausnahme, eine, die auf nichts passt, eine auf ein Hub-Repository beschränkte Regel, und der Guard, der eine akzeptierte Datei lädt (gehasht aus den gelesenen Bytes) und sie nach einer Änderung ablehnt.
 - **CI und pre-commit:** jede Art von Befund ihrer SARIF-Regel zugeordnet, SARIF, das gegen das 2.1.0-Schema validiert, mit Pfaden relativ zum Repository, Fingerprints, die sich zwischen Läufen nicht ändern, akzeptierte Befunde als unterdrückt erhalten, der Hook, der bei DANGER fehlschlägt und saubere Dateien durchlässt, gelöschte Dateien, Ausnahmen, und beide Actions auf Eingaben geprüft, die eine Shell erreichen könnten.
+- **Ergebnis-Cache:** eine nach der Prüfung ausgetauschte Datei, eine Änderung, die Größe und Änderungszeit beibehält, dieselben Bytes unter anderem Namen, eine neuere modeloath-Version, gefälschte, kopierte, kaputte und mit einem anderen Schlüssel signierte Einträge, eine Datei, die sich während der Prüfung ändert, unvollständige Prüfungen und `--no-cache`. Wird eine der Schutzmaßnahmen entfernt, schlägt ein Test fehl.
 
 ## Ein modeloath-Release verifizieren
 
@@ -601,6 +606,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] Ein Lade-Schutz: jede Modelldatei wird geprüft, kurz bevor torch, joblib, pandas oder numpy sie lädt
 - [x] Ausnahmedatei: akzeptierte Befunde mit Grund, Enddatum und bei DANGER dem Hash der Datei
 - [x] SARIF für das Code Scanning von GitHub, ein pre-commit-Hook und eine Scan-Action, die Ausnahmen aus dem Basis-Branch liest
+- [x] Ergebnis-Cache per SHA-256: unveränderte Dateien werden nicht erneut geprüft
 - [ ] Den Ledger-Head in einem Transparenzlog verankern, sodass ein entferntes Ende auch ohne `--expect-head` erkennbar ist
 - [ ] Aktualitätsrichtlinie: Manifeste ablehnen, die älter als ein bestimmtes Alter oder älter als das zuletzt gesehene sind
 

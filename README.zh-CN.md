@@ -148,6 +148,10 @@ modeloath check downloads  (4 files)
 
 > **不是杀毒软件。** modeloath 识别的是文件格式中已知的伎俩；它不会通过特征码或行为来检测恶意软件。“未发现已知问题”并不能证明安全，而一个已封存的文件，其可信程度也只取决于批准它的人。请参阅[威胁模型](docs/THREAT_MODEL.md)。
 
+### 再次检查很快
+
+modeloath 会按文件的 SHA-256 记住它在每个文件中的发现，因此检查过的文件夹再次检查只需几秒：没有变化的文件只计算哈希，比检查它们快 6 到 200 多倍（一个 1 GB 的 checkpoint 文件夹：第一次 19.6 秒，之后 1.4 秒）。只有字节相同、文件名相同、modeloath 代码相同时才会复用结果：文件的任何改动或 modeloath 的更新都会让它重新检查。结果用一个与缓存分开存放的密钥签名，因此从别处复制来的缓存文件夹无法把有害文件标记为干净。`--no-cache`（或 `MODELOATH_NO_CACHE=1`）会重新检查所有文件；`modeloath cache` 显示结果存放的位置，`modeloath cache clear` 删除它们。
+
 ## 加载 Hugging Face 模型之前先检查
 
 把 `check`（或 `scan`）指向 Hugging Face Hub 上的一个仓库。下面这个是给模型扫描器用的公开测试仓库：
@@ -575,6 +579,7 @@ ruff check . && pytest
 - **加载防护：**在 `guard()` 之前和之后加载的替身库、没有 pickle 后缀的路径、保持原位置的已打开文件、内存缓冲区、URL、无法重读的流、tar 和 zstd 容器、`strict`、`unguarded()`、`unguard()`，以及 `modeloath guard -- python` 保护一个从不导入 modeloath 的程序，同时照常运行它自己的 `sitecustomize`。
 - **例外：** 每个格式错误的行都会带行号被拒绝，位于被检查文件夹内的例外文件被拒绝，未指定时不读取任何文件，接受警告和 DANGER，缺少哈希时拒绝 DANGER，文件已变化，例外已过期，例外未匹配任何内容，限定于单个 Hub 仓库的规则，以及加载守卫加载已接受的文件（按读取的字节计算哈希）并在文件变化后拒绝。
 - **CI 与 pre-commit：** 每类发现对应到自己的 SARIF 规则，按 2.1.0 schema 校验通过且路径相对于仓库的 SARIF，多次运行之间不变的指纹，已接受的发现保留为已抑制，钩子在 DANGER 时失败、对干净文件放行，已删除的文件，例外，以及两个 action 都检查了可能到达 shell 的输入。
+- **结果缓存：** 检查后被替换的文件、保持大小和修改时间不变的改动、换了名字的相同字节、更新版本的 modeloath、伪造的、复制的、损坏的以及用其他密钥签名的条目、检查过程中发生变化的文件、不完整的检查，以及 `--no-cache`。去掉任何一项保护，都会有测试失败。
 
 ## 验证 modeloath 发布版本
 
@@ -601,6 +606,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] 加载防护：torch、joblib、pandas 或 numpy 加载每个模型文件之前先检查它
 - [x] 例外文件：已接受的发现带有原因、截止日期，DANGER 还需文件哈希
 - [x] 用于 GitHub 代码扫描的 SARIF、pre-commit 钩子，以及从基础分支读取例外的扫描 action
+- [x] 按 SHA-256 缓存结果：没有变化的文件不会重新检查
 - [ ] 把账本头部锚定到透明日志中，这样无需 `--expect-head` 也能发现尾部被删除
 - [ ] 新鲜度策略：拒绝早于给定时限的清单，或早于已见过的最新清单的清单
 

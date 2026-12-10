@@ -148,6 +148,10 @@ Ce qu'il recherche :
 
 > **Ce n'est pas un antivirus.** modeloath reconnaît des astuces connues dans les formats de fichiers ; il ne détecte pas les logiciels malveillants par signature ni par comportement. « Aucun problème connu » n'est pas une preuve de sûreté, et un fichier scellé n'est digne de confiance que dans la mesure où celui qui l'a approuvé l'est. Voir le [modèle de menace](docs/THREAT_MODEL.md).
 
+### Revérifier est rapide
+
+modeloath retient ce qu'il a trouvé dans chaque fichier, par le SHA-256 du fichier, si bien qu'un dossier déjà vérifié est revérifié en quelques secondes : les fichiers qui n'ont pas changé sont seulement hachés, ce qui est de 6 à plus de 200 fois plus rapide que de les vérifier (un dossier de 1 Go de checkpoints : 19,6 s la première fois, 1,4 s la suivante). Un résultat n'est réutilisé que pour les mêmes octets, le même nom de fichier et le même code de modeloath : toute modification du fichier, ou une mise à jour de modeloath, le fait revérifier. Les résultats sont signés avec une clé conservée à part du cache, donc un dossier de cache copié d'ailleurs ne peut pas faire passer un fichier dangereux pour propre. `--no-cache` (ou `MODELOATH_NO_CACHE=1`) revérifie tous les fichiers ; `modeloath cache` montre où les résultats sont gardés, et `modeloath cache clear` les supprime.
+
 ## Vérifier un modèle Hugging Face avant de le charger
 
 Pointez `check` (ou `scan`) vers un dépôt du Hugging Face Hub. Celui-ci est un dépôt public de test pour les scanners de modèles :
@@ -575,6 +579,7 @@ La suite (plus de 500 tests) couvre :
 - **Garde de chargement :** une bibliothèque de substitution chargée avant et après `guard()`, des chemins sans suffixe pickle, des fichiers ouverts remis à leur position, des buffers en mémoire, des URL, des flux impossibles à relire, des conteneurs tar et zstd, `strict`, `unguarded()`, `unguard()`, et `modeloath guard -- python` protégeant un programme qui n'importe jamais modeloath tout en exécutant son propre `sitecustomize`.
 - **Exceptions :** chaque ligne mal formée refusée avec son numéro, un fichier situé dans le dossier vérifié refusé, rien de lu sans être désigné, avertissements et DANGER acceptés, DANGER refusé sans le hash, un fichier modifié, une exception expirée, une qui ne correspond à rien, une règle limitée à un dépôt du Hub, et la garde qui charge un fichier accepté (haché à partir des octets lus) puis le refuse une fois modifié.
 - **CI et pre-commit :** chaque type de résultat associé à sa règle SARIF, un SARIF valide selon le schéma 2.1.0 avec des chemins relatifs au dépôt, des empreintes stables d'une exécution à l'autre, les résultats acceptés gardés comme supprimés, le hook qui échoue sur un DANGER et laisse passer les fichiers propres, les fichiers supprimés, les exceptions, et les deux actions vérifiées contre des entrées qui pourraient atteindre un shell.
+- **Cache des résultats :** un fichier remplacé après sa vérification, une modification qui garde la taille et la date de modification, les mêmes octets sous un autre nom, une version plus récente de modeloath, des entrées falsifiées, copiées, cassées et signées avec une autre clé, un fichier qui change pendant sa vérification, des vérifications incomplètes et `--no-cache`. Retirer n'importe laquelle des protections fait échouer un test.
 
 ## Vérifier une release de modeloath
 
@@ -601,6 +606,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] Une garde de chargement : chaque fichier de modèle vérifié juste avant que torch, joblib, pandas ou numpy le charge
 - [x] Fichier d'exceptions : résultats acceptés avec une raison, une date de fin et, pour DANGER, le hash du fichier
 - [x] SARIF pour le code scanning de GitHub, un hook pre-commit et une action de scan qui lit les exceptions sur la branche de base
+- [x] Cache des résultats par SHA-256 : les fichiers inchangés ne sont pas revérifiés
 - [ ] Ancrer la tête du journal dans un journal de transparence, afin qu'une queue supprimée soit détectable sans `--expect-head`
 - [ ] Politique de fraîcheur : rejeter les manifestes plus anciens qu'un âge donné, ou plus anciens que le dernier manifeste vu
 

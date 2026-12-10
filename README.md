@@ -146,6 +146,10 @@ What it looks for:
 
 > **Not an antivirus.** modeloath recognizes known tricks in file formats; it does not detect malware by signature or behavior. "No known problems" is not a proof of safety, and a sealed file is only as trustworthy as whoever approved it. See the [threat model](docs/THREAT_MODEL.md).
 
+### Checking again is fast
+
+modeloath remembers what it found in each file, by the file's SHA-256, so a folder checked before is checked again in seconds: files that have not changed are only hashed, which is 6 to over 200 times faster than checking them (a 1 GB folder of checkpoints: 19.6 s the first time, 1.4 s the next). A result is reused only for the same bytes, the same file name and the same modeloath code: any change to a file, or an update to modeloath, means it is checked again. Results are signed with a key kept apart from the cache, so a cache folder copied from elsewhere cannot mark a harmful file as clean. `--no-cache` (or `MODELOATH_NO_CACHE=1`) checks every file again; `modeloath cache` shows where results are kept, and `modeloath cache clear` deletes them.
+
 ## Check a Hugging Face model before you load it
 
 Point `check` (or `scan`) at a repository on the Hugging Face Hub. This one is a public test repository for model scanners:
@@ -573,6 +577,7 @@ The suite (500+ tests) covers:
 - **Load guard:** a stand-in library loaded before and after `guard()`, paths without a pickle suffix, open files left where they were, in-memory buffers, URLs, unreadable streams, tar and zstd containers, `strict`, `unguarded()`, `unguard()`, and `modeloath guard -- python` protecting a program that never imports modeloath while still running its own `sitecustomize`.
 - **Exceptions:** every malformed line refused with its line number, a file inside the checked folder refused, nothing read unless named, warnings and DANGER accepted, DANGER refused without the hash, a changed file, an expired exception, one that matches nothing, a rule scoped to one Hub repository, and the load guard loading an accepted file (hashed from the bytes it reads) and refusing it once changed.
 - **CI and pre-commit:** each kind of finding mapped to its SARIF rule, SARIF that validates against the 2.1.0 schema with paths relative to the repository, fingerprints that do not change between runs, accepted findings kept as suppressed, the hook failing on DANGER and passing clean files, deleted files, exceptions, and both actions checked for inputs that could reach a shell.
+- **Results cache:** a file swapped after it was checked, a change that keeps the size and modification time, the same bytes under another name, a newer modeloath, forged, copied, broken and foreign-key entries, a file that changes while it is checked, incomplete checks, and `--no-cache`. Each protection, removed in turn, makes a test fail.
 
 ## Verify a modeloath release
 
@@ -599,6 +604,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] A load guard: every model file checked right before torch, joblib, pandas or numpy loads it
 - [x] Exceptions file: accepted findings with a reason, an end date and, for DANGER, the file's hash
 - [x] SARIF for GitHub code scanning, a pre-commit hook, and a scan action that reads exceptions from the base branch
+- [x] Results cache by SHA-256: unchanged files are not checked again
 - [ ] Anchor the ledger head in a transparency log, so a removed tail is detectable without `--expect-head`
 - [ ] Freshness policy: reject manifests older than a given age, or older than the latest seen
 

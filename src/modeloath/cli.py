@@ -10,13 +10,13 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from . import __version__, exceptions
-from .ai import DANGEROUS, scan_file
+from . import __version__, exceptions, scancache
+from .ai import DANGEROUS
 from .attest import append_to_ledger, artifact_record, build_run_report, utc_now, verify_ledger
 from .errors import ModelOathError
 from .exceptions import Outcome
 from .findings import WARNING, Finding, printable
-from .hashing import generate_hmac_key, hmac_key_id, load_hmac_key, save_hmac_key, sha256_file
+from .hashing import generate_hmac_key, hmac_key_id, load_hmac_key, save_hmac_key
 from .keyless import SigstoreSigner, SigstoreTrust, obtain_identity_token
 from .manifest import (
     DEFAULT_CHUNK_SIZE,
@@ -386,7 +386,7 @@ def _scan_target(target: Path) -> tuple[list[str], dict[str, list[Finding]]]:
     if target.is_symlink():
         return [target.name], {target.name: [Finding(WARNING, "symbolic link: it may point anywhere; not followed")]}
     if not target.is_dir():
-        return [target.name], {target.name: scan_file(target, target.name)}
+        return [target.name], {target.name: scancache.scan_file(target, target.name)}
     # Scan everything, the manifest included: passing the directory itself
     # as manifest_path means no file is skipped.
     listing = list_files(target, manifest_path=target)
@@ -394,7 +394,7 @@ def _scan_target(target: Path) -> tuple[list[str], dict[str, list[Finding]]]:
     for link in listing.symlinks:
         findings[link] = [Finding(WARNING, "symbolic link or junction: it may point outside this folder; not followed")]
     for rel in listing.files:
-        findings[rel] = scan_file(target / rel, rel)
+        findings[rel] = scancache.scan_file(target / rel, rel)
     return listing.files + listing.symlinks, findings
 
 
@@ -414,7 +414,7 @@ def _scan_any(args: argparse.Namespace) -> tuple[str, list[str], dict[str, list[
             f"{len(cache.repos)} repositor{'y' if len(cache.repos) == 1 else 'ies'} in the Hugging Face cache at {cache.root}.",
             "These are files already on this machine: anything marked DANGER here may already have been loaded.",
         ]
-        args.sha256_of = lambda name: sha256_file(cache.files[name]) if name in cache.files else None
+        args.sha256_of = lambda name: scancache.file_sha256(cache.files[name]) if name in cache.files else None
         return f"Hugging Face cache {cache.root}", cache.paths, cache.findings, lines
     if not args.path:
         raise ModelOathError("give a file, a folder, hf://org/name, or --hf-cache")
@@ -447,10 +447,30 @@ def _scan_any(args: argparse.Namespace) -> tuple[str, list[str], dict[str, list[
 
     def local_sha256(name: str) -> str | None:
         file = target if not target.is_dir() else target / name
-        return sha256_file(file) if file.is_file() and not file.is_symlink() else None
+        return scancache.file_sha256(file) if file.is_file() and not file.is_symlink() else None
 
     args.sha256_of = local_sha256
     return str(target), paths, scanned, None
+
+
+def _cache_note() -> str:
+    hits = scancache.stats["hits"]
+    return (
+        f"{hits} file{'s' if hits != 1 else ''} unchanged since an earlier check by this same modeloath: "
+        "the earlier result was reused (--no-cache checks every file again)."
+    )
+
+
+def cmd_cache(args: argparse.Namespace) -> int:
+    if args.action == "clear":
+        print(f"deleted {scancache.clear()} remembered result(s) from {scancache.cache_dir()}")
+        return EXIT_OK
+    count, size = scancache.summary()
+    print(f"cache    : {scancache.cache_dir()}")
+    print(f"key      : {scancache.key_path()}")
+    print(f"results  : {count} ({size / 1024:.0f} KiB)")
+    print(f"in use   : {'yes' if scancache.enabled() else 'no (' + scancache.ENV_OFF + ' is set)'}")
+    return EXIT_OK
 
 
 def _with_exceptions(args: argparse.Namespace, label: str, scanned: dict[str, list[Finding]]) -> Outcome:
@@ -480,7 +500,10 @@ def cmd_hook(args: argparse.Namespace) -> int:
         shown = file.as_posix()
         hashable = file.is_file() and not file.is_symlink()
         outcome = exceptions.apply(
-            rules, {shown: next(iter(found.values()), [])}, "", lambda _, f=file, ok=hashable: sha256_file(f) if ok else None
+            rules,
+            {shown: next(iter(found.values()), [])},
+            "",
+            lambda _, f=file, ok=hashable: scancache.file_sha256(f) if ok else None,
         )
         merged.findings.update(outcome.findings)
         merged.accepted.update(outcome.accepted)
@@ -685,6 +708,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
         print(f"scan {printable(label)} ({len(paths)} files)")
         for line in source or []:
             print(f"  source    : {line}")
+        if scancache.stats["hits"]:
+            print(f"  cache     : {_cache_note()}")
         _print_findings(findings, args.verbose)
         for path, items in outcome.accepted.items():
             for a in items:
@@ -800,6 +825,7 @@ def cmd_check(args: argparse.Namespace) -> int:
                     "careful": careful,
                     "clean": len(clean),
                     "not_checked": unchecked,
+                    "from_cache": scancache.stats["hits"],
                     "accepted": _accepted_dict(outcome),
                     "exception_notes": outcome.notes,
                     "seal": {k: v for k, v in seal.items() if k != "authentic"},
@@ -824,6 +850,8 @@ def cmd_check(args: argparse.Namespace) -> int:
             what = "file" if len(clean) == 1 else "files"
             title = clean[0] if len(clean) == 1 else f"{len(clean)} {'other ' if danger or careful else ''}{what}"
             _print_block("OK", title, ["Nothing suspicious found."])
+        if scancache.stats["hits"]:
+            _print_block("CACHE", _cache_note(), [])
         print()
         seal_label = {"verified": "SEALED", "failed": "BROKEN"}.get(seal["status"], "SEAL" if source is None else "SOURCE")
         _print_block(seal_label, seal["lines"][0], seal["lines"][1:])
@@ -878,8 +906,16 @@ def build_parser() -> argparse.ArgumentParser:
         group.add_argument("--container-runtime", metavar="NAME", help="docker or podman (default: whichever is installed)")
         group.add_argument("--sandbox-runtime", metavar="NAME", help="extra isolation layer if installed, e.g. runsc (gVisor)")
 
+    def add_no_cache(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "--no-cache",
+            action="store_true",
+            help="check every file again instead of reusing the result for unchanged files (also: MODELOATH_NO_CACHE=1)",
+        )
+
     def add_source_args(p: argparse.ArgumentParser) -> None:
         p.add_argument("--sarif", metavar="FILE", help="also write the findings as SARIF, for GitHub code scanning")
+        add_no_cache(p)
         p.add_argument(
             "--exceptions",
             metavar="FILE",
@@ -1082,7 +1118,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--strict", action="store_true", help="also fail on warnings")
     p.add_argument("--exceptions", metavar="FILE", help="findings your team has accepted (see check --exceptions)")
     p.add_argument("--sarif", metavar="FILE", help="also write the findings as SARIF")
+    add_no_cache(p)
     p.set_defaults(func=cmd_hook)
+
+    p = sub.add_parser("cache", help="where results of earlier checks are kept, and how to delete them")
+    p.add_argument("action", nargs="?", choices=["info", "clear"], default="info")
+    p.set_defaults(func=cmd_cache)
 
     p = sub.add_parser("ledger", help="work with a ledger of signed run reports")
     ledger_sub = p.add_subparsers(dest="ledger_command", required=True)
@@ -1109,6 +1150,7 @@ def main(argv: list[str] | None = None) -> int:
     # escape terminal control characters on the way out.
     real_out, real_err = sys.stdout, sys.stderr
     sys.stdout, sys.stderr = _SafeStream(real_out), _SafeStream(real_err)
+    scancache.begin(off=getattr(args, "no_cache", False))
     try:
         return args.func(args)
     except ModelOathError as exc:

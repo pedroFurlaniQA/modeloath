@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote, urljoin, urlsplit
 
-from . import __version__
+from . import __version__, scancache
 from .errors import ModelOathError
 from .findings import DANGEROUS, WARNING, Finding
 from .hashing import sha256_file
@@ -581,7 +581,6 @@ def scan_cache(explicit: str | None = None) -> CacheScan:
     Snapshot files are links into the repository's blobs folder. A link that
     points anywhere else is reported and not followed.
     """
-    from .ai import scan_file
 
     root = cache_dir(explicit)
     result = CacheScan(root)
@@ -613,7 +612,7 @@ def scan_cache(explicit: str | None = None) -> CacheScan:
                     key = str(real)
                     result.files[shown] = real
                     if key not in seen:
-                        seen[key] = scan_file(real, rel)
+                        seen[key] = scancache.scan_file(real, rel)
                     if seen[key]:
                         result.findings[shown] = seen[key]
     return result

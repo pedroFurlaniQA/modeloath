@@ -148,6 +148,10 @@ Qué busca:
 
 > **No es un antivirus.** modeloath reconoce trucos conocidos en formatos de archivo; no detecta malware por firma ni por comportamiento. "Ningún problema conocido" no es una prueba de seguridad, y un archivo sellado solo es tan confiable como quien lo aprobó. Consulta el [modelo de amenazas](docs/THREAT_MODEL.md).
 
+### Volver a revisar es rápido
+
+modeloath recuerda lo que encontró en cada archivo, por el SHA-256 del archivo, así que una carpeta ya revisada se vuelve a revisar en segundos: a los archivos que no cambiaron solo se les calcula el hash, lo que es de 6 a más de 200 veces más rápido que revisarlos (una carpeta de 1 GB de checkpoints: 19,6 s la primera vez, 1,4 s la siguiente). Un resultado solo se reutiliza para los mismos bytes, el mismo nombre de archivo y el mismo código de modeloath: cualquier cambio en el archivo, o una actualización de modeloath, hace que se revise de nuevo. Los resultados se firman con una clave guardada fuera de la caché, así que una carpeta de caché copiada de otro lugar no puede marcar como limpio un archivo dañino. `--no-cache` (o `MODELOATH_NO_CACHE=1`) revisa todos los archivos de nuevo; `modeloath cache` muestra dónde se guardan los resultados y `modeloath cache clear` los borra.
+
 ## Revisa un modelo de Hugging Face antes de cargarlo
 
 Apunta `check` (o `scan`) a un repositorio del Hugging Face Hub. Este es un repositorio público de prueba para escáneres de modelos:
@@ -575,6 +579,7 @@ La suite (más de 500 pruebas) cubre:
 - **Guarda de carga:** una biblioteca sustituta cargada antes y después de `guard()`, rutas sin sufijo de pickle, archivos abiertos devueltos a su posición, buffers en memoria, URLs, streams que no se pueden releer, contenedores tar y zstd, `strict`, `unguarded()`, `unguard()` y `modeloath guard -- python` protegiendo un programa que nunca importa modeloath, sin dejar de ejecutar su propio `sitecustomize`.
 - **Excepciones:** cada línea mal formada rechazada con su número de línea, un archivo dentro de la carpeta comprobada rechazado, nada leído sin indicarlo, avisos y DANGER aceptados, DANGER rechazado sin el hash, un archivo modificado, una excepción vencida, una que no coincide con nada, una regla limitada a un repositorio del Hub, y la guarda cargando un archivo aceptado (con hash de los bytes que lee) y rechazándolo una vez modificado.
 - **CI y pre-commit:** cada tipo de hallazgo asociado a su regla SARIF, SARIF válido según el esquema 2.1.0 con rutas relativas al repositorio, fingerprints que no cambian entre ejecuciones, hallazgos aceptados conservados como suprimidos, el hook fallando ante DANGER y dejando pasar archivos limpios, archivos borrados, excepciones, y ambas actions revisadas contra entradas que pudieran llegar a un shell.
+- **Caché de resultados:** un archivo cambiado después de revisarlo, un cambio que conserva el tamaño y la fecha de modificación, los mismos bytes con otro nombre, una versión más nueva de modeloath, entradas falsificadas, copiadas, rotas y firmadas con otra clave, un archivo que cambia mientras se revisa, revisiones incompletas y `--no-cache`. Quitar cualquiera de las protecciones hace fallar alguna prueba.
 
 ## Verifica una versión de modeloath
 
@@ -601,6 +606,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] Guarda de carga: cada archivo de modelo revisado justo antes de que torch, joblib, pandas o numpy lo carguen
 - [x] Archivo de excepciones: hallazgos aceptados con motivo, fecha de fin y, para DANGER, el hash del archivo
 - [x] SARIF para el code scanning de GitHub, hook de pre-commit y action de scan que lee las excepciones de la rama base
+- [x] Caché de resultados por SHA-256: los archivos que no cambiaron no se vuelven a revisar
 - [ ] Anclar la cabecera del ledger en un log de transparencia, para que una cola eliminada sea detectable sin `--expect-head`
 - [ ] Política de vigencia: rechazar manifiestos más antiguos que una edad dada, o más antiguos que el último visto
 
