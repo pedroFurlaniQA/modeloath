@@ -554,6 +554,35 @@ def cmd_crosscheck(args: argparse.Namespace) -> int:
     return EXIT_INTEGRITY
 
 
+def cmd_guard(args: argparse.Namespace) -> int:
+    """Run COMMAND with the load guard on in every Python process it starts."""
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+
+    if not args.cmd:
+        raise ModelOathError("give the command to run after --, e.g. modeloath guard -- python train.py")
+    package = Path(__file__).resolve().parent
+    with tempfile.TemporaryDirectory(prefix="modeloath-guard-") as tmp:
+        # A private copy of modeloath, so the guard starts even under another
+        # Python that does not have it installed. It needs nothing outside the
+        # standard library.
+        shutil.copytree(package, Path(tmp) / "modeloath", ignore=shutil.ignore_patterns("__pycache__", "_guard_site"))
+        shutil.copy2(package / "_guard_site" / "sitecustomize.py", Path(tmp) / "sitecustomize.py")
+        env = dict(os.environ)
+        env["MODELOATH_GUARD"] = "strict" if args.strict else "1"
+        if args.pickle:
+            env["MODELOATH_GUARD_PICKLE"] = "1"
+        env["PYTHONPATH"] = os.pathsep.join(p for p in (tmp, env.get("PYTHONPATH", "")) if p)
+        what = "torch, joblib, pandas, numpy" + (" and pickle" if args.pickle else "")
+        print(f"modeloath guard: model files are checked before {what} load them", file=sys.stderr)
+        try:
+            return subprocess.call(args.cmd, env=env)
+        except FileNotFoundError as exc:
+            raise ModelOathError(f"cannot run {args.cmd[0]}: {exc}") from exc
+
+
 def cmd_sandbox_build(args: argparse.Namespace) -> int:
     from .isolate import build_torch_image
 
@@ -867,6 +896,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_watch, cmd=[])
 
     p = sub.add_parser(
+        "guard",
+        help="run a command with model files checked before torch, joblib, pandas or numpy load them",
+        description="Run COMMAND with the load guard on in every Python process it starts: torch.load, "
+        "joblib.load, pandas.read_pickle and numpy.load(allow_pickle=True) check each file first and refuse "
+        "one that would run code. In your own code, call modeloath.guard() instead. "
+        "Example: modeloath guard -- python train.py",
+        usage="modeloath guard [--strict] [--pickle] -- COMMAND ...",
+    )
+    p.add_argument("--strict", action="store_true", help="also refuse files with warnings, not only dangerous ones")
+    p.add_argument("--pickle", action="store_true", help="also guard pickle.load and pickle.loads")
+    p.set_defaults(func=cmd_guard, cmd=[])
+
+    p = sub.add_parser(
         "check",
         help="is it safe, and is it what was approved? one plain answer for any file or folder",
         description="Look inside files you did not make (downloads, models, datasets, archives, "
@@ -942,7 +984,7 @@ def main(argv: list[str] | None = None) -> int:
     # `modeloath watch DIR [options] -- COMMAND...`: everything after the first
     # "--" belongs to the command, so split it off before argparse sees it.
     command: list[str] = []
-    if argv[:1] == ["watch"] and "--" in argv:
+    if argv[:1] in (["watch"], ["guard"]) and "--" in argv:
         split = argv.index("--")
         argv, command = argv[:split], argv[split + 1 :]
     args = build_parser().parse_args(argv)

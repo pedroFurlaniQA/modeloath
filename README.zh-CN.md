@@ -33,6 +33,7 @@
   <a href="#安装">安装</a> ·
   <a href="#检查任意文件或文件夹">检查文件</a> ·
   <a href="#加载-hugging-face-模型之前先检查">Hugging Face</a> ·
+  <a href="#为每一次加载把关">加载防护</a> ·
   <a href="#将-pickle-检查点转换为-safetensors">转换</a> ·
   <a href="#基准测试">基准测试</a> ·
   <a href="#快速开始">快速开始</a> ·
@@ -190,6 +191,35 @@ modeloath check --hf-cache
 ```
 
 `--hf-cache` 会检查本地 Hugging Face 缓存（`HF_HUB_CACHE`、`HF_HOME` 或 `~/.cache/huggingface`）里已有的每个模型、数据集和 kernel，按仓库和 commit 标明：用来查明你已经加载过的东西是否危险。私有和受限仓库使用 `HF_TOKEN` 或 `hf auth login` 保存的登录；token 只发给 Hub，绝不会发给它重定向到的存储主机。
+
+## 为每一次加载把关
+
+`check` 在你想起来问的时候回答。`guard` 每次都会问：开启后，每个模型文件都会在库加载它之前被检查，会执行代码的文件不会被加载，而是抛出 `ModelOathBlocked`。
+
+```python
+import modeloath
+
+modeloath.guard()
+
+import torch
+
+torch.load("downloaded.pt", weights_only=False)
+```
+
+```
+modeloath.loadguard.ModelOathBlocked: modeloath blocked torch.load('downloaded.pt'): archive/data.pkl: imports nt.system, which can run code or touch files/network when loaded. Nothing from the file was run. If you trust this file, load it inside `with modeloath.unguarded():`.
+```
+
+它覆盖 `torch.load`、`joblib.load`、`pandas.read_pickle` 和 `numpy.load(allow_pickle=True)`，以及所有经由它们加载的代码，比如 transformers 对 PyTorch 检查点的 `from_pretrained`。在 `guard()` 之后才导入的库，会在加载时被打上补丁。路径、已打开的文件和内存缓冲区都会被检查；URL、无法读两遍的流，以及 modeloath 无法打开的容器（tar、zstd、7z）会被拒绝，而不是被信任。警告会显示出来，文件照常加载，除非设置 `strict=True`。`with modeloath.unguarded():` 用来加载你信任的文件。开启防护后，[基准测试](#基准测试)中全部 64 个基于 pickle 的攻击都被真实的库拒绝，没有任何 payload 运行，而 12 个普通文件全部正常加载。
+
+```bash
+modeloath guard -- python train.py
+modeloath guard --strict -- python -m pytest
+```
+
+要在不改代码的情况下保护一个程序，用 `modeloath guard` 运行它。它启动的每个 Python 进程都会带上防护，即使那个 Python 没有安装 modeloath；如果防护无法启动，程序就不会运行。`--pickle` 还会保护 `pickle.load` 和 `pickle.loads`。
+
+不在覆盖范围内：防护开启之前就已绑定的函数（之前执行过的 `from torch import load`）、用自己的 `Unpickler` 反序列化的代码，以及 `trust_remote_code` 导入的自定义模型代码（`modeloath check hf://...` 会先报告 `auto_map`）。用 `-I`、`-E` 或 `-S` 启动的 Python 会忽略 `PYTHONPATH`，因此 `modeloath guard` 无法覆盖它。
 
 ## 将 pickle 检查点转换为 safetensors
 
@@ -487,6 +517,7 @@ ruff check . && pytest
 - **真实容器（CI）：**无网络、不能写入 `/out` 以外的位置、非 root 且没有 capability、恶意检查点在容器内被拒绝，以及交叉核对与真实 PyTorch 一致。
 - **基准测试的发现：**基准测试暴露的每个漏洞都有对应测试：NumPy 对象数组（`.npy`、`.npz`）中的 payload、校验和被破坏的 zip 检查点，以及二进制文件中被误认为卡号的数字串。
 - **Hugging Face：**一个带重定向和字节范围的假 Hub 覆盖了固定到 commit、token 只留在 Hub、忽略范围请求的服务器、`--include`，以及无法分段读取的文件。把基准测试语料中的每个文件按范围读取，得到的结果与从磁盘读取完全相同。
+- **加载防护：**在 `guard()` 之前和之后加载的替身库、没有 pickle 后缀的路径、保持原位置的已打开文件、内存缓冲区、URL、无法重读的流、tar 和 zstd 容器、`strict`、`unguarded()`、`unguard()`，以及 `modeloath guard -- python` 保护一个从不导入 modeloath 的程序，同时照常运行它自己的 `sitecustomize`。
 
 ## 验证 modeloath 发布版本
 
@@ -510,6 +541,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] 在锁死的容器中进行隔离转换，并与真实 PyTorch 交叉核对
 - [x] 与其他模型扫描器对比的公开基准测试
 - [x] 在下载之前检查 Hugging Face 仓库，以及本地 Hugging Face 缓存
+- [x] 加载防护：torch、joblib、pandas 或 numpy 加载每个模型文件之前先检查它
 - [ ] 把账本头部锚定到透明日志中，这样无需 `--expect-head` 也能发现尾部被删除
 - [ ] 新鲜度策略：拒绝早于给定时限的清单，或早于已见过的最新清单的清单
 

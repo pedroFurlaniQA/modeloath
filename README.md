@@ -33,6 +33,7 @@
   <a href="#installation">Installation</a> ·
   <a href="#check-any-file-or-folder">Check a file</a> ·
   <a href="#check-a-hugging-face-model-before-you-load-it">Hugging Face</a> ·
+  <a href="#guard-every-load">Guard</a> ·
   <a href="#convert-pickle-checkpoints-to-safetensors">Convert</a> ·
   <a href="#benchmark">Benchmark</a> ·
   <a href="#quick-start">Quick start</a> ·
@@ -188,6 +189,35 @@ modeloath check --hf-cache
 ```
 
 `--hf-cache` checks every model, dataset and kernel already in the local Hugging Face cache (`HF_HUB_CACHE`, `HF_HOME` or `~/.cache/huggingface`), named by repository and commit: a way to find out whether something you already loaded was dangerous. Private and gated repositories use `HF_TOKEN` or the login saved by `hf auth login`; the token goes only to the Hub, never to the storage hosts it redirects to.
+
+## Guard every load
+
+`check` answers when you remember to ask. `guard` asks every time: once it is on, each model file is checked right before a library loads it, and a file that would run code raises `ModelOathBlocked` instead of loading.
+
+```python
+import modeloath
+
+modeloath.guard()
+
+import torch
+
+torch.load("downloaded.pt", weights_only=False)
+```
+
+```
+modeloath.loadguard.ModelOathBlocked: modeloath blocked torch.load('downloaded.pt'): archive/data.pkl: imports nt.system, which can run code or touch files/network when loaded. Nothing from the file was run. If you trust this file, load it inside `with modeloath.unguarded():`.
+```
+
+It covers `torch.load`, `joblib.load`, `pandas.read_pickle` and `numpy.load(allow_pickle=True)`, and everything that loads through them, such as `from_pretrained` on PyTorch checkpoints in transformers. Libraries imported after `guard()` are patched as they load. Paths, open files and in-memory buffers are checked; a URL, a stream that cannot be read twice, or a container modeloath cannot open (tar, zstd, 7z) is refused rather than trusted. Warnings are shown and the file still loads, unless `strict=True`. `with modeloath.unguarded():` loads a file you trust. With the guard on, every one of the 64 pickle-based attacks in the [benchmark](#benchmark) was refused by the real libraries and none of its payloads ran, while all 12 ordinary files loaded.
+
+```bash
+modeloath guard -- python train.py
+modeloath guard --strict -- python -m pytest
+```
+
+To protect a program without touching its code, run it under `modeloath guard`. Every Python process it starts gets the guard, even one whose Python does not have modeloath installed; if the guard cannot start, the program does not run. `--pickle` also guards `pickle.load` and `pickle.loads`.
+
+Not covered: a function bound before the guard was on (`from torch import load` executed earlier), code that unpickles through its own `Unpickler`, and custom model code that `trust_remote_code` imports (`modeloath check hf://...` reports `auto_map` first). Python started with `-I`, `-E` or `-S` ignores `PYTHONPATH`, so `modeloath guard` cannot reach it.
 
 ## Convert pickle checkpoints to safetensors
 
@@ -485,6 +515,7 @@ The suite (500+ tests) covers:
 - **The real container (CI):** no network, no writes outside `/out`, no root and no capabilities, a malicious checkpoint refused inside it, and the cross-check agreeing with real PyTorch.
 - **Benchmark findings:** every gap the benchmark exposed has a test: payloads in NumPy object arrays (`.npy`, `.npz`), a zip checkpoint with a broken checksum, and digit runs in binary files mistaken for card numbers.
 - **Hugging Face:** a fake Hub with redirects and byte ranges covers pinning to one commit, the token staying on the Hub, a server that ignores ranges, `--include` and files that cannot be read in parts. Reading every file of the benchmark corpus in ranges gives exactly the findings of reading it from disk.
+- **Load guard:** a stand-in library loaded before and after `guard()`, paths without a pickle suffix, open files left where they were, in-memory buffers, URLs, unreadable streams, tar and zstd containers, `strict`, `unguarded()`, `unguard()`, and `modeloath guard -- python` protecting a program that never imports modeloath while still running its own `sitecustomize`.
 
 ## Verify a modeloath release
 
@@ -508,6 +539,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] Isolated conversion and a cross-check against real PyTorch in a locked-down container
 - [x] Public benchmark against other model scanners
 - [x] Check Hugging Face repositories before downloading them, and the local Hugging Face cache
+- [x] A load guard: every model file checked right before torch, joblib, pandas or numpy loads it
 - [ ] Anchor the ledger head in a transparency log, so a removed tail is detectable without `--expect-head`
 - [ ] Freshness policy: reject manifests older than a given age, or older than the latest seen
 

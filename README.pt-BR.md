@@ -33,6 +33,7 @@
   <a href="#instalação">Instalação</a> ·
   <a href="#confira-qualquer-arquivo-ou-pasta">Conferir um arquivo</a> ·
   <a href="#confira-um-modelo-do-hugging-face-antes-de-carregar">Hugging Face</a> ·
+  <a href="#proteja-todo-carregamento">Guarda</a> ·
   <a href="#converta-checkpoints-pickle-para-safetensors">Converter</a> ·
   <a href="#benchmark">Benchmark</a> ·
   <a href="#início-rápido">Início rápido</a> ·
@@ -190,6 +191,35 @@ modeloath check --hf-cache
 ```
 
 `--hf-cache` verifica todos os modelos, datasets e kernels que já estão no cache local do Hugging Face (`HF_HUB_CACHE`, `HF_HOME` ou `~/.cache/huggingface`), identificados por repositório e commit: um jeito de descobrir se algo que você já carregou era perigoso. Repositórios privados e restritos usam `HF_TOKEN` ou o login salvo por `hf auth login`; o token vai só para o Hub, nunca para os servidores de armazenamento para onde ele redireciona.
+
+## Proteja todo carregamento
+
+O `check` responde quando você lembra de perguntar. O `guard` pergunta sempre: depois de ligado, cada arquivo de modelo é verificado logo antes de uma biblioteca carregá-lo, e um arquivo que executaria código levanta `ModelOathBlocked` em vez de carregar.
+
+```python
+import modeloath
+
+modeloath.guard()
+
+import torch
+
+torch.load("downloaded.pt", weights_only=False)
+```
+
+```
+modeloath.loadguard.ModelOathBlocked: modeloath blocked torch.load('downloaded.pt'): archive/data.pkl: imports nt.system, which can run code or touch files/network when loaded. Nothing from the file was run. If you trust this file, load it inside `with modeloath.unguarded():`.
+```
+
+Ele cobre `torch.load`, `joblib.load`, `pandas.read_pickle` e `numpy.load(allow_pickle=True)`, e tudo que carrega por meio deles, como o `from_pretrained` de checkpoints PyTorch no transformers. Bibliotecas importadas depois do `guard()` são protegidas assim que carregam. Caminhos, arquivos abertos e buffers em memória são verificados; uma URL, um stream que não pode ser lido duas vezes ou um contêiner que o modeloath não consegue abrir (tar, zstd, 7z) é recusado em vez de aceito. Avisos são mostrados e o arquivo ainda carrega, a não ser com `strict=True`. `with modeloath.unguarded():` carrega um arquivo em que você confia. Com o guarda ligado, todos os 64 ataques baseados em pickle do [benchmark](#benchmark) foram recusados pelas bibliotecas reais e nenhum payload rodou, enquanto os 12 arquivos comuns carregaram.
+
+```bash
+modeloath guard -- python train.py
+modeloath guard --strict -- python -m pytest
+```
+
+Para proteger um programa sem mexer no código, rode-o com `modeloath guard`. Todo processo Python que ele inicia recebe o guarda, mesmo um cujo Python não tem o modeloath instalado; se o guarda não consegue ligar, o programa não roda. `--pickle` também protege `pickle.load` e `pickle.loads`.
+
+Fora da cobertura: uma função capturada antes de o guarda ser ligado (`from torch import load` executado antes), código que desserializa com seu próprio `Unpickler` e código de modelo customizado que o `trust_remote_code` importa (o `modeloath check hf://...` aponta o `auto_map` antes). Um Python iniciado com `-I`, `-E` ou `-S` ignora o `PYTHONPATH`, então o `modeloath guard` não o alcança.
 
 ## Converta checkpoints pickle para safetensors
 
@@ -487,6 +517,7 @@ A suíte (mais de 500 testes) cobre:
 - **O container real (CI):** sem rede, sem escrita fora de `/out`, sem root e sem capabilities, um checkpoint malicioso recusado lá dentro e a verificação cruzada batendo com o PyTorch real.
 - **Achados do benchmark:** cada falha que o benchmark expôs tem um teste: payloads em arrays NumPy de objetos (`.npy`, `.npz`), um checkpoint zip com checksum quebrado e sequências de dígitos em arquivos binários confundidas com números de cartão.
 - **Hugging Face:** um Hub falso com redirecionamentos e intervalos de bytes cobre a fixação em um commit, o token que fica só no Hub, um servidor que ignora intervalos, `--include` e arquivos que não podem ser lidos em partes. Ler cada arquivo do corpus do benchmark em intervalos dá exatamente os mesmos achados que lê-lo do disco.
+- **Guarda de carregamento:** uma biblioteca substituta carregada antes e depois do `guard()`, caminhos sem sufixo de pickle, arquivos abertos devolvidos na mesma posição, buffers em memória, URLs, streams que não podem ser relidos, contêineres tar e zstd, `strict`, `unguarded()`, `unguard()` e `modeloath guard -- python` protegendo um programa que nunca importa o modeloath, sem deixar de rodar o `sitecustomize` dele.
 
 ## Verificar uma release do modeloath
 
@@ -510,6 +541,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] Conversão isolada e verificação cruzada contra o PyTorch real em um container fechado
 - [x] Benchmark público contra outros scanners de modelos
 - [x] Verificar repositórios do Hugging Face antes de baixá-los, e o cache local do Hugging Face
+- [x] Guarda de carregamento: cada arquivo de modelo verificado logo antes de torch, joblib, pandas ou numpy carregá-lo
 - [ ] Ancorar o head do ledger em um log de transparência, para que uma cauda removida seja detectável sem `--expect-head`
 - [ ] Política de atualidade: rejeitar manifestos mais antigos que uma determinada idade, ou mais antigos que o mais recente já visto
 

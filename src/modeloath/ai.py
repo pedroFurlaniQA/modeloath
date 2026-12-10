@@ -27,7 +27,10 @@ from .findings import DANGEROUS, INFO, WARNING, Finding
 from .formats import scan_formats
 from .source import open_binary, size_of
 
-__all__ = ["DANGEROUS", "INFO", "WARNING", "Finding", "classify", "safetensors_layout", "scan_file", "scan_pickle_bytes"]
+__all__ = [
+    "DANGEROUS", "INFO", "WARNING", "Finding",
+    "classify", "safetensors_layout", "scan_file", "scan_in_parts", "scan_pickle_bytes",
+]  # fmt: skip
 
 MAX_SAFETENSORS_HEADER = 100 * 1024 * 1024
 
@@ -964,6 +967,42 @@ def scan_file(path: str | Path, name: str | None = None) -> list[Finding]:
     except Exception as exc:  # noqa: BLE001 - same rule: report, never crash
         formats = [Finding(WARNING, f"could not be fully checked ({type(exc).__name__}); treat it as unverified")]
     return model + scan_content(path, label, head) + formats
+
+
+_READ_IN_PARTS = frozenset({".safetensors", ".gguf", ".npy", ".npz"})
+
+
+def scan_in_parts(source, name: str) -> list[Finding] | None:
+    """The model-file checks of scan_file, for a source read by seeking (see source.py).
+
+    source is a remote file, an open file object, or a path under another
+    name. Uses the same format code as scan_file, so the findings are the
+    same. Returns None for a file that cannot be judged without reading all
+    of it (ONNX, TFLite, Keras, unknown binaries). Not run here: the secrets
+    and personal-data search, which reads whole files.
+    """
+    from .content import check_disguise, check_name, check_zip
+    from .errors import ModelOathError
+    from .formats import check_gguf, check_opaque_archive
+
+    with open_binary(source) as fh:
+        head = fh.read(4096)
+    ext = PurePosixPath(name).suffix.lower()
+    try:
+        model = _model_format_findings(source, head)
+    except ModelOathError:
+        raise  # a network failure, say: not a property of the file
+    except Exception as exc:  # noqa: BLE001 - same rule as scan_file: report, never crash
+        model = [Finding(WARNING, f"could not be fully checked ({type(exc).__name__}); treat it as unverified")]
+    if not model and ext not in _READ_IN_PARTS:
+        return None
+    content = check_name(name) + check_disguise(name, head)
+    if head.startswith((b"PK", b"PK")):
+        content += check_zip(source)
+    formats = check_opaque_archive(name, head)
+    if ext == ".gguf" and head.startswith(b"GGUF"):
+        formats += check_gguf(source)
+    return model + content + formats
 
 
 def safetensors_layout(path: str | Path) -> list[tuple[str, int, int]] | None:

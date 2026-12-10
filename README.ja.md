@@ -33,6 +33,7 @@
   <a href="#インストール">インストール</a> ·
   <a href="#任意のファイルやフォルダーをチェックする">ファイルをチェック</a> ·
   <a href="#hugging-face-のモデルを読み込む前にチェックする">Hugging Face</a> ·
+  <a href="#すべての読み込みを守る">ロードガード</a> ·
   <a href="#pickle-チェックポイントを-safetensors-に変換する">変換</a> ·
   <a href="#ベンチマーク">ベンチマーク</a> ·
   <a href="#クイックスタート">クイックスタート</a> ·
@@ -190,6 +191,35 @@ modeloath check --hf-cache
 ```
 
 `--hf-cache` は、ローカルの Hugging Face キャッシュ（`HF_HUB_CACHE`、`HF_HOME` または `~/.cache/huggingface`）にあるすべてのモデル、データセット、カーネルを、リポジトリとコミットの名前付きでチェックします。すでに読み込んだものが危険だったかどうかを確かめる方法です。プライベートやアクセス制限付きのリポジトリには `HF_TOKEN` か `hf auth login` で保存したログインを使います。トークンは Hub にだけ送られ、リダイレクト先のストレージホストには送られません。
+
+## すべての読み込みを守る
+
+`check` は、聞くのを思い出したときに答えます。`guard` は毎回確認します。有効にすると、ライブラリがモデルファイルを読み込む直前に毎回チェックし、コードを実行するファイルは読み込まずに `ModelOathBlocked` を送出します。
+
+```python
+import modeloath
+
+modeloath.guard()
+
+import torch
+
+torch.load("downloaded.pt", weights_only=False)
+```
+
+```
+modeloath.loadguard.ModelOathBlocked: modeloath blocked torch.load('downloaded.pt'): archive/data.pkl: imports nt.system, which can run code or touch files/network when loaded. Nothing from the file was run. If you trust this file, load it inside `with modeloath.unguarded():`.
+```
+
+対象は `torch.load`、`joblib.load`、`pandas.read_pickle`、`numpy.load(allow_pickle=True)` と、それらを通して読み込むすべての処理で、transformers で PyTorch チェックポイントを読む `from_pretrained` も含まれます。`guard()` の後にインポートされたライブラリも、読み込まれた時点で保護されます。パス、開いたファイル、メモリ上のバッファをチェックします。URL、二度読めないストリーム、modeloath が開けないコンテナ（tar、zstd、7z）は信用せずに拒否します。警告は表示されますが、`strict=True` でない限りファイルは読み込まれます。信頼できるファイルは `with modeloath.unguarded():` の中で読み込みます。ガードを有効にした状態で、[ベンチマーク](#ベンチマーク)の pickle ベースの攻撃 64 件はすべて実際のライブラリで拒否され、payload は 1 つも実行されませんでした。通常のファイル 12 件はすべて読み込めました。
+
+```bash
+modeloath guard -- python train.py
+modeloath guard --strict -- python -m pytest
+```
+
+コードに手を入れずにプログラムを守るには、`modeloath guard` の下で実行します。そこから起動されるすべての Python プロセスにガードがかかり、modeloath がインストールされていない Python でも同じです。ガードを開始できなければ、プログラムは実行されません。`--pickle` を付けると `pickle.load` と `pickle.loads` も守ります。
+
+対象外：ガードを有効にする前に束縛された関数（先に実行された `from torch import load`）、独自の `Unpickler` で復元するコード、`trust_remote_code` がインポートするカスタムモデルのコード（`modeloath check hf://...` が事前に `auto_map` を報告します）。`-I`、`-E`、`-S` 付きで起動した Python は `PYTHONPATH` を無視するため、`modeloath guard` は届きません。
 
 ## pickle チェックポイントを safetensors に変換する
 
@@ -487,6 +517,7 @@ ruff check . && pytest
 - **実際のコンテナ（CI）：**ネットワークなし、`/out` 以外への書き込み不可、root も capability もなし、コンテナ内での悪意のあるチェックポイントの拒否、そして本物の PyTorch と一致するクロスチェック。
 - **ベンチマークで見つかった問題：**ベンチマークが明らかにした穴にはすべてテストがあります。NumPy のオブジェクト配列（`.npy`、`.npz`）内の payload、チェックサムが壊された zip チェックポイント、バイナリファイル内の数字列をカード番号と誤認したケースです。
 - **Hugging Face：**リダイレクトとバイト範囲に対応した偽の Hub で、コミットへの固定、Hub から外に出ないトークン、範囲指定を無視するサーバー、`--include`、部分的に読めないファイルをテストします。ベンチマークのコーパスのすべてのファイルを範囲指定で読んだ結果は、ディスクから読んだ結果と完全に一致します。
+- **ロードガード：**`guard()` の前後に読み込まれる代役ライブラリ、pickle の拡張子がないパス、元の位置に戻される開いたファイル、メモリ上のバッファ、URL、読み直せないストリーム、tar と zstd のコンテナ、`strict`、`unguarded()`、`unguard()`、そして modeloath を一度もインポートしないプログラムを守りつつ、そのプログラム自身の `sitecustomize` も実行する `modeloath guard -- python` をテストします。
 
 ## modeloath リリースを検証する
 
@@ -510,6 +541,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] 閉じたコンテナでの隔離変換と、本物の PyTorch とのクロスチェック
 - [x] 他のモデルスキャナーとの公開ベンチマーク
 - [x] ダウンロード前の Hugging Face リポジトリと、ローカルの Hugging Face キャッシュのチェック
+- [x] ロードガード：torch、joblib、pandas、numpy がモデルファイルを読み込む直前に毎回チェック
 - [ ] 台帳の先頭を透明性ログにアンカーし、`--expect-head` なしでも削除された末尾を検出できるようにする
 - [ ] 鮮度ポリシー：指定した期間より古いマニフェスト、または確認済みの最新より古いマニフェストを拒否する
 

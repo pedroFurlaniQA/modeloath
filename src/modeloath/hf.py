@@ -355,41 +355,6 @@ def _download(http: _Http, url: str, dest: Path, expected: int) -> None:
             out.write(chunk)
 
 
-_READ_IN_PARTS = frozenset({".safetensors", ".gguf", ".npy", ".npz"})
-
-
-def _remote_findings(remote: RemoteFile, name: str) -> list[Finding] | None:
-    """The checks scan_file runs, for a large file read in ranges.
-
-    Uses the same format code as a local scan, so the findings are the same.
-    Returns None for a file that cannot be judged without reading all of it
-    (ONNX, TFLite, Keras, unknown binaries): the caller lists it as not checked.
-    Not run here: the secrets and personal-data search, which reads whole files.
-    """
-    from .ai import _model_format_findings
-    from .content import check_disguise, check_name, check_zip
-    from .formats import check_gguf, check_opaque_archive
-
-    with remote.open_binary() as fh:
-        head = fh.read(4096)
-    ext = remote.suffix.lower()
-    try:
-        model = _model_format_findings(remote, head)
-    except HubError:
-        raise
-    except Exception as exc:  # noqa: BLE001 - same rule as scan_file: report, never crash
-        model = [Finding(WARNING, f"could not be fully checked ({type(exc).__name__}); treat it as unverified")]
-    if not model and ext not in _READ_IN_PARTS:
-        return None
-    content = check_name(name) + check_disguise(name, head)
-    if head.startswith((b"PK", b"PK")):
-        content += check_zip(remote)
-    formats = check_opaque_archive(name, head)
-    if ext == ".gguf" and head.startswith(b"GGUF"):
-        formats += check_gguf(remote)
-    return model + content + formats
-
-
 def _included(name: str, patterns: Sequence[str]) -> bool:
     base = name.rsplit("/", 1)[-1]
     return any(fnmatch.fnmatchcase(name, p) or fnmatch.fnmatchcase(base, p) for p in patterns)
@@ -441,7 +406,7 @@ def scan_repo(target: str, max_download: int = DEFAULT_MAX_DOWNLOAD, include: Se
 def _check_one(
     http: _Http, url: str, name: str, size: int | None, max_download: int, tmp: Path, result: RepoScan
 ) -> list[Finding] | None:
-    from .ai import scan_file
+    from .ai import scan_file, scan_in_parts
 
     try:
         if size is not None and size <= max_download:
@@ -456,7 +421,7 @@ def _check_one(
             return found
         if size:
             remote = RemoteFile(http, url, name, size)
-            found = _remote_findings(remote, name)
+            found = scan_in_parts(remote, name)
             result.remote_bytes_read += remote.bytes_read
             if found is not None:
                 return found

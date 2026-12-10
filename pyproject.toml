@@ -57,7 +57,7 @@ modeloath = "modeloath.pytest_plugin"
 where = ["src"]
 
 [tool.setuptools.package-data]
-modeloath = ["py.typed"]
+modeloath = ["py.typed", "_guard_site/*.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
