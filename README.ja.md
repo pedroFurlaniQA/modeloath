@@ -35,6 +35,7 @@
   <a href="#hugging-face-のモデルを読み込む前にチェックする">Hugging Face</a> ·
   <a href="#すべての読み込みを守る">ロードガード</a> ·
   <a href="#検出結果を意図して受け入れる">例外</a> ·
+  <a href="#すべてのコミットとプルリクエストをチェックする">CI</a> ·
   <a href="#pickle-チェックポイントを-safetensors-に変換する">変換</a> ·
   <a href="#ベンチマーク">ベンチマーク</a> ·
   <a href="#クイックスタート">クイックスタート</a> ·
@@ -238,6 +239,42 @@ modeloath guard --exceptions accepted.txt -- python app.py
 ```
 
 各行には、ファイル（パターン。`hf://org/name/...` で 1 つのリポジトリに限定）、検出結果の文の一部、1 年以内の終了日、理由を書きます。DANGER の検出結果を受け入れるには、ファイルの sha256 も必要です。ファイルが変わると例外は適用されません。このファイルは `--exceptions` か `MODELOATH_EXCEPTIONS` で指定したときだけ読み込まれ、チェック対象のファイルからは決して読み込まれないため、ダウンロードしたものが自分自身を許可することはできません。項目が欠けた行があると実行は止まります。受け入れた検出結果も ACCEPTED の下に理由付きで表示され、期限切れの例外、変更されたファイル、何にも一致しない例外も報告されます。`check`、`scan`、`modeloath.guard(exceptions=...)`、`modeloath guard` はすべて同じファイルを読みます。ガード有効時は、受け入れたファイルは読み込まれ、受け入れたことが警告として表示されます。
+
+## すべてのコミットとプルリクエストをチェックする
+
+ファイルがプロジェクトに入る場所で modeloath を実行します。コミットの前ごと、そして push とプルリクエストのたびに実行し、結果は GitHub のコードスキャンに表示されます。
+
+```yaml
+# .pre-commit-config.yaml
+repos:
+  - repo: https://github.com/pedroFurlaniQA/modeloath
+    rev: v0.7.0
+    hooks:
+      - id: modeloath
+        args: [--exceptions, .modeloath/accepted.txt]
+```
+
+`modeloath` フックはモデルとデータのファイル（`.pt`、`.safetensors`、`.gguf`、`.pkl`、`.npy`、`.onnx` など）をチェックし、DANGER があればコミットを止めます。`modeloath-all` はすべてのファイルをチェックするので、`.txt` に名前を変えた pickle も見つけます。`--strict` を付けると警告でも止めます。pre-commit の外では `modeloath hook ファイル...` が同じことをします。
+
+```yaml
+# .github/workflows/modeloath.yml
+name: modeloath
+on: [push, pull_request]
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pedroFurlaniQA/modeloath/scan@v0.7.0
+        with:
+          path: models
+          exceptions: .modeloath/accepted.txt
+```
+
+scan action は `modeloath check` を実行し、SARIF レポートを書き出してコードスキャンに送るので、検出結果がプルリクエストと Security タブに表示されます。DANGER でジョブを失敗させるのはアップロードの後なので、検出結果は表示されたままです。プルリクエストでは、例外ファイルはベースブランチから読み込みます。モデルと、それを受け入れる行を一緒に追加するプルリクエストには例外が適用されません。`modeloath scan` と `check` は `--sarif ファイル` でほかのどのシステム向けにも SARIF を書き出せます。受け入れた検出結果もその中に残り、理由付きで抑制済みとして記録されます。
 
 ## pickle チェックポイントを safetensors に変換する
 
@@ -537,6 +574,7 @@ ruff check . && pytest
 - **Hugging Face：**リダイレクトとバイト範囲に対応した偽の Hub で、コミットへの固定、Hub から外に出ないトークン、範囲指定を無視するサーバー、`--include`、部分的に読めないファイルをテストします。ベンチマークのコーパスのすべてのファイルを範囲指定で読んだ結果は、ディスクから読んだ結果と完全に一致します。
 - **ロードガード：**`guard()` の前後に読み込まれる代役ライブラリ、pickle の拡張子がないパス、元の位置に戻される開いたファイル、メモリ上のバッファ、URL、読み直せないストリーム、tar と zstd のコンテナ、`strict`、`unguarded()`、`unguard()`、そして modeloath を一度もインポートしないプログラムを守りつつ、そのプログラム自身の `sitecustomize` も実行する `modeloath guard -- python` をテストします。
 - **例外：** 不正な行はすべて行番号付きで拒否、チェック対象フォルダ内の例外ファイルは拒否、指定がなければ何も読まない、警告と DANGER の受け入れ、ハッシュなしの DANGER は拒否、変更されたファイル、期限切れの例外、何にも一致しない例外、Hub の 1 リポジトリに限定したルール、そして受け入れたファイルを（読み込むバイトからハッシュを計算して）ロードし、変更後は拒否するロードガードをテストします。
+- **CI と pre-commit：** 検出結果の種類ごとの SARIF ルールへの対応、リポジトリからの相対パスで 2.1.0 スキーマに適合する SARIF、実行ごとに変わらないフィンガープリント、抑制済みとして残る受け入れた検出結果、DANGER で失敗しクリーンなファイルは通すフック、削除されたファイル、例外、そしてシェルに届きうる入力がないか両方の action を確認するテストです。
 
 ## modeloath リリースを検証する
 
@@ -562,6 +600,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] ダウンロード前の Hugging Face リポジトリと、ローカルの Hugging Face キャッシュのチェック
 - [x] ロードガード：torch、joblib、pandas、numpy がモデルファイルを読み込む直前に毎回チェック
 - [x] 例外ファイル：理由と終了日、DANGER の場合はファイルのハッシュ付きで検出結果を受け入れる
+- [x] GitHub コードスキャン向け SARIF、pre-commit フック、例外をベースブランチから読む scan action
 - [ ] 台帳の先頭を透明性ログにアンカーし、`--expect-head` なしでも削除された末尾を検出できるようにする
 - [ ] 鮮度ポリシー：指定した期間より古いマニフェスト、または確認済みの最新より古いマニフェストを拒否する
 

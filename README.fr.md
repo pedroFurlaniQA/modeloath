@@ -35,6 +35,7 @@
   <a href="#vérifier-un-modèle-hugging-face-avant-de-le-charger">Hugging Face</a> ·
   <a href="#protéger-chaque-chargement">Garde</a> ·
   <a href="#accepter-un-résultat-en-connaissance-de-cause">Exceptions</a> ·
+  <a href="#vérifier-chaque-commit-et-pull-request">CI</a> ·
   <a href="#convertir-des-checkpoints-pickle-en-safetensors">Convertir</a> ·
   <a href="#benchmark">Benchmark</a> ·
   <a href="#démarrage-rapide">Démarrage rapide</a> ·
@@ -238,6 +239,42 @@ modeloath guard --exceptions accepted.txt -- python app.py
 ```
 
 Chaque ligne indique le fichier (un motif ; `hf://org/nom/...` le limite à un dépôt), une partie du texte du résultat, une date de fin à un an au plus et la raison. Accepter un résultat DANGER exige aussi le sha256 du fichier : si le fichier change, l'exception ne s'applique plus. Le fichier n'est lu que si `--exceptions` ou `MODELOATH_EXCEPTIONS` le désigne, jamais depuis les fichiers vérifiés : un téléchargement ne peut pas s'absoudre lui-même. Une ligne incomplète arrête l'exécution. Les résultats acceptés restent affichés, sous ACCEPTED, avec leur raison ; les exceptions expirées, les fichiers modifiés et les exceptions qui ne correspondent à rien sont aussi signalés. `check`, `scan`, `modeloath.guard(exceptions=...)` et `modeloath guard` lisent le même fichier ; avec la garde, un fichier accepté se charge et l'acceptation apparaît comme avertissement.
+
+## Vérifier chaque commit et pull request
+
+Lancez modeloath là où les fichiers entrent dans le projet : avant chaque commit, et à chaque push et pull request, avec les résultats dans le code scanning de GitHub.
+
+```yaml
+# .pre-commit-config.yaml
+repos:
+  - repo: https://github.com/pedroFurlaniQA/modeloath
+    rev: v0.7.0
+    hooks:
+      - id: modeloath
+        args: [--exceptions, .modeloath/accepted.txt]
+```
+
+Le hook `modeloath` vérifie les fichiers de modèle et de données (`.pt`, `.safetensors`, `.gguf`, `.pkl`, `.npy`, `.onnx` et d'autres) et bloque le commit en cas de DANGER ; `modeloath-all` vérifie tous les fichiers, ce qui attrape aussi un pickle renommé en `.txt`. Ajoutez `--strict` pour bloquer aussi sur les avertissements. Hors de pre-commit, `modeloath hook FICHIER...` fait la même chose.
+
+```yaml
+# .github/workflows/modeloath.yml
+name: modeloath
+on: [push, pull_request]
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pedroFurlaniQA/modeloath/scan@v0.7.0
+        with:
+          path: models
+          exceptions: .modeloath/accepted.txt
+```
+
+L'action de scan lance `modeloath check`, écrit un rapport SARIF et l'envoie au code scanning, pour que les résultats apparaissent dans la pull request et l'onglet Security. Elle ne fait échouer le job pour un DANGER qu'après l'envoi, pour que le résultat reste visible. Sur une pull request, le fichier d'exceptions est lu depuis la branche de base : une pull request qui ajoute un modèle avec une ligne qui l'accepte n'obtient aucune exception. `modeloath scan` et `check` écrivent du SARIF pour tout autre système avec `--sarif FICHIER` ; les résultats acceptés y restent, marqués comme supprimés avec leur raison.
 
 ## Convertir des checkpoints pickle en safetensors
 
@@ -537,6 +574,7 @@ La suite (plus de 500 tests) couvre :
 - **Hugging Face :** un faux Hub avec redirections et plages d'octets couvre le figeage sur un commit, le token qui reste sur le Hub, un serveur qui ignore les plages, `--include` et les fichiers illisibles par morceaux. Lire chaque fichier du corpus du benchmark par plages donne exactement les mêmes résultats que le lire sur le disque.
 - **Garde de chargement :** une bibliothèque de substitution chargée avant et après `guard()`, des chemins sans suffixe pickle, des fichiers ouverts remis à leur position, des buffers en mémoire, des URL, des flux impossibles à relire, des conteneurs tar et zstd, `strict`, `unguarded()`, `unguard()`, et `modeloath guard -- python` protégeant un programme qui n'importe jamais modeloath tout en exécutant son propre `sitecustomize`.
 - **Exceptions :** chaque ligne mal formée refusée avec son numéro, un fichier situé dans le dossier vérifié refusé, rien de lu sans être désigné, avertissements et DANGER acceptés, DANGER refusé sans le hash, un fichier modifié, une exception expirée, une qui ne correspond à rien, une règle limitée à un dépôt du Hub, et la garde qui charge un fichier accepté (haché à partir des octets lus) puis le refuse une fois modifié.
+- **CI et pre-commit :** chaque type de résultat associé à sa règle SARIF, un SARIF valide selon le schéma 2.1.0 avec des chemins relatifs au dépôt, des empreintes stables d'une exécution à l'autre, les résultats acceptés gardés comme supprimés, le hook qui échoue sur un DANGER et laisse passer les fichiers propres, les fichiers supprimés, les exceptions, et les deux actions vérifiées contre des entrées qui pourraient atteindre un shell.
 
 ## Vérifier une release de modeloath
 
@@ -562,6 +600,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] Vérifier les dépôts Hugging Face avant de les télécharger, ainsi que le cache local de Hugging Face
 - [x] Une garde de chargement : chaque fichier de modèle vérifié juste avant que torch, joblib, pandas ou numpy le charge
 - [x] Fichier d'exceptions : résultats acceptés avec une raison, une date de fin et, pour DANGER, le hash du fichier
+- [x] SARIF pour le code scanning de GitHub, un hook pre-commit et une action de scan qui lit les exceptions sur la branche de base
 - [ ] Ancrer la tête du journal dans un journal de transparence, afin qu'une queue supprimée soit détectable sans `--expect-head`
 - [ ] Politique de fraîcheur : rejeter les manifestes plus anciens qu'un âge donné, ou plus anciens que le dernier manifeste vu
 

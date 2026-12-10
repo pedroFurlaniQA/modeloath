@@ -35,6 +35,7 @@
   <a href="#check-a-hugging-face-model-before-you-load-it">Hugging Face</a> ·
   <a href="#guard-every-load">Guard</a> ·
   <a href="#accept-a-finding-on-purpose">Exceptions</a> ·
+  <a href="#check-every-commit-and-pull-request">CI</a> ·
   <a href="#convert-pickle-checkpoints-to-safetensors">Convert</a> ·
   <a href="#benchmark">Benchmark</a> ·
   <a href="#quick-start">Quick start</a> ·
@@ -236,6 +237,42 @@ modeloath guard --exceptions accepted.txt -- python app.py
 ```
 
 Each line names the file (a pattern; `hf://org/name/...` limits it to one repository), part of the finding's text, an end date at most a year away, and why. Accepting a DANGER finding also needs the file's sha256: if the file changes, the exception no longer applies. The file is only read when `--exceptions` or `MODELOATH_EXCEPTIONS` names it, never from the files being checked, so a download cannot pardon itself. A line missing any part stops the run. Accepted findings are still printed, under ACCEPTED, with their reason; expired exceptions, changed files and exceptions that match nothing are reported too. `check`, `scan`, `modeloath.guard(exceptions=...)` and `modeloath guard` all read the same file; with the guard, an accepted file loads and the acceptance is shown as a warning.
+
+## Check every commit and pull request
+
+Run modeloath where files enter the project: before each commit, and on every push and pull request, with the results in GitHub code scanning.
+
+```yaml
+# .pre-commit-config.yaml
+repos:
+  - repo: https://github.com/pedroFurlaniQA/modeloath
+    rev: v0.7.0
+    hooks:
+      - id: modeloath
+        args: [--exceptions, .modeloath/accepted.txt]
+```
+
+The `modeloath` hook checks model and data files (`.pt`, `.safetensors`, `.gguf`, `.pkl`, `.npy`, `.onnx` and more) and stops the commit on DANGER; `modeloath-all` checks every file, which also catches a pickle renamed to `.txt`. Add `--strict` to stop on warnings too. Outside pre-commit, `modeloath hook FILE...` does the same.
+
+```yaml
+# .github/workflows/modeloath.yml
+name: modeloath
+on: [push, pull_request]
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pedroFurlaniQA/modeloath/scan@v0.7.0
+        with:
+          path: models
+          exceptions: .modeloath/accepted.txt
+```
+
+The scan action runs `modeloath check`, writes a SARIF report and sends it to code scanning, so findings appear in the pull request and the Security tab. It fails the job on DANGER only after the upload, so the finding is still shown. On a pull request the exceptions file is read from the base branch: a pull request that adds a model together with a line accepting it gets no exception. `modeloath scan` and `check` write SARIF for any other system with `--sarif FILE`; accepted findings stay in it, marked as suppressed with their reason.
 
 ## Convert pickle checkpoints to safetensors
 
@@ -535,6 +572,7 @@ The suite (500+ tests) covers:
 - **Hugging Face:** a fake Hub with redirects and byte ranges covers pinning to one commit, the token staying on the Hub, a server that ignores ranges, `--include` and files that cannot be read in parts. Reading every file of the benchmark corpus in ranges gives exactly the findings of reading it from disk.
 - **Load guard:** a stand-in library loaded before and after `guard()`, paths without a pickle suffix, open files left where they were, in-memory buffers, URLs, unreadable streams, tar and zstd containers, `strict`, `unguarded()`, `unguard()`, and `modeloath guard -- python` protecting a program that never imports modeloath while still running its own `sitecustomize`.
 - **Exceptions:** every malformed line refused with its line number, a file inside the checked folder refused, nothing read unless named, warnings and DANGER accepted, DANGER refused without the hash, a changed file, an expired exception, one that matches nothing, a rule scoped to one Hub repository, and the load guard loading an accepted file (hashed from the bytes it reads) and refusing it once changed.
+- **CI and pre-commit:** each kind of finding mapped to its SARIF rule, SARIF that validates against the 2.1.0 schema with paths relative to the repository, fingerprints that do not change between runs, accepted findings kept as suppressed, the hook failing on DANGER and passing clean files, deleted files, exceptions, and both actions checked for inputs that could reach a shell.
 
 ## Verify a modeloath release
 
@@ -560,6 +598,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] Check Hugging Face repositories before downloading them, and the local Hugging Face cache
 - [x] A load guard: every model file checked right before torch, joblib, pandas or numpy loads it
 - [x] Exceptions file: accepted findings with a reason, an end date and, for DANGER, the file's hash
+- [x] SARIF for GitHub code scanning, a pre-commit hook, and a scan action that reads exceptions from the base branch
 - [ ] Anchor the ledger head in a transparency log, so a removed tail is detectable without `--expect-head`
 - [ ] Freshness policy: reject manifests older than a given age, or older than the latest seen
 

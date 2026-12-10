@@ -35,6 +35,7 @@
   <a href="#hugging-face-모델을-로드하기-전에-검사하기">Hugging Face</a> ·
   <a href="#모든-로드를-지키기">로드 가드</a> ·
   <a href="#탐지-결과를-의도적으로-수용하기">예외</a> ·
+  <a href="#모든-커밋과-풀-리퀘스트-검사하기">CI</a> ·
   <a href="#pickle-체크포인트를-safetensors로-변환하기">변환</a> ·
   <a href="#벤치마크">벤치마크</a> ·
   <a href="#빠른-시작">빠른 시작</a> ·
@@ -238,6 +239,42 @@ modeloath guard --exceptions accepted.txt -- python app.py
 ```
 
 각 줄에는 파일(패턴, `hf://org/name/...`이면 한 저장소로 제한), 탐지 결과 문구의 일부, 최대 1년 이내의 종료일, 이유를 적습니다. DANGER 탐지 결과를 수용하려면 파일의 sha256도 필요합니다. 파일이 바뀌면 예외는 더 이상 적용되지 않습니다. 이 파일은 `--exceptions`나 `MODELOATH_EXCEPTIONS`로 지정할 때만 읽고, 검사 대상 파일 안에서는 절대 읽지 않으므로 다운로드한 파일이 스스로를 면제할 수 없습니다. 항목이 빠진 줄이 있으면 실행이 멈춥니다. 수용된 탐지 결과도 ACCEPTED 아래에 이유와 함께 표시되며, 만료된 예외, 바뀐 파일, 아무것과도 일치하지 않는 예외도 보고됩니다. `check`, `scan`, `modeloath.guard(exceptions=...)`, `modeloath guard`는 모두 같은 파일을 읽습니다. 가드가 켜져 있으면 수용된 파일은 로드되고, 수용했다는 사실이 경고로 표시됩니다.
+
+## 모든 커밋과 풀 리퀘스트 검사하기
+
+파일이 프로젝트에 들어오는 곳에서 modeloath를 실행하세요. 커밋하기 전마다, 그리고 push와 풀 리퀘스트마다 실행하고 결과는 GitHub 코드 스캐닝에 표시됩니다.
+
+```yaml
+# .pre-commit-config.yaml
+repos:
+  - repo: https://github.com/pedroFurlaniQA/modeloath
+    rev: v0.7.0
+    hooks:
+      - id: modeloath
+        args: [--exceptions, .modeloath/accepted.txt]
+```
+
+`modeloath` 훅은 모델과 데이터 파일(`.pt`, `.safetensors`, `.gguf`, `.pkl`, `.npy`, `.onnx` 등)을 검사하고 DANGER가 있으면 커밋을 막습니다. `modeloath-all`은 모든 파일을 검사하므로 `.txt`로 이름을 바꾼 pickle도 잡아냅니다. `--strict`를 추가하면 경고에서도 막습니다. pre-commit 밖에서는 `modeloath hook 파일...`이 같은 일을 합니다.
+
+```yaml
+# .github/workflows/modeloath.yml
+name: modeloath
+on: [push, pull_request]
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pedroFurlaniQA/modeloath/scan@v0.7.0
+        with:
+          path: models
+          exceptions: .modeloath/accepted.txt
+```
+
+scan action은 `modeloath check`를 실행하고 SARIF 보고서를 써서 코드 스캐닝으로 보내므로, 탐지 결과가 풀 리퀘스트와 Security 탭에 나타납니다. DANGER로 작업을 실패시키는 것은 업로드한 뒤이므로 탐지 결과는 계속 보입니다. 풀 리퀘스트에서는 예외 파일을 기본 브랜치에서 읽습니다. 모델과 그것을 수용하는 줄을 함께 추가하는 풀 리퀘스트에는 예외가 적용되지 않습니다. `modeloath scan`과 `check`는 `--sarif 파일`로 다른 어떤 시스템용으로도 SARIF를 씁니다. 수용된 탐지 결과도 그 안에 남아 이유와 함께 억제됨으로 표시됩니다.
 
 ## pickle 체크포인트를 safetensors로 변환하기
 
@@ -537,6 +574,7 @@ ruff check . && pytest
 - **Hugging Face:** 리디렉션과 바이트 범위를 지원하는 가짜 Hub로 커밋 고정, Hub에만 머무는 토큰, 범위 요청을 무시하는 서버, `--include`, 부분적으로 읽을 수 없는 파일을 테스트합니다. 벤치마크 코퍼스의 모든 파일을 범위로 읽은 결과는 디스크에서 읽은 결과와 정확히 같습니다.
 - **로드 가드:** `guard()` 전후에 로드되는 대역 라이브러리, pickle 확장자가 없는 경로, 원래 위치로 돌려놓는 열린 파일, 메모리 버퍼, URL, 다시 읽을 수 없는 스트림, tar와 zstd 컨테이너, `strict`, `unguarded()`, `unguard()`, 그리고 modeloath를 한 번도 임포트하지 않는 프로그램을 보호하면서 그 프로그램의 `sitecustomize`도 실행하는 `modeloath guard -- python`을 테스트합니다.
 - **예외:** 잘못된 줄은 모두 줄 번호와 함께 거부, 검사 대상 폴더 안의 예외 파일 거부, 지정하지 않으면 아무것도 읽지 않음, 경고와 DANGER 수용, 해시 없는 DANGER 거부, 바뀐 파일, 만료된 예외, 아무것과도 일치하지 않는 예외, Hub 저장소 하나로 제한한 규칙, 그리고 수용된 파일을 (읽는 바이트로 해시를 계산해) 로드하고 바뀐 뒤에는 거부하는 로드 가드를 테스트합니다.
+- **CI와 pre-commit:** 탐지 결과 종류별 SARIF 규칙 대응, 저장소 기준 상대 경로로 2.1.0 스키마를 통과하는 SARIF, 실행마다 바뀌지 않는 지문, 억제됨으로 남는 수용된 탐지 결과, DANGER에서 실패하고 깨끗한 파일은 통과시키는 훅, 삭제된 파일, 예외, 그리고 셸에 닿을 수 있는 입력이 없는지 두 action 모두를 검사합니다.
 
 ## modeloath 릴리스 검증
 
@@ -562,6 +600,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] 내려받기 전에 Hugging Face 저장소 검사, 그리고 로컬 Hugging Face 캐시 검사
 - [x] 로드 가드: torch, joblib, pandas, numpy가 모델 파일을 로드하기 직전에 매번 검사
 - [x] 예외 파일: 이유, 종료일, DANGER의 경우 파일 해시와 함께 탐지 결과 수용
+- [x] GitHub 코드 스캐닝용 SARIF, pre-commit 훅, 예외를 기본 브랜치에서 읽는 scan action
 - [ ] 원장 헤드를 투명성 로그에 고정하여 `--expect-head` 없이도 제거된 끝부분을 탐지
 - [ ] 최신성 정책: 일정 기간보다 오래된 매니페스트, 또는 확인된 최신 매니페스트보다 오래된 매니페스트를 거부
 

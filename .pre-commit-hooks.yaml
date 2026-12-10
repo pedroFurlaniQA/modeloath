@@ -1,0 +1,17 @@
+# pre-commit hooks: https://pre-commit.com
+# Both fail the commit on DANGER; add args: [--strict] to fail on warnings too,
+# and args: [--exceptions, path/to/accepted.txt] for findings your team accepted.
+
+- id: modeloath
+  name: modeloath (model and data files)
+  description: Check model, checkpoint and data files for code that runs on load, before they are committed.
+  entry: modeloath hook
+  language: python
+  files: (?i)\.(pt|pth|bin|ckpt|pkl|pickle|joblib|dill|safetensors|gguf|ggml|npy|npz|h5|hdf5|keras|onnx|pb|tflite|msgpack|zip|tar|tgz|gz|bz2|xz|7z|mar|nemo)$
+
+- id: modeloath-all
+  name: modeloath (every file)
+  description: Check every committed file, which also catches programs and pickles disguised under other names.
+  entry: modeloath hook
+  language: python
+  types: [file]

@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- SARIF output for GitHub code scanning and other tools: `--sarif FILE` on `check`, `scan` and `hook`. Each kind of finding has its own rule, results carry stable fingerprints and paths relative to the repository, and accepted findings stay in the report as suppressed, with their reason. Validated against the SARIF 2.1.0 schema.
+- pre-commit hooks: `modeloath` (model and data files) and `modeloath-all` (every file, which also catches renamed pickles). Both run the new `modeloath hook FILE...`, which fails on DANGER (`--strict`: on warnings too) and reads `--exceptions`.
+- A scan action, `pedroFurlaniQA/modeloath/scan`: runs `check`, writes SARIF, uploads it to code scanning and writes a job summary, failing the job only after the upload so findings still show in the pull request. On pull requests the exceptions file is read from the base branch, so a pull request cannot accept its own findings.
 - Exceptions file (`--exceptions FILE` on `check` and `scan`, `modeloath guard --exceptions FILE`, `modeloath.guard(exceptions=...)`, or `MODELOATH_EXCEPTIONS`): findings your team has looked at and accepted, one per line with the file, part of the finding's text, an end date at most a year away and the reason. Accepting a DANGER finding also needs the file's sha256, so a changed file is no longer accepted. The file is never read unless named and never from the files being checked; a malformed line stops the run. Accepted findings are still shown (ACCEPTED, and `accepted` in JSON), along with expired exceptions, changed files and exceptions that match nothing (`exception_notes`).
 - `hf://` checks remember each file's sha256 (from the Hub's LFS listing, or hashed on download), and `--hf-cache` the blob behind each file, so exceptions can be pinned to them.
 

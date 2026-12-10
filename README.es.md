@@ -35,6 +35,7 @@
   <a href="#revisa-un-modelo-de-hugging-face-antes-de-cargarlo">Hugging Face</a> ·
   <a href="#protege-cada-carga">Guarda</a> ·
   <a href="#acepta-un-hallazgo-a-propósito">Excepciones</a> ·
+  <a href="#revisa-cada-commit-y-pull-request">CI</a> ·
   <a href="#convierte-checkpoints-pickle-a-safetensors">Convertir</a> ·
   <a href="#benchmark">Benchmark</a> ·
   <a href="#inicio-rápido">Inicio rápido</a> ·
@@ -238,6 +239,42 @@ modeloath guard --exceptions accepted.txt -- python app.py
 ```
 
 Cada línea indica el archivo (un patrón; `hf://org/nombre/...` lo limita a un repositorio), parte del texto del hallazgo, una fecha de fin como máximo a un año y el motivo. Aceptar un hallazgo DANGER también exige el sha256 del archivo: si el archivo cambia, la excepción deja de valer. El archivo solo se lee cuando `--exceptions` o `MODELOATH_EXCEPTIONS` lo indican, nunca desde los archivos que se comprueban, así que una descarga no puede perdonarse a sí misma. Una línea incompleta detiene la ejecución. Los hallazgos aceptados se siguen mostrando, en ACCEPTED, con su motivo; también se informan las excepciones vencidas, los archivos modificados y las excepciones que no coinciden con nada. `check`, `scan`, `modeloath.guard(exceptions=...)` y `modeloath guard` leen el mismo archivo; con la guarda, un archivo aceptado se carga y la aceptación aparece como aviso.
+
+## Revisa cada commit y pull request
+
+Ejecuta modeloath donde los archivos entran en el proyecto: antes de cada commit y en cada push y pull request, con los resultados en el code scanning de GitHub.
+
+```yaml
+# .pre-commit-config.yaml
+repos:
+  - repo: https://github.com/pedroFurlaniQA/modeloath
+    rev: v0.7.0
+    hooks:
+      - id: modeloath
+        args: [--exceptions, .modeloath/accepted.txt]
+```
+
+El hook `modeloath` revisa archivos de modelo y de datos (`.pt`, `.safetensors`, `.gguf`, `.pkl`, `.npy`, `.onnx` y más) y detiene el commit ante un DANGER; `modeloath-all` revisa todos los archivos, lo que también detecta un pickle renombrado a `.txt`. Añade `--strict` para detenerlo también con avisos. Fuera de pre-commit, `modeloath hook ARCHIVO...` hace lo mismo.
+
+```yaml
+# .github/workflows/modeloath.yml
+name: modeloath
+on: [push, pull_request]
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pedroFurlaniQA/modeloath/scan@v0.7.0
+        with:
+          path: models
+          exceptions: .modeloath/accepted.txt
+```
+
+La action de scan ejecuta `modeloath check`, genera un informe SARIF y lo envía al code scanning, para que los hallazgos aparezcan en el pull request y en la pestaña Security. Solo hace fallar el job por DANGER después del envío, para que el hallazgo siga visible. En un pull request, el archivo de excepciones se lee de la rama base: un pull request que añade un modelo junto con una línea que lo acepta no obtiene excepción. `modeloath scan` y `check` generan SARIF para cualquier otro sistema con `--sarif ARCHIVO`; los hallazgos aceptados siguen en el informe, marcados como suprimidos con su motivo.
 
 ## Convierte checkpoints pickle a safetensors
 
@@ -537,6 +574,7 @@ La suite (más de 500 pruebas) cubre:
 - **Hugging Face:** un Hub falso con redirecciones y rangos de bytes cubre la fijación a un commit, el token que se queda en el Hub, un servidor que ignora los rangos, `--include` y archivos que no se pueden leer por partes. Leer cada archivo del corpus del benchmark por rangos da exactamente los mismos hallazgos que leerlo del disco.
 - **Guarda de carga:** una biblioteca sustituta cargada antes y después de `guard()`, rutas sin sufijo de pickle, archivos abiertos devueltos a su posición, buffers en memoria, URLs, streams que no se pueden releer, contenedores tar y zstd, `strict`, `unguarded()`, `unguard()` y `modeloath guard -- python` protegiendo un programa que nunca importa modeloath, sin dejar de ejecutar su propio `sitecustomize`.
 - **Excepciones:** cada línea mal formada rechazada con su número de línea, un archivo dentro de la carpeta comprobada rechazado, nada leído sin indicarlo, avisos y DANGER aceptados, DANGER rechazado sin el hash, un archivo modificado, una excepción vencida, una que no coincide con nada, una regla limitada a un repositorio del Hub, y la guarda cargando un archivo aceptado (con hash de los bytes que lee) y rechazándolo una vez modificado.
+- **CI y pre-commit:** cada tipo de hallazgo asociado a su regla SARIF, SARIF válido según el esquema 2.1.0 con rutas relativas al repositorio, fingerprints que no cambian entre ejecuciones, hallazgos aceptados conservados como suprimidos, el hook fallando ante DANGER y dejando pasar archivos limpios, archivos borrados, excepciones, y ambas actions revisadas contra entradas que pudieran llegar a un shell.
 
 ## Verifica una versión de modeloath
 
@@ -562,6 +600,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] Revisar repositorios de Hugging Face antes de descargarlos, y la caché local de Hugging Face
 - [x] Guarda de carga: cada archivo de modelo revisado justo antes de que torch, joblib, pandas o numpy lo carguen
 - [x] Archivo de excepciones: hallazgos aceptados con motivo, fecha de fin y, para DANGER, el hash del archivo
+- [x] SARIF para el code scanning de GitHub, hook de pre-commit y action de scan que lee las excepciones de la rama base
 - [ ] Anclar la cabecera del ledger en un log de transparencia, para que una cola eliminada sea detectable sin `--expect-head`
 - [ ] Política de vigencia: rechazar manifiestos más antiguos que una edad dada, o más antiguos que el último visto
 

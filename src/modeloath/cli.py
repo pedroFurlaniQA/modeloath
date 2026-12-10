@@ -458,6 +458,50 @@ def _with_exceptions(args: argparse.Namespace, label: str, scanned: dict[str, li
     return exceptions.apply(rules, scanned, label, getattr(args, "sha256_of", lambda _: None))
 
 
+def _write_sarif(args: argparse.Namespace, label: str, outcome: Outcome) -> None:
+    if getattr(args, "sarif", None):
+        from . import sarif
+
+        sarif.write(args.sarif, sarif.build(label, outcome, include_info=getattr(args, "verbose", False)))
+
+
+def cmd_hook(args: argparse.Namespace) -> int:
+    """For pre-commit: check the files given, print only problems, fail on DANGER (or warnings with --strict)."""
+    from . import sarif
+    from .exceptions import Outcome as Merged
+
+    rules = exceptions.from_args(args.exceptions)
+    merged = Merged({})
+    for name in args.files:
+        file = Path(name)
+        if not file.exists() and not file.is_symlink():
+            continue  # deleted in this commit
+        _, found = _scan_target(file)  # one file: one entry, under its name
+        shown = file.as_posix()
+        hashable = file.is_file() and not file.is_symlink()
+        outcome = exceptions.apply(
+            rules, {shown: next(iter(found.values()), [])}, "", lambda _, f=file, ok=hashable: sha256_file(f) if ok else None
+        )
+        merged.findings.update(outcome.findings)
+        merged.accepted.update(outcome.accepted)
+        merged.notes += [n for n in outcome.notes if "matched nothing" not in n]
+    if args.sarif:
+        sarif.write(args.sarif, sarif.build(".", merged))
+    label = {DANGEROUS: "DANGER", WARNING: "CAREFUL"}
+    failed = False
+    for path, items in merged.findings.items():
+        for f in items:
+            if f.severity in label:
+                print(f"modeloath {label[f.severity]:<7} {path}: {f.message}")
+                failed = failed or f.severity == DANGEROUS or args.strict
+    for path, items in merged.accepted.items():
+        for a in items:
+            print(f"modeloath ACCEPTED {path}: {a.finding.message} (until {a.rule.until}: {a.rule.reason})")
+    for note in merged.notes:
+        print(f"modeloath EXCEPT  {note}")
+    return EXIT_INTEGRITY if failed else EXIT_OK
+
+
 def _accepted_dict(outcome: Outcome) -> dict[str, list[dict[str, str]]]:
     return {
         path: [
@@ -626,6 +670,7 @@ def cmd_sandbox_build(args: argparse.Namespace) -> int:
 def cmd_scan(args: argparse.Namespace) -> int:
     label, paths, scanned, source = _scan_any(args)
     outcome = _with_exceptions(args, label, scanned)
+    _write_sarif(args, label, outcome)
     findings = {k: [f.to_dict() for f in v] for k, v in outcome.findings.items() if v}
 
     if args.json:
@@ -712,6 +757,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     args.unchecked = []
     label, paths, scanned, source = _scan_any(args)
     outcome = _with_exceptions(args, label, scanned)
+    _write_sarif(args, label, outcome)
     scanned = outcome.findings
     unchecked = args.unchecked
     danger = {p: [f.message for f in fs if f.severity == DANGEROUS] for p, fs in scanned.items()}
@@ -833,6 +879,7 @@ def build_parser() -> argparse.ArgumentParser:
         group.add_argument("--sandbox-runtime", metavar="NAME", help="extra isolation layer if installed, e.g. runsc (gVisor)")
 
     def add_source_args(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--sarif", metavar="FILE", help="also write the findings as SARIF, for GitHub code scanning")
         p.add_argument(
             "--exceptions",
             metavar="FILE",
@@ -1029,6 +1076,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true")
     p.add_argument("-v", "--verbose", action="store_true")
     p.set_defaults(func=cmd_scan)
+
+    p = sub.add_parser("hook", help="check the files given and fail on DANGER: made for pre-commit")
+    p.add_argument("files", nargs="*", help="files to check (pre-commit passes the staged ones)")
+    p.add_argument("--strict", action="store_true", help="also fail on warnings")
+    p.add_argument("--exceptions", metavar="FILE", help="findings your team has accepted (see check --exceptions)")
+    p.add_argument("--sarif", metavar="FILE", help="also write the findings as SARIF")
+    p.set_defaults(func=cmd_hook)
 
     p = sub.add_parser("ledger", help="work with a ledger of signed run reports")
     ledger_sub = p.add_subparsers(dest="ledger_command", required=True)

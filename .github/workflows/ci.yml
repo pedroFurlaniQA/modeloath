@@ -68,6 +68,56 @@ jobs:
           echo "modeloath did not detect the tampered dataset"
           exit 1
 
+  # The scan action: a pickle that runs code fails the job and is in the
+  # SARIF report; the same pickle, accepted with its hash, passes.
+  scan-action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Make a model folder with a pickle that runs code
+        run: |
+          mkdir -p /tmp/scanme
+          python3 -c "import sys; sys.stdout.buffer.write(b'\\x80\\x02cos\\nsystem\\nX\\x04\\x00\\x00\\x00true\\x85R.')" > /tmp/scanme/evil.pt
+          cp -r /tmp/scanme models-under-test
+          sha=$(sha256sum models-under-test/evil.pt | cut -d' ' -f1)
+          until=$(date -d '+30 days' +%F)
+          mkdir -p .modeloath
+          echo "evil.pt | os.system | $until | CI fixture | sha256=$sha" > .modeloath/accepted.txt
+      - id: dangerous
+        uses: ./scan
+        continue-on-error: true
+        with:
+          path: models-under-test
+          sarif: danger.sarif
+          upload-sarif: "false"
+      - name: Require DANGER to fail the job and reach the SARIF report
+        run: |
+          test "${{ steps.dangerous.outcome }}" = failure
+          test "${{ steps.dangerous.outputs.verdict }}" = do-not-use
+          python3 -c "import json; r = json.load(open('danger.sarif'))['runs'][0]['results']; assert r and r[0]['ruleId'] == 'runs-code-on-load', r"
+      - id: accepted
+        uses: ./scan
+        continue-on-error: true
+        with:
+          path: models-under-test
+          exceptions: .modeloath/accepted.txt
+          sarif: accepted.sarif
+          upload-sarif: "false"
+      # On a push the exceptions file is this one, and the finding is accepted.
+      - name: Require the accepted finding to pass and stay in the report as suppressed
+        if: github.event_name != 'pull_request'
+        run: |
+          test "${{ steps.accepted.outcome }}" = success
+          test "${{ steps.accepted.outputs.verdict }}" = no-known-problems
+          python3 -c "import json; r = json.load(open('accepted.sarif'))['runs'][0]['results']; assert r[0]['suppressions'][0]['justification'].startswith('CI fixture'), r"
+      # On a pull request it is read from the base branch, which does not have
+      # this line: a pull request cannot accept its own finding.
+      - name: Require a pull request not to accept its own finding
+        if: github.event_name == 'pull_request'
+        run: |
+          test "${{ steps.accepted.outcome }}" = failure
+          test "${{ steps.accepted.outputs.verdict }}" = do-not-use
+
   # The pytest plugin gates a test run and writes signed evidence.
   pytest-gate:
     runs-on: ubuntu-latest

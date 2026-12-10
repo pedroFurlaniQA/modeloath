@@ -35,6 +35,7 @@
   <a href="#加载-hugging-face-模型之前先检查">Hugging Face</a> ·
   <a href="#为每一次加载把关">加载防护</a> ·
   <a href="#有意接受某个发现">例外</a> ·
+  <a href="#检查每次提交和拉取请求">CI</a> ·
   <a href="#将-pickle-检查点转换为-safetensors">转换</a> ·
   <a href="#基准测试">基准测试</a> ·
   <a href="#快速开始">快速开始</a> ·
@@ -238,6 +239,42 @@ modeloath guard --exceptions accepted.txt -- python app.py
 ```
 
 每行写明文件（模式；`hf://org/name/...` 将其限定在一个仓库）、发现文本的一部分、不超过一年的截止日期和原因。接受 DANGER 发现还需要文件的 sha256：文件一旦变化，例外就不再生效。只有 `--exceptions` 或 `MODELOATH_EXCEPTIONS` 指定时才会读取该文件，绝不从被检查的文件中读取，因此下载的内容无法赦免自己。缺少任何部分的行会终止运行。已接受的发现仍会显示在 ACCEPTED 下并附上原因；过期的例外、已变化的文件以及没有匹配任何内容的例外也会报告。`check`、`scan`、`modeloath.guard(exceptions=...)` 和 `modeloath guard` 读取同一个文件；启用守卫时，已接受的文件可以加载，并以警告形式显示该接受。
+
+## 检查每次提交和拉取请求
+
+在文件进入项目的地方运行 modeloath：每次提交之前，以及每次 push 和拉取请求时，并把结果放进 GitHub 的代码扫描。
+
+```yaml
+# .pre-commit-config.yaml
+repos:
+  - repo: https://github.com/pedroFurlaniQA/modeloath
+    rev: v0.7.0
+    hooks:
+      - id: modeloath
+        args: [--exceptions, .modeloath/accepted.txt]
+```
+
+`modeloath` 钩子检查模型和数据文件（`.pt`、`.safetensors`、`.gguf`、`.pkl`、`.npy`、`.onnx` 等），遇到 DANGER 时阻止提交；`modeloath-all` 检查所有文件，也能发现改名为 `.txt` 的 pickle。加上 `--strict` 后，警告也会阻止提交。在 pre-commit 之外，`modeloath hook 文件...` 的作用相同。
+
+```yaml
+# .github/workflows/modeloath.yml
+name: modeloath
+on: [push, pull_request]
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pedroFurlaniQA/modeloath/scan@v0.7.0
+        with:
+          path: models
+          exceptions: .modeloath/accepted.txt
+```
+
+扫描 action 运行 `modeloath check`，生成 SARIF 报告并发送到代码扫描，使发现出现在拉取请求和 Security 标签页中。只有在上传之后，它才会因 DANGER 让任务失败，因此发现依然可见。在拉取请求中，例外文件从基础分支读取：同时添加模型和接受该模型的那一行的拉取请求不会得到例外。`modeloath scan` 和 `check` 可以用 `--sarif 文件` 为任何其他系统生成 SARIF；已接受的发现仍保留在其中，标记为已抑制并附上原因。
 
 ## 将 pickle 检查点转换为 safetensors
 
@@ -537,6 +574,7 @@ ruff check . && pytest
 - **Hugging Face：**一个带重定向和字节范围的假 Hub 覆盖了固定到 commit、token 只留在 Hub、忽略范围请求的服务器、`--include`，以及无法分段读取的文件。把基准测试语料中的每个文件按范围读取，得到的结果与从磁盘读取完全相同。
 - **加载防护：**在 `guard()` 之前和之后加载的替身库、没有 pickle 后缀的路径、保持原位置的已打开文件、内存缓冲区、URL、无法重读的流、tar 和 zstd 容器、`strict`、`unguarded()`、`unguard()`，以及 `modeloath guard -- python` 保护一个从不导入 modeloath 的程序，同时照常运行它自己的 `sitecustomize`。
 - **例外：** 每个格式错误的行都会带行号被拒绝，位于被检查文件夹内的例外文件被拒绝，未指定时不读取任何文件，接受警告和 DANGER，缺少哈希时拒绝 DANGER，文件已变化，例外已过期，例外未匹配任何内容，限定于单个 Hub 仓库的规则，以及加载守卫加载已接受的文件（按读取的字节计算哈希）并在文件变化后拒绝。
+- **CI 与 pre-commit：** 每类发现对应到自己的 SARIF 规则，按 2.1.0 schema 校验通过且路径相对于仓库的 SARIF，多次运行之间不变的指纹，已接受的发现保留为已抑制，钩子在 DANGER 时失败、对干净文件放行，已删除的文件，例外，以及两个 action 都检查了可能到达 shell 的输入。
 
 ## 验证 modeloath 发布版本
 
@@ -562,6 +600,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] 在下载之前检查 Hugging Face 仓库，以及本地 Hugging Face 缓存
 - [x] 加载防护：torch、joblib、pandas 或 numpy 加载每个模型文件之前先检查它
 - [x] 例外文件：已接受的发现带有原因、截止日期，DANGER 还需文件哈希
+- [x] 用于 GitHub 代码扫描的 SARIF、pre-commit 钩子，以及从基础分支读取例外的扫描 action
 - [ ] 把账本头部锚定到透明日志中，这样无需 `--expect-head` 也能发现尾部被删除
 - [ ] 新鲜度策略：拒绝早于给定时限的清单，或早于已见过的最新清单的清单
 
