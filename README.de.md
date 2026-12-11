@@ -506,6 +506,21 @@ modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub --expect-he
 
 Das Bearbeiten, Löschen oder Umordnen eines beliebigen früheren Eintrags bricht die Kette ab dieser Stelle. Auch das erneute Signieren eines bearbeiteten Eintrags hilft nicht: Der *nächste* Eintrag verweist weiterhin auf das Original. Wenn zusätzlich alle späteren Einträge umgeschrieben oder die neuesten entfernt werden, lässt sich das nur anhand eines Head-Hashs erkennen, der außerhalb der Reichweite des Runners gespeichert ist (`--expect-head`).
 
+Anker erkennen ein entferntes Ende, ohne dass Sie irgendwo einen Hash aufbewahren müssen. `ledger anchor` signiert die Zahl der Einträge und den Hash des letzten mit einer Sigstore-Identität; das öffentliche Log von Sigstore hält fest, wann, und niemand, auch nicht der Signierer, kann das zurückdatieren:
+
+```bash
+# After each run: sign the ledger's head with Sigstore (the time comes from its public log)
+modeloath ledger anchor evidence/runs.jsonl
+
+# Fail if anchored entries are gone, or if the newest anchor is older than 7 days
+modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub \
+  --anchors evidence/runs.anchors.jsonl --anchor-max-age 7d \
+  --anchor-identity https://github.com/acme/models/.github/workflows/eval.yml@refs/heads/main \
+  --anchor-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+`ledger verify --anchors` schlägt fehl, wenn ein verankerter Eintrag fehlt oder anders ist, wenn ein Anker weniger Einträge zeigt als ein älterer und wenn der neueste Anker älter als `--anchor-max-age` ist: Wer das Ende entfernt, muss auch die Anker entfernen, die es abdeckten, und was übrig bleibt, ist zu alt. Führen Sie `ledger anchor` nach jedem Lauf aus (in CI signiert die Identität des Workflows selbst, mit `id-token: write`) und wählen Sie ein Alter, das etwas länger ist als die Zeit zwischen den Läufen. Nicht erkannt werden: Einträge, die innerhalb dieses Alters nach dem neuesten Anker entfernt wurden, und ein Ledger, das gekürzt und erneut verankert wurde von jemandem, der als die Anker-Identität signieren kann. Veröffentlicht werden nur Hashes, Anzahlen und die Identität des Signierers.
+
 ## GitHub Action
 
 ```yaml
@@ -607,6 +622,7 @@ Die Test-Suite (500+ Tests) deckt ab:
 - **CI und pre-commit:** jede Art von Befund ihrer SARIF-Regel zugeordnet, SARIF, das gegen das 2.1.0-Schema validiert, mit Pfaden relativ zum Repository, Fingerprints, die sich zwischen Läufen nicht ändern, akzeptierte Befunde als unterdrückt erhalten, der Hook, der bei DANGER fehlschlägt und saubere Dateien durchlässt, gelöschte Dateien, Ausnahmen, und beide Actions auf Eingaben geprüft, die eine Shell erreichen könnten.
 - **Ergebnis-Cache:** eine nach der Prüfung ausgetauschte Datei, eine Änderung, die Größe und Änderungszeit beibehält, dieselben Bytes unter anderem Namen, eine neuere modeloath-Version, gefälschte, kopierte, kaputte und mit einem anderen Schlüssel signierte Einträge, eine Datei, die sich während der Prüfung ändert, unvollständige Prüfungen und `--no-cache`. Wird eine der Schutzmaßnahmen entfernt, schlägt ein Test fehl. Der Guard: ein großes Pickle, per Pfad oder als geöffnete Datei geladen, wird nicht erneut geprüft, eines, das nach einem sauberen Laden ausgetauscht wurde, wird blockiert, ein gefälschter Eintrag lässt keine schädliche Datei laden, und schnelle Dateien kommen nie in den Cache.
 - **Aktualität:** ein Manifest, das einen Tag zu alt ist, eines mit Datum in der Zukunft, eine fehlende Zeit oder eine ohne Zeitzone, ein nach dem Signieren geändertes Datum, ein älteres Manifest nach einem neueren, ein anderes Manifest mit derselben Zeit, gefälschte, kaputte und mit fremdem Schlüssel signierte Einträge, ein aus einem anderen Verzeichnis kopierter Eintrag und zwei gleichzeitige Läufe, die den Eintrag nie zurücksetzen dürfen. Jede Schutzmaßnahme, einzeln entfernt, lässt einen Test fehlschlagen.
+- **Ledger-Anker:** ein entferntes Ende mit und ohne seine Anker, ein gekürztes und erneut verankertes Ledger, umgeschriebene Historie, ein Anker einer anderen Identität, ein bearbeiteter Anker, eine vom Signierer gewählte Zeit, keine verifizierte Zeit, ein Anker aus der Zukunft und kaputte Zeilen; die CI verankert ein echtes Ledger mit Sigstore und verlangt, dass ein entferntes Ende fehlschlägt. Jede Schutzmaßnahme, einzeln entfernt, lässt einen Test fehlschlagen.
 
 ## Ein modeloath-Release verifizieren
 
@@ -635,7 +651,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] SARIF für das Code Scanning von GitHub, ein pre-commit-Hook und eine Scan-Action, die Ausnahmen aus dem Basis-Branch liest
 - [x] Ergebnis-Cache per SHA-256: unveränderte Dateien werden nicht erneut geprüft
 - [x] Aktualitätsrichtlinie: Manifeste ablehnen, die älter als ein bestimmtes Alter oder älter als das zuletzt gesehene sind
-- [ ] Den Ledger-Head in einem Transparenzlog verankern, sodass ein entferntes Ende auch ohne `--expect-head` erkennbar ist
+- [x] Den Ledger-Head in einem Transparenzlog verankern, sodass ein entferntes Ende auch ohne `--expect-head` erkennbar ist (`ledger anchor`, `--anchor-max-age`)
 
 ## Mitwirken
 

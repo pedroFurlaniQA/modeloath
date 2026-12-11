@@ -12,6 +12,7 @@ from typing import Any
 
 from . import __version__, exceptions, scancache
 from .ai import DANGEROUS
+from .anchor import AnchorReport, anchor_ledger, check_anchors, default_anchors_path, ledger_head
 from .attest import append_to_ledger, artifact_record, build_run_report, utc_now, verify_ledger
 from .errors import ModelOathError
 from .exceptions import Outcome
@@ -895,19 +896,53 @@ def cmd_check(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _anchor_check(args: argparse.Namespace, hashes: list[str | None]) -> AnchorReport | None:
+    identity, issuer = args.anchor_identity, args.anchor_oidc_issuer
+    asked = args.anchors or identity or issuer or args.anchor_max_age
+    if not asked:
+        return None
+    if not (args.anchors and identity and issuer and args.anchor_max_age):
+        raise ModelOathError(
+            "checking anchors needs --anchors FILE, --anchor-identity, --anchor-oidc-issuer and --anchor-max-age"
+        )
+    max_age = parse_age(args.anchor_max_age)
+    trust = SigstoreTrust(identity, issuer, staging=args.sigstore_staging, offline=args.offline)
+    return check_anchors(args.anchors, hashes, trust, max_age)
+
+
 def cmd_ledger_verify(args: argparse.Namespace) -> int:
     result = verify_ledger(args.ledger, _trust(args), args.expect_head)
+    anchors = _anchor_check(args, result.hashes)
     print(f"ledger {args.ledger}")
     print(f"  entries   : {result.entries}")
     print(f"  signatures: {'OK' if not result.signature_errors else 'FAIL'}")
     print(f"  chain     : {'OK' if not result.chain_errors else 'FAIL'}")
     for err in result.signature_errors + result.chain_errors:
         print(f"    error   : {err}")
+    if anchors is not None:
+        notes = f" ({'; '.join(anchors.notes)})" if anchors.ok and anchors.notes else ""
+        print(f"  anchors   : {'OK' if anchors.ok else 'FAIL'}{notes}")
+        for err in anchors.signature_errors + anchors.errors:
+            print(f"    error   : {err}")
     print(f"  head      : {result.head}")
-    print("RESULT: PASS" if result.ok else "RESULT: FAIL")
-    if result.signature_errors:
+    ok = result.ok and (anchors is None or anchors.ok)
+    print("RESULT: PASS" if ok else "RESULT: FAIL")
+    if result.signature_errors or (anchors is not None and anchors.signature_errors):
         return EXIT_AUTHENTICITY
-    return EXIT_OK if result.ok else EXIT_INTEGRITY
+    return EXIT_OK if ok else EXIT_INTEGRITY
+
+
+def cmd_ledger_anchor(args: argparse.Namespace) -> int:
+    path = Path(args.anchors) if args.anchors else default_anchors_path(args.ledger)
+    ledger_head(args.ledger)  # fail before asking for an identity
+    token = obtain_identity_token(staging=args.sigstore_staging, interactive=not args.no_browser)
+    print(f"note: signing as {token.identity}; Sigstore records this identity in its PUBLIC transparency log", file=sys.stderr)
+    anchor = anchor_ledger(args.ledger, SigstoreSigner(token, staging=args.sigstore_staging), path)
+    statement = anchor["anchor"]
+    print(f"anchored {args.ledger}: {statement['entries']} entries, head {statement['head']}")
+    print(f"  anchors   : {path}")
+    print(f"  signed by : {anchor['signature'].get('identity')}")
+    return EXIT_OK
 
 
 # --------------------------------------------------------------------------
@@ -1173,7 +1208,34 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("ledger")
     add_trust_args(p, "public key of the runner that signs reports")
     p.add_argument("--expect-head", metavar="HASH", help="hash of the last entry recorded elsewhere; detects a removed tail")
+    group = p.add_argument_group("anchors (made by `ledger anchor`)")
+    group.add_argument("--anchors", metavar="FILE", help="anchors file to check the ledger against")
+    group.add_argument("--anchor-identity", metavar="ID", help="Sigstore identity that must have signed the anchors")
+    group.add_argument("--anchor-oidc-issuer", metavar="URL", help="OIDC issuer of that identity")
+    group.add_argument(
+        "--anchor-max-age",
+        metavar="AGE",
+        help="fail when the newest anchor is older than AGE (e.g. 7d): entries after it may have been removed",
+    )
     p.set_defaults(func=cmd_ledger_verify)
+
+    p = ledger_sub.add_parser(
+        "anchor",
+        help="sign the ledger's head with Sigstore, so a removed tail can be detected",
+        description="Sign the number of entries and the hash of the last one with a Sigstore identity, and "
+        "append that anchor to ANCHORS (default: LEDGER's name with .anchors.jsonl). Sigstore's "
+        "transparency log records when it was signed. Run it after each run; then "
+        "`ledger verify --anchors` fails if anchored entries are gone or the newest anchor is too old.",
+    )
+    p.add_argument("ledger")
+    p.add_argument("--anchors", metavar="FILE", help="anchors file to append to (default: <ledger>.anchors.jsonl)")
+    p.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="fail instead of opening a browser login when no ambient or $SIGSTORE_IDENTITY_TOKEN token exists",
+    )
+    add_sigstore_instance(p)
+    p.set_defaults(func=cmd_ledger_anchor)
     return parser
 
 

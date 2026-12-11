@@ -181,6 +181,27 @@ jobs:
             --cert-identity "https://github.com/someone/else/.github/workflows/ci.yml@refs/heads/main" \
             --cert-oidc-issuer "$ISSUER"
           test $? -eq 2
+      - name: Anchor a ledger's head in Rekor, and catch a removed tail (exit 1)
+        run: |
+          modeloath keygen --out-dir "$RUNNER_TEMP/runner"
+          for run in 1 2; do
+            modeloath watch examples/demo-release --manifest "$RUNNER_TEMP/keyless.json" \
+              --cert-identity "$IDENTITY" --cert-oidc-issuer "$ISSUER" --duration 0.5 \
+              --ledger "$RUNNER_TEMP/runs.jsonl" --run-key "$RUNNER_TEMP/runner/modeloath.key"
+          done
+          modeloath ledger anchor "$RUNNER_TEMP/runs.jsonl" --no-browser
+          check() {
+            modeloath ledger verify "$RUNNER_TEMP/runs.jsonl" --pubkey "$RUNNER_TEMP/runner/modeloath.pub" \
+              --anchors "$RUNNER_TEMP/runs.anchors.jsonl" --anchor-identity "$IDENTITY" \
+              --anchor-oidc-issuer "$ISSUER" --anchor-max-age 1h
+          }
+          check | tee "$RUNNER_TEMP/anchors.txt"
+          grep -F "anchors   : OK" "$RUNNER_TEMP/anchors.txt"
+          head -n 1 "$RUNNER_TEMP/runs.jsonl" > "$RUNNER_TEMP/cut.jsonl"
+          mv "$RUNNER_TEMP/cut.jsonl" "$RUNNER_TEMP/runs.jsonl"
+          set +e
+          check
+          test $? -eq 1
       - name: A tampered file must be caught (exit 1)
         run: |
           sed -i 's/"answer": "4"/"answer": "5"/' examples/demo-release/data/eval.jsonl

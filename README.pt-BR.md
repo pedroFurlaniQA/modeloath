@@ -506,6 +506,21 @@ modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub --expect-he
 
 Editar, apagar ou reordenar qualquer entrada passada quebra a cadeia a partir daquele ponto. Reassinar uma entrada editada não adianta: a *próxima* entrada continua apontando para a original. Reescrever também todas as entradas seguintes, ou remover as mais recentes, só é detectável comparando com um hash de head guardado fora do alcance do runner (`--expect-head`).
 
+As âncoras detectam um final removido sem que você precise guardar um hash em lugar nenhum. `ledger anchor` assina o número de entradas e o hash da última entrada com uma identidade Sigstore; o log público do Sigstore registra quando, e ninguém, nem quem assinou, consegue antedatar:
+
+```bash
+# After each run: sign the ledger's head with Sigstore (the time comes from its public log)
+modeloath ledger anchor evidence/runs.jsonl
+
+# Fail if anchored entries are gone, or if the newest anchor is older than 7 days
+modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub \
+  --anchors evidence/runs.anchors.jsonl --anchor-max-age 7d \
+  --anchor-identity https://github.com/acme/models/.github/workflows/eval.yml@refs/heads/main \
+  --anchor-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+`ledger verify --anchors` falha quando uma entrada ancorada sumiu ou mudou, quando uma âncora mostra menos entradas que uma mais antiga, e quando a âncora mais recente é mais velha que `--anchor-max-age`: quem remove o final precisa remover também as âncoras que o cobriam, e o que sobra é velho demais. Rode `ledger anchor` depois de cada execução (no CI quem assina é a identidade do próprio workflow, com `id-token: write`) e escolha uma idade um pouco maior que o intervalo entre execuções. Não é detectado: entradas removidas dentro dessa idade depois da âncora mais recente, e um ledger cortado e ancorado de novo por quem consegue assinar como a identidade das âncoras. Só hashes, contagens e a identidade de quem assinou são publicados.
+
 ## GitHub Action
 
 ```yaml
@@ -607,6 +622,7 @@ A suíte (mais de 500 testes) cobre:
 - **CI e pre-commit:** cada tipo de achado ligado à sua regra SARIF, SARIF válido no schema 2.1.0 com caminhos relativos ao repositório, fingerprints que não mudam entre execuções, achados aceitos mantidos como suprimidos, o hook falhando em DANGER e passando arquivos limpos, arquivos apagados, exceções, e as duas actions verificadas contra entradas que poderiam chegar a um shell.
 - **Cache de resultados:** arquivo trocado depois de verificado, mudança que mantém o tamanho e a data de modificação, os mesmos bytes com outro nome, uma versão mais nova do modeloath, entradas forjadas, copiadas, quebradas e assinadas com outra chave, arquivo que muda durante a verificação, verificações incompletas e `--no-cache`. Tirar qualquer uma das proteções faz algum teste falhar. O guard: um pickle grande carregado pelo caminho ou como arquivo aberto não é verificado de novo, um trocado depois de uma carga limpa é bloqueado, uma entrada forjada não deixa um arquivo perigoso carregar, e arquivos rápidos nunca vão para o cache.
 - **Atualidade:** um manifesto um dia antigo demais, um datado no futuro, uma hora ausente ou sem fuso horário, uma data editada depois da assinatura, um manifesto mais antigo depois de um mais novo, um manifesto diferente com a mesma hora, registros forjados, quebrados e de outra chave, um registro copiado de outro diretório, e duas execuções ao mesmo tempo que nunca podem fazer o registro voltar. Cada proteção, removida uma por vez, faz um teste falhar.
+- **Âncoras do ledger:** um final removido com e sem as suas âncoras, um ledger cortado e ancorado de novo, histórico reescrito, uma âncora de outra identidade, uma âncora editada, um horário escolhido por quem assina, nenhum horário verificado, uma âncora do futuro e linhas quebradas; o CI ancora um ledger real com o Sigstore e exige que um final removido falhe. Cada proteção, removida uma por vez, faz um teste falhar.
 
 ## Verificar uma release do modeloath
 
@@ -635,7 +651,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] SARIF para o code scanning do GitHub, hook de pre-commit e action de scan que lê as exceções da branch base
 - [x] Cache de resultados por SHA-256: arquivos que não mudaram não são verificados de novo
 - [x] Política de atualidade: rejeitar manifestos mais antigos que uma determinada idade, ou mais antigos que o mais recente já visto
-- [ ] Ancorar o head do ledger em um log de transparência, para que uma cauda removida seja detectável sem `--expect-head`
+- [x] Ancorar o head do ledger em um log de transparência, para que uma cauda removida seja detectável sem `--expect-head` (`ledger anchor`, `--anchor-max-age`)
 
 ## Contribuindo
 

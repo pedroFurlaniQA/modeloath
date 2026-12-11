@@ -506,6 +506,21 @@ modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub --expect-he
 
 過去のエントリを編集、削除、または並べ替えると、その時点以降のチェーンが壊れます。編集した 1 つのエントリに署名し直しても役に立ちません。*次の*エントリは依然として元のエントリを指しているからです。後続のエントリをすべて書き直す、あるいは最新のエントリを削除するといった操作は、ランナーの手が届かない場所に保存した先頭ハッシュと照合する（`--expect-head`）ことでしか検出できません。
 
+アンカーを使えば、ハッシュをどこかに保存しておかなくても、削除された末尾を検出できます。`ledger anchor` はエントリ数と最後のエントリのハッシュを Sigstore のアイデンティティで署名します。Sigstore の公開ログが署名時刻を記録し、署名者自身を含め誰もそれを遡らせることはできません：
+
+```bash
+# After each run: sign the ledger's head with Sigstore (the time comes from its public log)
+modeloath ledger anchor evidence/runs.jsonl
+
+# Fail if anchored entries are gone, or if the newest anchor is older than 7 days
+modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub \
+  --anchors evidence/runs.anchors.jsonl --anchor-max-age 7d \
+  --anchor-identity https://github.com/acme/models/.github/workflows/eval.yml@refs/heads/main \
+  --anchor-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+`ledger verify --anchors` は、アンカーされたエントリが消えたり変わったりしたとき、あるアンカーのエントリ数がそれより古いアンカーより少ないとき、そして最新のアンカーが `--anchor-max-age` より古いときに失敗します。末尾を削除する人は、それをカバーしていたアンカーも削除しなければならず、残ったものは古すぎることになります。実行のたびに `ledger anchor` を実行し（CI ではワークフロー自身のアイデンティティが `id-token: write` で署名します）、実行間隔より少し長い期間を選んでください。検出できないもの：最新のアンカーの後、その期間内に削除されたエントリ、そしてアンカーのアイデンティティで署名できる人が台帳を切り詰めて再びアンカーした場合です。公開されるのはハッシュ、件数、署名者のアイデンティティだけです。
+
 ## GitHub Action
 
 ```yaml
@@ -607,6 +622,7 @@ ruff check . && pytest
 - **CI と pre-commit：** 検出結果の種類ごとの SARIF ルールへの対応、リポジトリからの相対パスで 2.1.0 スキーマに適合する SARIF、実行ごとに変わらないフィンガープリント、抑制済みとして残る受け入れた検出結果、DANGER で失敗しクリーンなファイルは通すフック、削除されたファイル、例外、そしてシェルに届きうる入力がないか両方の action を確認するテストです。
 - **結果キャッシュ：** チェック後に差し替えられたファイル、サイズと更新日時を変えない変更、別の名前の同じバイト、新しい modeloath、偽造・コピー・破損・別の鍵で署名されたエントリ、チェック中に変わるファイル、不完全なチェック、そして `--no-cache`。どの保護を外しても、いずれかのテストが失敗します。 guard：パスでも開いたファイルでも、大きな pickle は再チェックされず、クリーンな読み込みの後に差し替えられたファイルはブロックされ、偽造されたエントリでは有害なファイルを読み込めず、すぐにチェックできるファイルはキャッシュされません。
 - **鮮度：** 1 日古すぎるマニフェスト、未来の日付のマニフェスト、時刻がない、またはタイムゾーンがない場合、署名後に編集された日付、新しいマニフェストの後の古いマニフェスト、同じ時刻の別のマニフェスト、偽造・破損・別の鍵の記録、別のディレクトリからコピーした記録、そして記録を決して巻き戻してはならない同時実行。各保護を一つずつ外すと、いずれかのテストが失敗します。
+- **台帳のアンカー：** アンカーごと、またはアンカーを残したまま削除された末尾、切り詰めて再アンカーされた台帳、書き換えられた履歴、別のアイデンティティによるアンカー、編集されたアンカー、署名者が選んだ時刻、検証済みの時刻がない場合、未来からのアンカー、壊れた行。CI では実際の台帳を Sigstore でアンカーし、末尾の削除が失敗になることを確認します。各保護を一つずつ外すと、いずれかのテストが失敗します。
 
 ## modeloath リリースを検証する
 
@@ -635,7 +651,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] GitHub コードスキャン向け SARIF、pre-commit フック、例外をベースブランチから読む scan action
 - [x] SHA-256 による結果キャッシュ：変更のないファイルは再チェックしない
 - [x] 鮮度ポリシー：指定した期間より古いマニフェスト、または確認済みの最新より古いマニフェストを拒否する
-- [ ] 台帳の先頭を透明性ログにアンカーし、`--expect-head` なしでも削除された末尾を検出できるようにする
+- [x] 台帳の先頭を透明性ログにアンカーし、`--expect-head` なしでも削除された末尾を検出できるようにする (`ledger anchor`, `--anchor-max-age`)
 
 ## コントリビュート
 

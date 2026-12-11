@@ -123,6 +123,7 @@ def append_to_ledger(path: str | Path, report: dict[str, Any], key: Signer | Any
 class LedgerReport:
     entries: int = 0
     head: str | None = None  # hash of the last entry; store it elsewhere to detect truncation
+    hashes: list[str | None] = field(default_factory=list)  # of every entry, in order (None: unreadable)
     signature_errors: list[str] = field(default_factory=list)
     chain_errors: list[str] = field(default_factory=list)
 
@@ -148,6 +149,7 @@ def verify_ledger(path: str | Path, public_key: Trust | Any, expected_head: str 
             sequence, prev_field = report["sequence"], report["previous"]
         except (json.JSONDecodeError, KeyError, TypeError):
             result.chain_errors.append(f"{where}: not a valid run report")
+            result.hashes.append(None)
             previous = None  # the next link cannot be checked
             continue
 
@@ -160,6 +162,7 @@ def verify_ledger(path: str | Path, public_key: Trust | Any, expected_head: str 
             result.chain_errors.append(f"{where}: does not link to the previous entry (history was edited)")
         previous = envelope_hash(envelope)
         result.head = previous
+        result.hashes.append(previous)
 
     if expected_head and result.head != expected_head:
         result.chain_errors.append(

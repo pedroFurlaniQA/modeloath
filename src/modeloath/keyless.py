@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 from .errors import ModelOathError
@@ -33,8 +34,9 @@ IDENTITY_TOKEN_ENV = "SIGSTORE_IDENTITY_TOKEN"  # noqa: S105 (a variable name, n
 
 # (payload bytes) -> (bundle JSON object, identity, issuer)
 SignFunction = Callable[[bytes], "tuple[dict[str, Any], str, str]"]
-# (payload bytes, bundle JSON object, identity, issuer) -> None, raises on failure
-VerifyFunction = Callable[[bytes, dict[str, Any], str, str], None]
+# (payload bytes, bundle JSON object, identity, issuer) -> the verified signing
+# time (from Rekor or a timestamp authority), or None; raises on failure
+VerifyFunction = Callable[[bytes, dict[str, Any], str, str], "datetime | None"]
 
 
 class KeylessError(ModelOathError):
@@ -185,6 +187,25 @@ class SigstoreTrust:
         return describe_signer(block)
 
     def check(self, block: Any, payload: Any) -> str | None:
+        return self.check_timed(block, payload)[0]
+
+    def check_timed(self, block: Any, payload: Any) -> tuple[str | None, datetime | None]:
+        """(None, when it was signed) for a valid, trusted signature; otherwise (the reason, None).
+
+        The time comes from Sigstore itself (the transparency log or a
+        timestamp authority), never from the signer, so it cannot be backdated.
+        """
+        error = self._precheck(block)
+        if error:
+            return error, None
+        try:
+            when = self._verify(canonical_json(payload), block["bundle"], self.identity, self.issuer)  # type: ignore[misc]
+        except Exception as exc:
+            first_line = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
+            return f"Sigstore verification failed: {first_line}", None
+        return None, when if isinstance(when, datetime) else None
+
+    def _precheck(self, block: Any) -> str | None:
         if not isinstance(block, dict):
             return "signature block is missing"
         if block.get("algorithm") != SIGSTORE_ALGORITHM:
@@ -196,11 +217,6 @@ class SigstoreTrust:
                 self._verify = _real_verifier(self._staging, self._offline)
             except KeylessError as exc:
                 return str(exc)
-        try:
-            self._verify(canonical_json(payload), block["bundle"], self.identity, self.issuer)
-        except Exception as exc:
-            first_line = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
-            return f"Sigstore verification failed: {first_line}"
         return None
 
 
@@ -214,11 +230,14 @@ def _real_verifier(staging: bool, offline: bool) -> VerifyFunction:
     except Exception as exc:
         raise KeylessError(f"cannot load the Sigstore trust root: {exc}") from exc
 
-    def verify(payload: bytes, bundle: dict[str, Any], identity: str, issuer: str) -> None:
-        verifier.verify_artifact(
-            payload,
-            Bundle.from_json(json.dumps(bundle)),
-            policy.Identity(identity=identity, issuer=issuer),
-        )
+    def verify(payload: bytes, bundle: dict[str, Any], identity: str, issuer: str) -> datetime | None:
+        parsed = Bundle.from_json(json.dumps(bundle))
+        verifier.verify_artifact(payload, parsed, policy.Identity(identity=identity, issuer=issuer))
+        # verify_artifact checked these times; sigstore has no public call that returns them.
+        try:
+            times = [result.time for result in verifier._establish_time(parsed)]
+        except Exception:  # noqa: BLE001 - no verified time is reported as none, never guessed
+            return None
+        return min(times) if times else None  # the earliest: an anchor never looks newer than it is
 
     return verify

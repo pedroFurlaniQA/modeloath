@@ -506,6 +506,21 @@ modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub --expect-he
 
 Modifier, supprimer ou réordonner une entrée passée rompt la chaîne à partir de ce point. Re-signer une entrée modifiée n'y change rien : l'entrée *suivante* pointe toujours vers l'originale. Réécrire aussi toutes les entrées suivantes, ou supprimer les plus récentes, n'est détectable que par rapport à un condensat de tête conservé hors de portée de l'exécuteur (`--expect-head`).
 
+Les ancres détectent une queue supprimée sans que vous ayez à conserver un hash où que ce soit. `ledger anchor` signe le nombre d'entrées et le hash de la dernière avec une identité Sigstore ; le journal public de Sigstore enregistre quand, et personne, pas même le signataire, ne peut l'antidater :
+
+```bash
+# After each run: sign the ledger's head with Sigstore (the time comes from its public log)
+modeloath ledger anchor evidence/runs.jsonl
+
+# Fail if anchored entries are gone, or if the newest anchor is older than 7 days
+modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub \
+  --anchors evidence/runs.anchors.jsonl --anchor-max-age 7d \
+  --anchor-identity https://github.com/acme/models/.github/workflows/eval.yml@refs/heads/main \
+  --anchor-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+`ledger verify --anchors` échoue quand une entrée ancrée a disparu ou changé, quand une ancre montre moins d'entrées qu'une ancre plus ancienne, et quand l'ancre la plus récente est plus vieille que `--anchor-max-age` : celui qui supprime la queue doit aussi supprimer les ancres qui la couvraient, et ce qui reste est trop vieux. Lancez `ledger anchor` après chaque exécution (en CI, c'est l'identité du workflow lui-même qui signe, avec `id-token: write`) et choisissez un âge un peu plus long que l'intervalle entre les exécutions. Non détecté : des entrées supprimées dans cet âge après l'ancre la plus récente, et un journal coupé puis ancré à nouveau par quelqu'un qui peut signer avec l'identité des ancres. Seuls des hashes, des nombres et l'identité du signataire sont publiés.
+
 ## GitHub Action
 
 ```yaml
@@ -607,6 +622,7 @@ La suite (plus de 500 tests) couvre :
 - **CI et pre-commit :** chaque type de résultat associé à sa règle SARIF, un SARIF valide selon le schéma 2.1.0 avec des chemins relatifs au dépôt, des empreintes stables d'une exécution à l'autre, les résultats acceptés gardés comme supprimés, le hook qui échoue sur un DANGER et laisse passer les fichiers propres, les fichiers supprimés, les exceptions, et les deux actions vérifiées contre des entrées qui pourraient atteindre un shell.
 - **Cache des résultats :** un fichier remplacé après sa vérification, une modification qui garde la taille et la date de modification, les mêmes octets sous un autre nom, une version plus récente de modeloath, des entrées falsifiées, copiées, cassées et signées avec une autre clé, un fichier qui change pendant sa vérification, des vérifications incomplètes et `--no-cache`. Retirer n'importe laquelle des protections fait échouer un test. Le guard : un gros pickle chargé par chemin ou comme fichier ouvert n'est pas revérifié, un fichier remplacé après un chargement propre est bloqué, une entrée falsifiée ne laisse pas charger un fichier dangereux, et les fichiers rapides ne vont jamais dans le cache.
 - **Fraîcheur :** un manifeste trop ancien d'un jour, un manifeste daté dans le futur, une heure absente ou sans fuseau, une date modifiée après la signature, un manifeste plus ancien après un plus récent, un manifeste différent à la même heure, des enregistrements falsifiés, cassés et d'une autre clé, un enregistrement copié depuis un autre répertoire, et deux exécutions simultanées qui ne doivent jamais faire reculer l'enregistrement. Chaque protection, retirée tour à tour, fait échouer un test.
+- **Ancres du journal :** une queue supprimée avec et sans ses ancres, un journal coupé puis ancré à nouveau, un historique réécrit, une ancre d'une autre identité, une ancre modifiée, une heure choisie par le signataire, aucune heure vérifiée, une ancre venant du futur et des lignes cassées ; la CI ancre un vrai journal avec Sigstore et exige qu'une queue supprimée échoue. Chaque protection, retirée tour à tour, fait échouer un test.
 
 ## Vérifier une release de modeloath
 
@@ -635,7 +651,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] SARIF pour le code scanning de GitHub, un hook pre-commit et une action de scan qui lit les exceptions sur la branche de base
 - [x] Cache des résultats par SHA-256 : les fichiers inchangés ne sont pas revérifiés
 - [x] Politique de fraîcheur : rejeter les manifestes plus anciens qu'un âge donné, ou plus anciens que le dernier manifeste vu
-- [ ] Ancrer la tête du journal dans un journal de transparence, afin qu'une queue supprimée soit détectable sans `--expect-head`
+- [x] Ancrer la tête du journal dans un journal de transparence, afin qu'une queue supprimée soit détectable sans `--expect-head` (`ledger anchor`, `--anchor-max-age`)
 
 ## Contribuer
 

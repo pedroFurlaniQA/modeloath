@@ -504,6 +504,21 @@ modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub --expect-he
 
 Editing, deleting or reordering any past entry breaks the chain from that point on. Re-signing one edited entry does not help: the *next* entry still points to the original. Rewriting every later entry as well, or removing the newest ones, is only detectable against a head hash stored outside the runner's reach (`--expect-head`).
 
+Anchors catch a removed tail without you storing a hash anywhere. `ledger anchor` signs the number of entries and the last entry's hash with a Sigstore identity; Sigstore's public log records when, and nobody, the signer included, can backdate it:
+
+```bash
+# After each run: sign the ledger's head with Sigstore (the time comes from its public log)
+modeloath ledger anchor evidence/runs.jsonl
+
+# Fail if anchored entries are gone, or if the newest anchor is older than 7 days
+modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub \
+  --anchors evidence/runs.anchors.jsonl --anchor-max-age 7d \
+  --anchor-identity https://github.com/acme/models/.github/workflows/eval.yml@refs/heads/main \
+  --anchor-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+`ledger verify --anchors` fails when an anchored entry is gone or different, when an anchor shows fewer entries than an older one, and when the newest anchor is older than `--anchor-max-age`: whoever removes the tail must also remove the anchors that covered it, and what is left is too old. Run `ledger anchor` after every run (in CI the workflow's own identity signs, with `id-token: write`) and pick an age a little longer than the time between runs. Not caught: entries removed within that age after the newest anchor, and a ledger cut and anchored again by someone who can sign as the anchoring identity. Only hashes, counts and the signer's identity are published.
+
 ## GitHub Action
 
 ```yaml
@@ -605,6 +620,7 @@ The suite (500+ tests) covers:
 - **CI and pre-commit:** each kind of finding mapped to its SARIF rule, SARIF that validates against the 2.1.0 schema with paths relative to the repository, fingerprints that do not change between runs, accepted findings kept as suppressed, the hook failing on DANGER and passing clean files, deleted files, exceptions, and both actions checked for inputs that could reach a shell.
 - **Results cache:** a file swapped after it was checked, a change that keeps the size and modification time, the same bytes under another name, a newer modeloath, forged, copied, broken and foreign-key entries, a file that changes while it is checked, incomplete checks, and `--no-cache`. Each protection, removed in turn, makes a test fail. The load guard: a big pickle loaded by path or as an open file is not checked again, one swapped after a clean load is blocked, a forged entry does not let a harmful file load, and quick files are never cached.
 - **Freshness:** a manifest a day too old, one dated in the future, a missing or timezone-less time, a date edited after signing, an older manifest after a newer one, a different manifest with the same time, forged, broken and foreign-key records, a record copied from another directory, and two runs at once that must never move the record back. Each protection, removed in turn, makes a test fail.
+- **Ledger anchors:** a removed tail with and without its anchors, a ledger cut and anchored again, rewritten history, an anchor by another identity, an edited anchor, a time chosen by the signer, no verified time, an anchor from the future and broken lines; CI anchors a real ledger with Sigstore and requires a removed tail to fail. Each protection, removed in turn, makes a test fail.
 
 ## Verify a modeloath release
 
@@ -633,7 +649,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] SARIF for GitHub code scanning, a pre-commit hook, and a scan action that reads exceptions from the base branch
 - [x] Results cache by SHA-256: unchanged files are not checked again
 - [x] Freshness policy: reject manifests older than a given age, or older than the latest seen
-- [ ] Anchor the ledger head in a transparency log, so a removed tail is detectable without `--expect-head`
+- [x] Anchor the ledger head in a transparency log, so a removed tail is detectable without `--expect-head` (`ledger anchor`, `--anchor-max-age`)
 
 ## Contributing
 

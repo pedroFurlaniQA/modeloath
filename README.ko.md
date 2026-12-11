@@ -506,6 +506,21 @@ modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub --expect-he
 
 과거 항목을 수정, 삭제하거나 순서를 바꾸면 그 지점부터 체인이 깨집니다. 수정한 항목 하나만 다시 서명해도 소용이 없습니다. *다음* 항목이 여전히 원본을 가리키기 때문입니다. 이후의 모든 항목까지 다시 쓰거나 가장 최근 항목들을 제거하는 경우는, 러너가 손댈 수 없는 곳에 보관한 헤드 해시와 비교해야만(`--expect-head`) 탐지할 수 있습니다.
 
+앵커를 쓰면 해시를 어딘가에 따로 보관하지 않아도 제거된 끝부분을 탐지할 수 있습니다. `ledger anchor`는 항목 수와 마지막 항목의 해시를 Sigstore 아이덴티티로 서명합니다. Sigstore의 공개 로그가 서명 시각을 기록하며, 서명자 자신을 포함해 누구도 그 시각을 앞당길 수 없습니다:
+
+```bash
+# After each run: sign the ledger's head with Sigstore (the time comes from its public log)
+modeloath ledger anchor evidence/runs.jsonl
+
+# Fail if anchored entries are gone, or if the newest anchor is older than 7 days
+modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub \
+  --anchors evidence/runs.anchors.jsonl --anchor-max-age 7d \
+  --anchor-identity https://github.com/acme/models/.github/workflows/eval.yml@refs/heads/main \
+  --anchor-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+`ledger verify --anchors`는 앵커된 항목이 사라지거나 바뀌었을 때, 어떤 앵커의 항목 수가 더 오래된 앵커보다 적을 때, 그리고 가장 최근 앵커가 `--anchor-max-age`보다 오래되었을 때 실패합니다. 끝부분을 지우는 사람은 그것을 덮던 앵커도 지워야 하고, 남은 앵커는 너무 오래된 것이 됩니다. 실행할 때마다 `ledger anchor`를 실행하고(CI에서는 워크플로 자신의 아이덴티티가 `id-token: write`로 서명합니다), 실행 간격보다 조금 긴 기간을 고르세요. 탐지하지 못하는 것: 가장 최근 앵커 이후 그 기간 안에 제거된 항목, 그리고 앵커 아이덴티티로 서명할 수 있는 사람이 원장을 잘라 낸 뒤 다시 앵커한 경우입니다. 공개되는 것은 해시, 개수, 서명자의 아이덴티티뿐입니다.
+
 ## GitHub Action
 
 ```yaml
@@ -607,6 +622,7 @@ ruff check . && pytest
 - **CI와 pre-commit:** 탐지 결과 종류별 SARIF 규칙 대응, 저장소 기준 상대 경로로 2.1.0 스키마를 통과하는 SARIF, 실행마다 바뀌지 않는 지문, 억제됨으로 남는 수용된 탐지 결과, DANGER에서 실패하고 깨끗한 파일은 통과시키는 훅, 삭제된 파일, 예외, 그리고 셸에 닿을 수 있는 입력이 없는지 두 action 모두를 검사합니다.
 - **결과 캐시:** 검사 후 바꿔치기한 파일, 크기와 수정 시간을 유지하는 변경, 이름만 다른 같은 바이트, 더 새로운 modeloath, 위조·복사·손상되었거나 다른 키로 서명된 항목, 검사 중에 바뀌는 파일, 불완전한 검사, 그리고 `--no-cache`. 어떤 보호 장치를 빼도 테스트가 실패합니다. guard: 경로로든 열린 파일로든 로드한 큰 pickle은 다시 검사하지 않고, 깨끗하게 로드된 뒤 바꿔치기한 파일은 차단되며, 위조된 항목으로는 해로운 파일을 로드할 수 없고, 빠르게 검사되는 파일은 캐시하지 않습니다.
 - **최신성:** 하루 더 오래된 매니페스트, 미래 날짜의 매니페스트, 시각이 없거나 시간대가 없는 경우, 서명 후 수정된 날짜, 더 새로운 것 다음에 온 오래된 매니페스트, 시각은 같지만 다른 매니페스트, 위조되거나 깨지거나 다른 키로 서명된 기록, 다른 디렉터리에서 복사한 기록, 그리고 기록을 절대 되돌려서는 안 되는 동시 실행. 각 보호를 하나씩 제거하면 테스트가 실패합니다.
+- **원장 앵커:** 앵커와 함께 또는 앵커는 남긴 채 제거된 끝부분, 잘라 낸 뒤 다시 앵커한 원장, 다시 쓴 이력, 다른 아이덴티티의 앵커, 수정된 앵커, 서명자가 고른 시각, 검증된 시각이 없는 경우, 미래에서 온 앵커, 깨진 줄. CI는 실제 원장을 Sigstore로 앵커하고 끝부분을 제거하면 실패하는지 확인합니다. 각 보호를 하나씩 제거하면 테스트가 실패합니다.
 
 ## modeloath 릴리스 검증
 
@@ -635,7 +651,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] GitHub 코드 스캐닝용 SARIF, pre-commit 훅, 예외를 기본 브랜치에서 읽는 scan action
 - [x] SHA-256 기반 결과 캐시: 바뀌지 않은 파일은 다시 검사하지 않음
 - [x] 최신성 정책: 일정 기간보다 오래된 매니페스트, 또는 확인된 최신 매니페스트보다 오래된 매니페스트를 거부
-- [ ] 원장 헤드를 투명성 로그에 고정하여 `--expect-head` 없이도 제거된 끝부분을 탐지
+- [x] 원장 헤드를 투명성 로그에 고정하여 `--expect-head` 없이도 제거된 끝부분을 탐지 (`ledger anchor`, `--anchor-max-age`)
 
 ## 기여하기
 

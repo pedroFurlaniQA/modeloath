@@ -506,6 +506,21 @@ modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub --expect-he
 
 编辑、删除或重排任何一条历史记录，都会让链从该处起断裂。重新签名某条被编辑的记录也无济于事：*下一条*记录仍然指向原始版本。若把之后的每一条记录也全部重写，或者删掉最新的若干条，则只有对照存放在运行方无法触及之处的头部哈希（`--expect-head`）才能发现。
 
+锚点无需你在任何地方保存哈希，就能发现被删除的尾部。`ledger anchor` 用 Sigstore 身份签署条目数量和最后一条的哈希；Sigstore 的公开日志会记录签署时间，任何人（包括签署者本人）都无法把它提前：
+
+```bash
+# After each run: sign the ledger's head with Sigstore (the time comes from its public log)
+modeloath ledger anchor evidence/runs.jsonl
+
+# Fail if anchored entries are gone, or if the newest anchor is older than 7 days
+modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub \
+  --anchors evidence/runs.anchors.jsonl --anchor-max-age 7d \
+  --anchor-identity https://github.com/acme/models/.github/workflows/eval.yml@refs/heads/main \
+  --anchor-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+当某个已锚定的条目消失或被改动、某个锚点的条目数少于更早的锚点、或者最新的锚点早于 `--anchor-max-age` 时，`ledger verify --anchors` 都会失败：删除尾部的人还必须删除覆盖它的锚点，而剩下的锚点就太旧了。每次运行后都执行 `ledger anchor`（在 CI 中由工作流自己的身份签署，需要 `id-token: write`），并选择一个比两次运行间隔稍长的时限。无法发现的情况：在最新锚点之后、时限之内被删除的条目，以及能以锚点身份签署的人把账本截断后重新锚定。公开的只有哈希、数量和签署者的身份。
+
 ## GitHub Action
 
 ```yaml
@@ -607,6 +622,7 @@ ruff check . && pytest
 - **CI 与 pre-commit：** 每类发现对应到自己的 SARIF 规则，按 2.1.0 schema 校验通过且路径相对于仓库的 SARIF，多次运行之间不变的指纹，已接受的发现保留为已抑制，钩子在 DANGER 时失败、对干净文件放行，已删除的文件，例外，以及两个 action 都检查了可能到达 shell 的输入。
 - **结果缓存：** 检查后被替换的文件、保持大小和修改时间不变的改动、换了名字的相同字节、更新版本的 modeloath、伪造的、复制的、损坏的以及用其他密钥签名的条目、检查过程中发生变化的文件、不完整的检查，以及 `--no-cache`。去掉任何一项保护，都会有测试失败。 guard：按路径或以已打开文件加载的大 pickle 不会重新检查，干净加载后被替换的文件会被拦截，伪造的条目无法让有害文件加载，快速文件从不进入缓存。
 - **新鲜度：** 过期一天的清单、日期在未来的清单、缺失或不带时区的时间、签名后被修改的日期、在较新清单之后出现的较旧清单、时间相同但内容不同的清单、伪造的、损坏的和用其他密钥签名的记录、从其他目录复制来的记录，以及两次同时运行时记录绝不能倒退。每项保护逐一移除后，都会有测试失败。
+- **账本锚点：** 尾部被删除（连同或不连同其锚点）、账本被截断后重新锚定、历史被改写、其他身份的锚点、被修改的锚点、由签署者自选的时间、没有经过验证的时间、来自未来的锚点以及损坏的行；CI 用 Sigstore 锚定一个真实账本，并要求删除尾部后验证失败。每项保护逐一移除后，都会有测试失败。
 
 ## 验证 modeloath 发布版本
 
@@ -635,7 +651,7 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] 用于 GitHub 代码扫描的 SARIF、pre-commit 钩子，以及从基础分支读取例外的扫描 action
 - [x] 按 SHA-256 缓存结果：没有变化的文件不会重新检查
 - [x] 新鲜度策略：拒绝早于给定时限的清单，或早于已见过的最新清单的清单
-- [ ] 把账本头部锚定到透明日志中，这样无需 `--expect-head` 也能发现尾部被删除
+- [x] 把账本头部锚定到透明日志中，这样无需 `--expect-head` 也能发现尾部被删除 (`ledger anchor`, `--anchor-max-age`)
 
 ## 参与贡献
 
