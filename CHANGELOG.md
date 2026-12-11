@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-10
+
 ### Added
 
 - Results cache: `check`, `scan`, `hook` and `check --hf-cache` remember what they found in each file, by its SHA-256, and only hash unchanged files instead of checking them again (a 1 GB folder of checkpoints: 19.6 s, then 1.4 s). A result is reused only for the same bytes, file name, modeloath code and Python version; it is taken again after the check and nothing is kept if the file changed meanwhile, or if the check was incomplete without finding DANGER. Entries are signed with a key kept apart from the cache (HMAC-SHA256, bound to their file), so a cache folder copied or restored from elsewhere cannot mark a file clean. `--no-cache` or `MODELOATH_NO_CACHE=1` checks every file; `modeloath cache` shows where results are kept and `modeloath cache clear` deletes them. Results of other modeloath versions unused for 30 days are deleted.
@@ -155,7 +157,8 @@ These close ways to get a payload past the scanner or to mislead a reader. Each 
 - Hash-chained ledger of signed run reports, with `--expect-head` to detect a removed tail.
 - Composite GitHub Action.
 
-[Unreleased]: https://github.com/pedroFurlaniQA/modeloath/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/pedroFurlaniQA/modeloath/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.8.0
 [0.7.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.7.0
 [0.6.1]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.6.1
 [0.6.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.6.0
