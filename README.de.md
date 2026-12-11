@@ -361,6 +361,30 @@ scan downloaded-model (3 files)
     [dangerous] pytorch_model.bin: archive/data.pkl: imports posix.system, which can run code or touch files/network when loaded
 ```
 
+### Alte oder zurückgerollte Freigaben ablehnen
+
+Eine gültige Signatur beweist nur, dass die Dateien einmal freigegeben wurden. Wer sie ausliefert (ein Mirror, ein Bucket, ein geteilter Ordner), kann eine frühere freigegebene Version mit ihrer eigenen, weiterhin gültigen Signatur ausliefern: ein Modell von vor einem Fix oder einen Datensatz von bevor eine fehlerhafte Zeile entfernt wurde.
+
+```bash
+# Refuse a manifest signed more than 30 days ago
+modeloath verify ./release --pubkey keys/modeloath.pub --max-age 30d
+
+# Refuse one older than the newest already accepted on this machine
+modeloath verify ./release --pubkey keys/modeloath.pub --no-rollback
+```
+
+```
+verify release
+  signature : OK (signed by 3faabdb9829d15df)
+  integrity : OK (5 files checked)
+  freshness : FAIL
+    freshness: the manifest was signed 41 days ago (2026-10-31T16:21:58+00:00); at most 30 days is allowed
+  findings  : 1 info
+RESULT: FAIL
+```
+
+`--max-age` lehnt ein Manifest ab, das länger her signiert wurde als das angegebene Alter (`90m`, `12h`, `30d`, `2w`). `--no-rollback` merkt sich auf diesem Rechner das neueste akzeptierte Manifest je Verzeichnis und Signierer und lehnt ein älteres ab; `--rollback-name NAME` legt diesen Eintrag unter einem Namen statt unter dem Pfad des Verzeichnisses ab, für einen Ordner, der umzieht. Die Signaturzeit ist Teil dessen, was signiert wird, und lässt sich daher nicht ändern, ohne die Signatur zu brechen; ein in die Zukunft datiertes Manifest wird abgelehnt. Die Einträge werden mit einem getrennt aufbewahrten Schlüssel signiert; ein Eintrag, der sich nicht verifizieren lässt, stoppt die Prüfung. Beide Optionen funktionieren auch in `watch`, im pytest-Plugin (`--modeloath-max-age`, `--modeloath-no-rollback`) und in der GitHub Action (`max-age`) und schlagen mit Exit-Code `2` fehl.
+
 ## Änderungen an einem Modell finden
 
 Jede safetensors-Datei wird zusätzlich **Tensor für Tensor** (einschließlich Header) gehasht, im selben Lesedurchgang wie der Hash der gesamten Datei. Ändert sich einer, nennt `verify` genau die Tensoren, die abweichen:
@@ -443,7 +467,7 @@ Es fragt Größe und Änderungszeit per Polling ab und hasht nur neu, was berüh
 |---|---|
 | `0` | Signatur gültig und jede Datei stimmt überein (`check`: keine bekannten Probleme oder nur CAREFUL-Einträge ohne `--strict`) |
 | `1` | Dateien geändert, hinzugefügt oder entfernt (`scan`, `check`: gefährlicher Inhalt gefunden) |
-| `2` | Signatur ungültig oder von einem nicht vertrauenswürdigen Schlüssel signiert |
+| `2` | Signatur ungültig oder von einem nicht vertrauenswürdigen Schlüssel signiert; oder, mit `--max-age` oder `--no-rollback`, ein Manifest, das zu alt oder älter als ein bereits akzeptiertes ist |
 | `3` | Bedienfehler (fehlender Schlüssel, fehlerhaftes Manifest, Versiegeln verweigert) |
 
 `--json` liefert einen maschinenlesbaren Bericht; `--summary-file PATH` hängt zusätzlich eine Markdown-Zusammenfassung an (z. B. an `$GITHUB_STEP_SUMMARY`).
@@ -498,7 +522,7 @@ Das Bearbeiten, Löschen oder Umordnen eines beliebigen früheren Eintrags brich
     cert-oidc-issuer: https://token.actions.githubusercontent.com
 ```
 
-Der Job schlägt fehl, sofern das Verzeichnis nicht seinem signierten Manifest entspricht, und das Ergebnis erscheint in der Job-Zusammenfassung. Eingaben gelangen über Umgebungsvariablen an die Shell, nie über `${{ }}`-Expansion innerhalb des Skripts, sodass ein präparierter Verzeichnisname keine Befehle einschleusen kann.
+Der Job schlägt fehl, sofern das Verzeichnis nicht seinem signierten Manifest entspricht, und das Ergebnis erscheint in der Job-Zusammenfassung. Eingaben gelangen über Umgebungsvariablen an die Shell, nie über `${{ }}`-Expansion innerhalb des Skripts, sodass ein präparierter Verzeichnisname keine Befehle einschleusen kann. Mit `max-age: 30d` lässt auch ein länger her signiertes Manifest den Job fehlschlagen.
 
 Dieses Repository verwendet es selbst: Die [CI](.github/workflows/ci.yml) verifiziert das versiegelte [Demo-Release](examples/demo-release), **vergiftet eine Antwort in dessen Eval-Set und verlangt, dass die Action fehlschlägt**, und führt [eine Beispiel-Evaluierung](examples/test_demo_eval.py) hinter dem pytest-Gate aus. Bei jedem Push versiegelt ein **schlüsselloser** Job die Demo mit der OIDC-Identität des Workflows selbst, verifiziert sie über die CLI und die Action und verlangt, dass eine abweichende Identität und eine manipulierte Datei abgelehnt werden. Die Demo wurde mit [einem Wegwerfschlüssel](examples/make_demo.py) versiegelt, dessen privater Teil verworfen wurde, sodass sie niemand neu signieren kann.
 
@@ -582,6 +606,7 @@ Die Test-Suite (500+ Tests) deckt ab:
 - **Ausnahmen:** jede fehlerhafte Zeile mit Zeilennummer abgelehnt, eine Datei im geprüften Ordner abgelehnt, nichts gelesen ohne Angabe, Warnungen und DANGER akzeptiert, DANGER ohne Hash abgelehnt, eine geänderte Datei, eine abgelaufene Ausnahme, eine, die auf nichts passt, eine auf ein Hub-Repository beschränkte Regel, und der Guard, der eine akzeptierte Datei lädt (gehasht aus den gelesenen Bytes) und sie nach einer Änderung ablehnt.
 - **CI und pre-commit:** jede Art von Befund ihrer SARIF-Regel zugeordnet, SARIF, das gegen das 2.1.0-Schema validiert, mit Pfaden relativ zum Repository, Fingerprints, die sich zwischen Läufen nicht ändern, akzeptierte Befunde als unterdrückt erhalten, der Hook, der bei DANGER fehlschlägt und saubere Dateien durchlässt, gelöschte Dateien, Ausnahmen, und beide Actions auf Eingaben geprüft, die eine Shell erreichen könnten.
 - **Ergebnis-Cache:** eine nach der Prüfung ausgetauschte Datei, eine Änderung, die Größe und Änderungszeit beibehält, dieselben Bytes unter anderem Namen, eine neuere modeloath-Version, gefälschte, kopierte, kaputte und mit einem anderen Schlüssel signierte Einträge, eine Datei, die sich während der Prüfung ändert, unvollständige Prüfungen und `--no-cache`. Wird eine der Schutzmaßnahmen entfernt, schlägt ein Test fehl. Der Guard: ein großes Pickle, per Pfad oder als geöffnete Datei geladen, wird nicht erneut geprüft, eines, das nach einem sauberen Laden ausgetauscht wurde, wird blockiert, ein gefälschter Eintrag lässt keine schädliche Datei laden, und schnelle Dateien kommen nie in den Cache.
+- **Aktualität:** ein Manifest, das einen Tag zu alt ist, eines mit Datum in der Zukunft, eine fehlende Zeit oder eine ohne Zeitzone, ein nach dem Signieren geändertes Datum, ein älteres Manifest nach einem neueren, ein anderes Manifest mit derselben Zeit, gefälschte, kaputte und mit fremdem Schlüssel signierte Einträge, ein aus einem anderen Verzeichnis kopierter Eintrag und zwei gleichzeitige Läufe, die den Eintrag nie zurücksetzen dürfen. Jede Schutzmaßnahme, einzeln entfernt, lässt einen Test fehlschlagen.
 
 ## Ein modeloath-Release verifizieren
 
@@ -609,8 +634,8 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] Ausnahmedatei: akzeptierte Befunde mit Grund, Enddatum und bei DANGER dem Hash der Datei
 - [x] SARIF für das Code Scanning von GitHub, ein pre-commit-Hook und eine Scan-Action, die Ausnahmen aus dem Basis-Branch liest
 - [x] Ergebnis-Cache per SHA-256: unveränderte Dateien werden nicht erneut geprüft
+- [x] Aktualitätsrichtlinie: Manifeste ablehnen, die älter als ein bestimmtes Alter oder älter als das zuletzt gesehene sind
 - [ ] Den Ledger-Head in einem Transparenzlog verankern, sodass ein entferntes Ende auch ohne `--expect-head` erkennbar ist
-- [ ] Aktualitätsrichtlinie: Manifeste ablehnen, die älter als ein bestimmtes Alter oder älter als das zuletzt gesehene sind
 
 ## Mitwirken
 

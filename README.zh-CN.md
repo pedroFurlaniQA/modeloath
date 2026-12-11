@@ -361,6 +361,30 @@ scan downloaded-model (3 files)
     [dangerous] pytorch_model.bin: archive/data.pkl: imports posix.system, which can run code or touch files/network when loaded
 ```
 
+### 拒绝过期或被回滚的批准
+
+有效的签名只能证明这些文件曾经被批准过。提供文件的一方（镜像、存储桶、共享文件夹）可以提供一个更早的、已批准的版本，它自带的签名依然有效：比如修复之前的模型，或删除坏数据行之前的数据集。
+
+```bash
+# Refuse a manifest signed more than 30 days ago
+modeloath verify ./release --pubkey keys/modeloath.pub --max-age 30d
+
+# Refuse one older than the newest already accepted on this machine
+modeloath verify ./release --pubkey keys/modeloath.pub --no-rollback
+```
+
+```
+verify release
+  signature : OK (signed by 3faabdb9829d15df)
+  integrity : OK (5 files checked)
+  freshness : FAIL
+    freshness: the manifest was signed 41 days ago (2026-10-31T16:21:58+00:00); at most 30 days is allowed
+  findings  : 1 info
+RESULT: FAIL
+```
+
+`--max-age` 拒绝签名时间早于给定时限的清单（`90m`、`12h`、`30d`、`2w`）。`--no-rollback` 会在本机记住每个目录和签名者已接受的最新清单，并拒绝更早的清单；`--rollback-name NAME` 用一个名称而不是目录路径来保存这条记录，适用于会移动位置的文件夹。签名时间本身就在签名内容中，因此无法在不破坏签名的情况下修改；日期在未来的清单会被拒绝。这些记录用单独存放的密钥签名；无法通过验证的记录会让检查停止。这两个选项也适用于 `watch`、pytest 插件（`--modeloath-max-age`、`--modeloath-no-rollback`）和 GitHub Action（`max-age`），失败时退出码为 `2`。
+
 ## 定位模型的改动位置
 
 每个 safetensors 文件除了整文件哈希之外，还会**逐张量**哈希（包含文件头），两者在同一次读取中完成。当某个张量发生变化时，`verify` 会准确指出哪些张量不同：
@@ -443,7 +467,7 @@ RESULT: FAIL (1 file(s) deviated during the run: data/train-00003.parquet)
 |---|---|
 | `0` | 签名有效，且所有文件都匹配（`check`：未发现已知问题，或在未使用 `--strict` 时只有 CAREFUL 项） |
 | `1` | 文件被修改、新增或删除（`scan`、`check`：发现危险内容） |
-| `2` | 签名无效，或由不受信任的密钥签名 |
+| `2` | 签名无效，或由不受信任的密钥签名；或者在使用 `--max-age` 或 `--no-rollback` 时，清单过旧或早于已接受的清单 |
 | `3` | 用法错误（缺少密钥、清单格式错误、拒绝封存） |
 
 `--json` 会输出机器可读的报告；`--summary-file PATH` 还会追加一份 Markdown 摘要（例如追加到 `$GITHUB_STEP_SUMMARY`）。
@@ -498,7 +522,7 @@ modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub --expect-he
     cert-oidc-issuer: https://token.actions.githubusercontent.com
 ```
 
-除非目录与其签名清单一致，否则该任务会失败，结果会显示在任务摘要中。输入参数通过环境变量传给 shell，绝不会在脚本内通过 `${{ }}` 展开，因此精心构造的目录名无法注入命令。
+除非目录与其签名清单一致，否则该任务会失败，结果会显示在任务摘要中。输入参数通过环境变量传给 shell，绝不会在脚本内通过 `${{ }}` 展开，因此精心构造的目录名无法注入命令。使用 `max-age: 30d` 时，签名时间更早的清单也会让任务失败。
 
 本仓库自己就在使用它：[CI](.github/workflows/ci.yml) 会验证已封存的[演示发布版本](examples/demo-release)，**污染其评估集中的一条答案并要求该 Action 必须失败**，还会在 pytest 门禁之后运行[一个示例评估](examples/test_demo_eval.py)。每次推送时，一个**无密钥**任务会用工作流自身的 OIDC 身份封存演示，通过 CLI 和该 Action 验证，并要求不同的身份和被篡改的文件都被拒绝。该演示是用[一次性密钥](examples/make_demo.py)封存的，其私钥已被销毁，因此没有人能够重新签名。
 
@@ -582,6 +606,7 @@ ruff check . && pytest
 - **例外：** 每个格式错误的行都会带行号被拒绝，位于被检查文件夹内的例外文件被拒绝，未指定时不读取任何文件，接受警告和 DANGER，缺少哈希时拒绝 DANGER，文件已变化，例外已过期，例外未匹配任何内容，限定于单个 Hub 仓库的规则，以及加载守卫加载已接受的文件（按读取的字节计算哈希）并在文件变化后拒绝。
 - **CI 与 pre-commit：** 每类发现对应到自己的 SARIF 规则，按 2.1.0 schema 校验通过且路径相对于仓库的 SARIF，多次运行之间不变的指纹，已接受的发现保留为已抑制，钩子在 DANGER 时失败、对干净文件放行，已删除的文件，例外，以及两个 action 都检查了可能到达 shell 的输入。
 - **结果缓存：** 检查后被替换的文件、保持大小和修改时间不变的改动、换了名字的相同字节、更新版本的 modeloath、伪造的、复制的、损坏的以及用其他密钥签名的条目、检查过程中发生变化的文件、不完整的检查，以及 `--no-cache`。去掉任何一项保护，都会有测试失败。 guard：按路径或以已打开文件加载的大 pickle 不会重新检查，干净加载后被替换的文件会被拦截，伪造的条目无法让有害文件加载，快速文件从不进入缓存。
+- **新鲜度：** 过期一天的清单、日期在未来的清单、缺失或不带时区的时间、签名后被修改的日期、在较新清单之后出现的较旧清单、时间相同但内容不同的清单、伪造的、损坏的和用其他密钥签名的记录、从其他目录复制来的记录，以及两次同时运行时记录绝不能倒退。每项保护逐一移除后，都会有测试失败。
 
 ## 验证 modeloath 发布版本
 
@@ -609,8 +634,8 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] 例外文件：已接受的发现带有原因、截止日期，DANGER 还需文件哈希
 - [x] 用于 GitHub 代码扫描的 SARIF、pre-commit 钩子，以及从基础分支读取例外的扫描 action
 - [x] 按 SHA-256 缓存结果：没有变化的文件不会重新检查
+- [x] 新鲜度策略：拒绝早于给定时限的清单，或早于已见过的最新清单的清单
 - [ ] 把账本头部锚定到透明日志中，这样无需 `--expect-head` 也能发现尾部被删除
-- [ ] 新鲜度策略：拒绝早于给定时限的清单，或早于已见过的最新清单的清单
 
 ## 参与贡献
 

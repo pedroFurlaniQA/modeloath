@@ -361,6 +361,30 @@ scan downloaded-model (3 files)
     [dangerous] pytorch_model.bin: archive/data.pkl: imports posix.system, which can run code or touch files/network when loaded
 ```
 
+### Rechazar aprobaciones antiguas o revertidas
+
+Una firma válida solo prueba que los archivos fueron aprobados una vez. Quien los sirve (un espejo, un bucket, una carpeta compartida) puede servir una versión aprobada anterior con su propia firma, todavía válida: un modelo de antes de una corrección, o un dataset de antes de quitar una fila mala.
+
+```bash
+# Refuse a manifest signed more than 30 days ago
+modeloath verify ./release --pubkey keys/modeloath.pub --max-age 30d
+
+# Refuse one older than the newest already accepted on this machine
+modeloath verify ./release --pubkey keys/modeloath.pub --no-rollback
+```
+
+```
+verify release
+  signature : OK (signed by 3faabdb9829d15df)
+  integrity : OK (5 files checked)
+  freshness : FAIL
+    freshness: the manifest was signed 41 days ago (2026-10-31T16:21:58+00:00); at most 30 days is allowed
+  findings  : 1 info
+RESULT: FAIL
+```
+
+`--max-age` rechaza un manifiesto firmado hace más tiempo que la edad indicada (`90m`, `12h`, `30d`, `2w`). `--no-rollback` recuerda, en esta máquina, el manifiesto más reciente aceptado para cada directorio y firmante, y rechaza uno más antiguo; `--rollback-name NOMBRE` guarda ese registro bajo un nombre en lugar de la ruta del directorio, para una carpeta que cambia de lugar. La hora de la firma forma parte de lo firmado, así que no se puede cambiar sin romper la firma, y un manifiesto con fecha en el futuro se rechaza. Los registros se firman con una clave guardada aparte; uno que no se verifica detiene la comprobación. Ambas opciones funcionan también en `watch`, en el plugin de pytest (`--modeloath-max-age`, `--modeloath-no-rollback`) y en la GitHub Action (`max-age`), y fallan con el código de salida `2`.
+
 ## Encuentra dónde cambió un modelo
 
 Cada archivo safetensors también se hashea **tensor por tensor** (incluido el encabezado), en la misma lectura que el hash del archivo completo. Cuando uno cambia, `verify` nombra exactamente los tensores que difieren:
@@ -443,7 +467,7 @@ Consulta el tamaño y la fecha de modificación periódicamente y vuelve a calcu
 |---|---|
 | `0` | Firma válida y todos los archivos coinciden (`check`: ningún problema conocido, o solo elementos CAREFUL sin `--strict`) |
 | `1` | Archivos modificados, añadidos o eliminados (`scan`, `check`: se encontró contenido peligroso) |
-| `2` | Firma inválida o firmada por una clave no confiable |
+| `2` | Firma inválida o firmada por una clave no confiable; o, con `--max-age` o `--no-rollback`, un manifiesto demasiado antiguo o más antiguo que uno ya aceptado |
 | `3` | Error de uso (falta una clave, manifiesto mal formado, sellado rechazado) |
 
 `--json` produce un informe legible por máquinas; `--summary-file PATH` además agrega un resumen en markdown (por ejemplo, a `$GITHUB_STEP_SUMMARY`).
@@ -498,7 +522,7 @@ Editar, eliminar o reordenar cualquier entrada pasada rompe la cadena desde ese 
     cert-oidc-issuer: https://token.actions.githubusercontent.com
 ```
 
-El job falla a menos que el directorio coincida con su manifiesto firmado, y el resultado aparece en el resumen del job. Las entradas llegan al shell mediante variables de entorno, nunca mediante la expansión `${{ }}` dentro del script, de modo que un nombre de directorio manipulado no pueda inyectar comandos.
+El job falla a menos que el directorio coincida con su manifiesto firmado, y el resultado aparece en el resumen del job. Las entradas llegan al shell mediante variables de entorno, nunca mediante la expansión `${{ }}` dentro del script, de modo que un nombre de directorio manipulado no pueda inyectar comandos. Con `max-age: 30d`, un manifiesto firmado hace más tiempo también hace fallar el job.
 
 Este repositorio la usa en su propio desarrollo: [CI](.github/workflows/ci.yml) verifica la [versión de demo](examples/demo-release) sellada, **envenena una respuesta de su conjunto de evaluación y exige que la action falle**, y ejecuta [una evaluación de ejemplo](examples/test_demo_eval.py) detrás de la compuerta de pytest. En cada push, un job **sin claves** sella la demo con la identidad OIDC propia del workflow, la verifica mediante la CLI y la action, y exige que una identidad distinta y un archivo manipulado sean rechazados. La demo fue sellada con [una clave desechable](examples/make_demo.py) cuya mitad privada se descartó, así que nadie puede volver a firmarla.
 
@@ -582,6 +606,7 @@ La suite (más de 500 pruebas) cubre:
 - **Excepciones:** cada línea mal formada rechazada con su número de línea, un archivo dentro de la carpeta comprobada rechazado, nada leído sin indicarlo, avisos y DANGER aceptados, DANGER rechazado sin el hash, un archivo modificado, una excepción vencida, una que no coincide con nada, una regla limitada a un repositorio del Hub, y la guarda cargando un archivo aceptado (con hash de los bytes que lee) y rechazándolo una vez modificado.
 - **CI y pre-commit:** cada tipo de hallazgo asociado a su regla SARIF, SARIF válido según el esquema 2.1.0 con rutas relativas al repositorio, fingerprints que no cambian entre ejecuciones, hallazgos aceptados conservados como suprimidos, el hook fallando ante DANGER y dejando pasar archivos limpios, archivos borrados, excepciones, y ambas actions revisadas contra entradas que pudieran llegar a un shell.
 - **Caché de resultados:** un archivo cambiado después de revisarlo, un cambio que conserva el tamaño y la fecha de modificación, los mismos bytes con otro nombre, una versión más nueva de modeloath, entradas falsificadas, copiadas, rotas y firmadas con otra clave, un archivo que cambia mientras se revisa, revisiones incompletas y `--no-cache`. Quitar cualquiera de las protecciones hace fallar alguna prueba. El guard: un pickle grande cargado por ruta o como archivo abierto no se vuelve a revisar, uno cambiado después de una carga limpia se bloquea, una entrada falsificada no deja cargar un archivo dañino, y los archivos rápidos nunca van a la caché.
+- **Vigencia:** un manifiesto un día demasiado antiguo, uno con fecha en el futuro, una hora ausente o sin zona horaria, una fecha editada después de firmar, un manifiesto más antiguo después de uno más nuevo, un manifiesto distinto con la misma hora, registros falsificados, rotos y de otra clave, un registro copiado de otro directorio, y dos ejecuciones a la vez que nunca deben hacer retroceder el registro. Cada protección, quitada de una en una, hace fallar una prueba.
 
 ## Verifica una versión de modeloath
 
@@ -609,8 +634,8 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] Archivo de excepciones: hallazgos aceptados con motivo, fecha de fin y, para DANGER, el hash del archivo
 - [x] SARIF para el code scanning de GitHub, hook de pre-commit y action de scan que lee las excepciones de la rama base
 - [x] Caché de resultados por SHA-256: los archivos que no cambiaron no se vuelven a revisar
+- [x] Política de vigencia: rechazar manifiestos más antiguos que una edad dada, o más antiguos que el último visto
 - [ ] Anclar la cabecera del ledger en un log de transparencia, para que una cola eliminada sea detectable sin `--expect-head`
-- [ ] Política de vigencia: rechazar manifiestos más antiguos que una edad dada, o más antiguos que el último visto
 
 ## Contribuir
 

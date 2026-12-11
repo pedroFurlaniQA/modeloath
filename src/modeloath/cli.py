@@ -16,6 +16,7 @@ from .attest import append_to_ledger, artifact_record, build_run_report, utc_now
 from .errors import ModelOathError
 from .exceptions import Outcome
 from .findings import WARNING, Finding, printable
+from .freshness import Freshness, parse_age
 from .hashing import generate_hmac_key, hmac_key_id, load_hmac_key, save_hmac_key
 from .keyless import SigstoreSigner, SigstoreTrust, obtain_identity_token
 from .manifest import (
@@ -46,7 +47,7 @@ from .watch import VIOLATIONS, Event, Watcher, run_watch
 
 EXIT_OK = 0
 EXIT_INTEGRITY = 1  # files changed, or dangerous content found by scan
-EXIT_AUTHENTICITY = 2  # signature missing, invalid or from an untrusted key
+EXIT_AUTHENTICITY = 2  # signature missing, invalid or from an untrusted key; or a stale or rolled-back manifest
 EXIT_USAGE = 3
 
 MIB = 1024 * 1024
@@ -109,13 +110,31 @@ def describe_report(report: VerifyReport) -> list[str]:
     lines += [f"added: {p}" for p in report.added]
     lines += [f"removed: {p}" for p in report.removed]
     lines += [f"error: {e}" for e in report.errors]
+    lines += [f"freshness: {e}" for e in report.freshness_errors]
     return lines
 
 
 def _exit_code(report: VerifyReport) -> int:
-    if not report.signature_valid:
+    if not report.signature_valid or not report.fresh_ok:
         return EXIT_AUTHENTICITY
     return EXIT_OK if report.integrity_ok else EXIT_INTEGRITY
+
+
+def _freshness(args: argparse.Namespace) -> Freshness | None:
+    max_age = getattr(args, "max_age", None)
+    no_rollback = getattr(args, "no_rollback", False)
+    name = getattr(args, "rollback_name", None)
+    if name and not no_rollback:
+        raise ModelOathError("--rollback-name needs --no-rollback")
+    if max_age is None and not no_rollback:
+        return None
+    return Freshness(max_age=parse_age(max_age) if max_age is not None else None, no_rollback=no_rollback, name=name)
+
+
+def _freshness_line(report: VerifyReport) -> str:
+    if report.freshness_errors:
+        return "FAIL"
+    return "OK" + (f" ({'; '.join(report.freshness_notes)})" if report.freshness_notes else "")
 
 
 def _load_hmac(path: str | None) -> bytes | None:
@@ -263,6 +282,8 @@ def render_markdown(root: Path, report: VerifyReport) -> str:
         f"| Signature | {_signature_line(report, _code)} |",
         f"| Integrity | {'OK' if report.integrity_ok else 'FAIL'} ({report.files_checked} files checked) |",
     ]
+    if report.freshness_checked:
+        rows.append(f"| Freshness | {_code(_freshness_line(report))} |")
     details = [f"- {_code(line)}" for line in describe_report(report)]
     for path, items in report.findings.items():
         details += [f"- {f['severity']}: {_code(path)} {_code(f['message'])}" for f in items if f["severity"] != "info"]
@@ -273,7 +294,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
     root = Path(args.directory)
     manifest_path = Path(args.manifest) if args.manifest else default_manifest_path(root)
     envelope = read_envelope(manifest_path)
-    report = verify_directory(root, envelope, _trust(args), _load_hmac(args.hmac_key), manifest_path)
+    freshness = _freshness(args)
+    report = verify_directory(root, envelope, _trust(args), _load_hmac(args.hmac_key), manifest_path, freshness)
 
     if args.json:
         print(json.dumps(report.to_dict(), indent=2))
@@ -281,6 +303,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
         print(f"verify {root}")
         print(f"  signature : {_signature_line(report, str)}")
         print(f"  integrity : {'OK' if report.integrity_ok else 'FAIL'} ({report.files_checked} files checked)")
+        if report.freshness_checked:
+            print(f"  freshness : {_freshness_line(report)}")
         for line in describe_report(report):
             print(f"    {line}")
         if report.excluded:
@@ -322,7 +346,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
     run_key = load_private_key(args.run_key, _passphrase()) if args.run_key else None
     started_at = utc_now()
 
-    before = verify_directory(root, envelope, public_key, hmac_key, manifest_path)
+    before = verify_directory(root, envelope, public_key, hmac_key, manifest_path, _freshness(args))
     if not before.ok:
         print(f"watch {root}: initial verification FAILED; not starting")
         for line in describe_report(before):
@@ -1016,6 +1040,21 @@ def build_parser() -> argparse.ArgumentParser:
         add_trust_args(p)
         p.add_argument("--manifest", help=f"manifest path (default: <directory>/{MANIFEST_NAME})")
         p.add_argument("--hmac-key", metavar="PATH", help="secret HMAC key, if the seal has sensitive files")
+        p.add_argument(
+            "--max-age",
+            metavar="AGE",
+            help="refuse a manifest signed longer ago than AGE (e.g. 30d, 12h, 90m)",
+        )
+        p.add_argument(
+            "--no-rollback",
+            action="store_true",
+            help="refuse a manifest older than the newest one accepted here before, and remember accepted ones",
+        )
+        p.add_argument(
+            "--rollback-name",
+            metavar="NAME",
+            help="with --no-rollback: remember manifests under NAME instead of the directory's full path",
+        )
 
     p = sub.add_parser("verify", help="check a directory against its signed manifest")
     add_verify_args(p)

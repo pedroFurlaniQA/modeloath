@@ -49,6 +49,8 @@ def own_scan_cache(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("MODELOATH_CACHE_DIR", str(base / "cache"))
     monkeypatch.setenv("MODELOATH_CACHE_KEY", str(base / "config" / "cache.key"))
     monkeypatch.delenv("MODELOATH_NO_CACHE", raising=False)
+    monkeypatch.setenv("MODELOATH_SEEN_DIR", str(base / "config" / "seen"))
+    monkeypatch.setenv("MODELOATH_SEEN_KEY", str(base / "config" / "seen.key"))
     return base
 
 

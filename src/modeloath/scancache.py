@@ -67,7 +67,7 @@ def enabled() -> bool:
     return not _state["off"] and os.environ.get(ENV_OFF, "") in ("", "0")
 
 
-def _home_dir(kind: str) -> Path:
+def home_dir(kind: str) -> Path:
     if sys.platform == "win32":
         base = os.environ.get("LOCALAPPDATA" if kind == "cache" else "APPDATA")
         if base:
@@ -80,11 +80,11 @@ def _home_dir(kind: str) -> Path:
 
 
 def cache_dir() -> Path:
-    return Path(os.environ.get(ENV_DIR) or _home_dir("cache")) / LAYOUT
+    return Path(os.environ.get(ENV_DIR) or home_dir("cache")) / LAYOUT
 
 
 def key_path() -> Path:
-    return Path(os.environ.get(ENV_KEY) or _home_dir("config") / "cache.key")
+    return Path(os.environ.get(ENV_KEY) or home_dir("config") / "cache.key")
 
 
 def fingerprint() -> str:
@@ -99,24 +99,29 @@ def fingerprint() -> str:
     return str(_state["fingerprint"])
 
 
+def local_key(path: Path) -> bytes:
+    """The 32-byte secret at path, made the first time (readable by this user only)."""
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(secrets.token_bytes(32))
+        except FileExistsError:
+            pass  # another process made it first
+        data = path.read_bytes()
+    if len(data) != 32:
+        raise ValueError(f"key {path} has the wrong size")
+    return data
+
+
 def _key() -> bytes:
     path = key_path()
     held = _state["key"]
     if not (isinstance(held, tuple) and held[0] == path):
-        try:
-            data = path.read_bytes()
-        except FileNotFoundError:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
-                with os.fdopen(fd, "wb") as fh:
-                    fh.write(secrets.token_bytes(32))
-            except FileExistsError:
-                pass  # another process made it first
-            data = path.read_bytes()
-        if len(data) != 32:
-            raise ValueError("cache key has the wrong size")
-        _state["key"] = held = (path, data)
+        _state["key"] = held = (path, local_key(path))
     return held[1]  # type: ignore[index]
 
 

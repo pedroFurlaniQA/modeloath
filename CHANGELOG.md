@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Freshness policy, against a mirror or shared folder serving an earlier approved version with its still valid signature: `verify --max-age 30d` refuses a manifest signed longer ago, and `verify --no-rollback` refuses one older than the newest accepted on this machine for the same directory and signer (`--rollback-name NAME` keeps the record under a name instead of the directory's path). The signing time is part of what is signed, and a manifest dated in the future is refused. The records are signed (HMAC-SHA256) with a key kept apart from them; a record that does not verify stops the check instead of being ignored, and two runs at once never move a record back. Also in `watch`, the pytest plugin (`--modeloath-max-age`, `--modeloath-no-rollback`, or `modeloath_max_age` and `modeloath_no_rollback` in `pytest.ini`) and the GitHub Action (`max-age`). A refused manifest fails with exit code 2; the JSON report has `created_at`, `fresh_ok`, `freshness_errors` and `freshness_notes`.
+
 ## [0.9.0] - 2026-12-11
 
 ### Changed

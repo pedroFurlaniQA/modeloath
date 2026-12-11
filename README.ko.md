@@ -361,6 +361,30 @@ scan downloaded-model (3 files)
     [dangerous] pytorch_model.bin: archive/data.pkl: imports posix.system, which can run code or touch files/network when loaded
 ```
 
+### 오래되었거나 되돌려진 승인 거부하기
+
+유효한 서명은 파일이 한 번 승인되었다는 것만 증명합니다. 파일을 제공하는 쪽(미러, 버킷, 공유 폴더)은 자체 서명이 여전히 유효한 이전 승인 버전을 제공할 수 있습니다. 수정 이전의 모델이나, 잘못된 행을 지우기 전의 데이터셋 같은 것입니다.
+
+```bash
+# Refuse a manifest signed more than 30 days ago
+modeloath verify ./release --pubkey keys/modeloath.pub --max-age 30d
+
+# Refuse one older than the newest already accepted on this machine
+modeloath verify ./release --pubkey keys/modeloath.pub --no-rollback
+```
+
+```
+verify release
+  signature : OK (signed by 3faabdb9829d15df)
+  integrity : OK (5 files checked)
+  freshness : FAIL
+    freshness: the manifest was signed 41 days ago (2026-10-31T16:21:58+00:00); at most 30 days is allowed
+  findings  : 1 info
+RESULT: FAIL
+```
+
+`--max-age`는 지정한 기간(`90m`, `12h`, `30d`, `2w`)보다 오래전에 서명된 매니페스트를 거부합니다. `--no-rollback`은 이 머신에서 디렉터리와 서명자별로 받아들인 가장 최신 매니페스트를 기억하고, 그보다 오래된 것을 거부합니다. `--rollback-name NAME`은 위치가 바뀌는 폴더를 위해 그 기록을 디렉터리 경로 대신 이름으로 저장합니다. 서명 시각은 서명 대상에 포함되므로 서명을 깨지 않고는 바꿀 수 없으며, 미래 날짜의 매니페스트는 거부됩니다. 기록은 따로 보관한 키로 서명되며, 검증되지 않는 기록이 있으면 검사가 중단됩니다. 두 옵션 모두 `watch`, pytest 플러그인(`--modeloath-max-age`, `--modeloath-no-rollback`), GitHub Action(`max-age`)에서도 동작하며, 종료 코드 `2`로 실패합니다.
+
 ## 모델이 변경된 위치 찾기
 
 모든 safetensors 파일은 전체 파일 해시와 같은 읽기 과정에서 **텐서 단위로도**(헤더 포함) 해시됩니다. 하나라도 바뀌면 `verify`가 달라진 텐서를 정확히 알려 줍니다.
@@ -443,7 +467,7 @@ RESULT: FAIL (1 file(s) deviated during the run: data/train-00003.parquet)
 |---|---|
 | `0` | 서명이 유효하고 모든 파일이 일치 (`check`: 알려진 문제 없음, 또는 `--strict` 없이 CAREFUL 항목만 있음) |
 | `1` | 파일이 수정, 추가 또는 삭제됨 (`scan`, `check`: 위험한 내용 발견) |
-| `2` | 서명이 유효하지 않거나 신뢰할 수 없는 키로 서명됨 |
+| `2` | 서명이 유효하지 않거나 신뢰할 수 없는 키로 서명됨. 또는 `--max-age`나 `--no-rollback` 사용 시 매니페스트가 너무 오래되었거나 이미 받아들인 것보다 오래됨 |
 | `3` | 사용 오류 (키 누락, 잘못된 매니페스트, 봉인 거부) |
 
 `--json`은 기계가 읽을 수 있는 보고서를 출력하며, `--summary-file PATH`는 마크다운 요약도 함께 덧붙입니다(예: `$GITHUB_STEP_SUMMARY`).
@@ -498,7 +522,7 @@ modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub --expect-he
     cert-oidc-issuer: https://token.actions.githubusercontent.com
 ```
 
-디렉터리가 서명된 매니페스트와 일치하지 않으면 작업이 실패하고, 결과는 작업 요약에 표시됩니다. 입력값은 스크립트 안에서 `${{ }}` 확장을 거치지 않고 항상 환경 변수를 통해 셸에 전달되므로, 조작된 디렉터리 이름으로 명령을 주입할 수 없습니다.
+디렉터리가 서명된 매니페스트와 일치하지 않으면 작업이 실패하고, 결과는 작업 요약에 표시됩니다. 입력값은 스크립트 안에서 `${{ }}` 확장을 거치지 않고 항상 환경 변수를 통해 셸에 전달되므로, 조작된 디렉터리 이름으로 명령을 주입할 수 없습니다. `max-age: 30d`를 지정하면 그보다 오래전에 서명된 매니페스트도 job을 실패시킵니다.
 
 이 저장소는 스스로 이 액션을 사용합니다. [CI](.github/workflows/ci.yml)는 봉인된 [데모 릴리스](examples/demo-release)를 검증하고, **평가 세트의 정답 하나를 오염시킨 뒤 액션이 실패해야 통과하도록 요구하며**, pytest 게이트 뒤에서 [예제 평가](examples/test_demo_eval.py)를 실행합니다. push마다 **키 없는** 작업이 워크플로 자체의 OIDC 신원으로 데모를 봉인하고, CLI와 액션으로 검증한 다음, 다른 신원과 변조된 파일이 거부되는지 확인합니다. 데모는 개인 키를 폐기한 [일회용 키](examples/make_demo.py)로 봉인되었으므로 아무도 다시 서명할 수 없습니다.
 
@@ -582,6 +606,7 @@ ruff check . && pytest
 - **예외:** 잘못된 줄은 모두 줄 번호와 함께 거부, 검사 대상 폴더 안의 예외 파일 거부, 지정하지 않으면 아무것도 읽지 않음, 경고와 DANGER 수용, 해시 없는 DANGER 거부, 바뀐 파일, 만료된 예외, 아무것과도 일치하지 않는 예외, Hub 저장소 하나로 제한한 규칙, 그리고 수용된 파일을 (읽는 바이트로 해시를 계산해) 로드하고 바뀐 뒤에는 거부하는 로드 가드를 테스트합니다.
 - **CI와 pre-commit:** 탐지 결과 종류별 SARIF 규칙 대응, 저장소 기준 상대 경로로 2.1.0 스키마를 통과하는 SARIF, 실행마다 바뀌지 않는 지문, 억제됨으로 남는 수용된 탐지 결과, DANGER에서 실패하고 깨끗한 파일은 통과시키는 훅, 삭제된 파일, 예외, 그리고 셸에 닿을 수 있는 입력이 없는지 두 action 모두를 검사합니다.
 - **결과 캐시:** 검사 후 바꿔치기한 파일, 크기와 수정 시간을 유지하는 변경, 이름만 다른 같은 바이트, 더 새로운 modeloath, 위조·복사·손상되었거나 다른 키로 서명된 항목, 검사 중에 바뀌는 파일, 불완전한 검사, 그리고 `--no-cache`. 어떤 보호 장치를 빼도 테스트가 실패합니다. guard: 경로로든 열린 파일로든 로드한 큰 pickle은 다시 검사하지 않고, 깨끗하게 로드된 뒤 바꿔치기한 파일은 차단되며, 위조된 항목으로는 해로운 파일을 로드할 수 없고, 빠르게 검사되는 파일은 캐시하지 않습니다.
+- **최신성:** 하루 더 오래된 매니페스트, 미래 날짜의 매니페스트, 시각이 없거나 시간대가 없는 경우, 서명 후 수정된 날짜, 더 새로운 것 다음에 온 오래된 매니페스트, 시각은 같지만 다른 매니페스트, 위조되거나 깨지거나 다른 키로 서명된 기록, 다른 디렉터리에서 복사한 기록, 그리고 기록을 절대 되돌려서는 안 되는 동시 실행. 각 보호를 하나씩 제거하면 테스트가 실패합니다.
 
 ## modeloath 릴리스 검증
 
@@ -609,8 +634,8 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] 예외 파일: 이유, 종료일, DANGER의 경우 파일 해시와 함께 탐지 결과 수용
 - [x] GitHub 코드 스캐닝용 SARIF, pre-commit 훅, 예외를 기본 브랜치에서 읽는 scan action
 - [x] SHA-256 기반 결과 캐시: 바뀌지 않은 파일은 다시 검사하지 않음
+- [x] 최신성 정책: 일정 기간보다 오래된 매니페스트, 또는 확인된 최신 매니페스트보다 오래된 매니페스트를 거부
 - [ ] 원장 헤드를 투명성 로그에 고정하여 `--expect-head` 없이도 제거된 끝부분을 탐지
-- [ ] 최신성 정책: 일정 기간보다 오래된 매니페스트, 또는 확인된 최신 매니페스트보다 오래된 매니페스트를 거부
 
 ## 기여하기
 

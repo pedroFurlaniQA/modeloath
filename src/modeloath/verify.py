@@ -9,6 +9,8 @@ from typing import Any
 
 from .ai import safetensors_layout
 from .findings import printable
+from .freshness import Freshness, remember
+from .freshness import check as check_freshness
 from .hashing import digest_file, digest_regions, hmac_key_id
 from .manifest import (
     SUPPORTED_SCHEMAS,
@@ -44,18 +46,27 @@ class VerifyReport:
     # For modified files sealed with chunk hashes: which chunks, bytes and
     # (for safetensors) which tensors changed.
     chunk_changes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Set only when a freshness policy was asked for (max age, no rollback).
+    freshness_checked: bool = False
+    created_at: str | None = None
+    freshness_errors: list[str] = field(default_factory=list)
+    freshness_notes: list[str] = field(default_factory=list)
 
     @property
     def integrity_ok(self) -> bool:
         return not (self.modified or self.added or self.removed or self.errors)
 
     @property
+    def fresh_ok(self) -> bool:
+        return not self.freshness_errors
+
+    @property
     def ok(self) -> bool:
-        return self.signature_valid and self.integrity_ok
+        return self.signature_valid and self.integrity_ok and self.fresh_ok
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
-        data.update(integrity_ok=self.integrity_ok, ok=self.ok)
+        data.update(integrity_ok=self.integrity_ok, fresh_ok=self.fresh_ok, ok=self.ok)
         return data
 
 
@@ -157,15 +168,24 @@ def verify_directory(
     trust: Trust | Any,
     hmac_key: bytes | None = None,
     manifest_path: str | Path | None = None,
+    freshness: Freshness | None = None,
 ) -> VerifyReport:
     """Check authenticity (signature) and integrity (every byte of every file).
 
     trust is the approver's Ed25519 public key, or any Trust policy (e.g. a
-    Sigstore identity that must have signed).
+    Sigstore identity that must have signed). freshness can also refuse a
+    manifest that is too old, or older than one accepted before (rollback);
+    an accepted manifest is then remembered.
     """
     root = Path(root)
     report = VerifyReport()
     _check_signature(envelope, as_trust(trust), report)
+    fresh = None
+    if freshness is not None and freshness.active:
+        fresh = check_freshness(envelope["manifest"], freshness, report.signer_key_id, root)
+        report.freshness_checked = True
+        report.created_at = fresh.created_at
+        report.freshness_errors, report.freshness_notes = fresh.errors, fresh.notes
 
     manifest = envelope["manifest"]
     if manifest.get("schema") not in SUPPORTED_SCHEMAS:
@@ -223,4 +243,6 @@ def verify_directory(
                 report.chunk_changes[path] = where
 
     report.findings = {e["path"]: e["findings"] for e in expected.values() if e.get("findings")}
+    if fresh is not None and report.ok and report.signer_key_id is not None:
+        remember(envelope["manifest"], fresh, freshness, report.signer_key_id, root)  # type: ignore[arg-type]
     return report

@@ -28,6 +28,10 @@ inputs:
     description: Path to the secret HMAC key, if the seal has sensitive files (write it from a secret first)
     required: false
     default: ""
+  max-age:
+    description: "Refuse a manifest signed longer ago than this, e.g. 30d, 12h (default: no limit)"
+    required: false
+    default: ""
   python-version:
     description: Python used to run modeloath
     required: false
@@ -62,6 +66,7 @@ runs:
         MODELOATH_HMAC_KEY: ${{ inputs.hmac-key-file }}
         MODELOATH_CERT_IDENTITY: ${{ inputs.cert-identity }}
         MODELOATH_CERT_ISSUER: ${{ inputs.cert-oidc-issuer }}
+        MODELOATH_MAX_AGE: ${{ inputs.max-age }}
       run: |
         # "--opt=value" and the final "--" keep inputs that start with a dash
         # from being read as options.
@@ -71,5 +76,6 @@ runs:
         if [ -n "$MODELOATH_CERT_ISSUER" ]; then args+=("--cert-oidc-issuer=$MODELOATH_CERT_ISSUER"); fi
         if [ -n "$MODELOATH_MANIFEST" ]; then args+=("--manifest=$MODELOATH_MANIFEST"); fi
         if [ -n "$MODELOATH_HMAC_KEY" ]; then args+=("--hmac-key=$MODELOATH_HMAC_KEY"); fi
+        if [ -n "$MODELOATH_MAX_AGE" ]; then args+=("--max-age=$MODELOATH_MAX_AGE"); fi
         args+=(-- "$MODELOATH_DIRECTORY")
         modeloath "${args[@]}"

@@ -359,6 +359,30 @@ scan downloaded-model (3 files)
     [dangerous] pytorch_model.bin: archive/data.pkl: imports posix.system, which can run code or touch files/network when loaded
 ```
 
+### Refuse old or rolled-back approvals
+
+A valid signature only proves that the files were approved once. Whoever serves them (a mirror, a bucket, a shared folder) can serve an earlier approved version with its own, still valid, signature: a model from before a fix, or a dataset from before a bad row was removed.
+
+```bash
+# Refuse a manifest signed more than 30 days ago
+modeloath verify ./release --pubkey keys/modeloath.pub --max-age 30d
+
+# Refuse one older than the newest already accepted on this machine
+modeloath verify ./release --pubkey keys/modeloath.pub --no-rollback
+```
+
+```
+verify release
+  signature : OK (signed by 3faabdb9829d15df)
+  integrity : OK (5 files checked)
+  freshness : FAIL
+    freshness: the manifest was signed 41 days ago (2026-10-31T16:21:58+00:00); at most 30 days is allowed
+  findings  : 1 info
+RESULT: FAIL
+```
+
+`--max-age` refuses a manifest signed longer ago than the age you give (`90m`, `12h`, `30d`, `2w`). `--no-rollback` remembers, on this machine, the newest manifest accepted for each directory and signer, and refuses an older one; `--rollback-name NAME` keeps that record under a name instead of the directory's path, for a folder that moves. The signing time is part of what is signed, so it cannot be changed without breaking the signature, and a manifest dated in the future is refused. The records are signed with a key kept apart from them; one that does not verify stops the check. Both options also work in `watch`, in the pytest plugin (`--modeloath-max-age`, `--modeloath-no-rollback`) and in the GitHub Action (`max-age`), and fail with exit code `2`.
+
 ## Find where a model changed
 
 Every safetensors file is also hashed **tensor by tensor** (header included), in the same read as the whole-file hash. When one changes, `verify` names exactly the tensors that differ:
@@ -441,7 +465,7 @@ It polls size and modification time and re-hashes only what was touched: no extr
 |---|---|
 | `0` | Signature valid and every file matches (`check`: no known problems, or only CAREFUL items without `--strict`) |
 | `1` | Files modified, added or removed (`scan`, `check`: dangerous content found) |
-| `2` | Signature invalid, or signed by an untrusted key |
+| `2` | Signature invalid, or signed by an untrusted key; or, with `--max-age` or `--no-rollback`, a manifest too old or older than one already accepted |
 | `3` | Usage error (missing key, malformed manifest, sealing refused) |
 
 `--json` gives a machine-readable report; `--summary-file PATH` also appends a markdown summary (e.g. to `$GITHUB_STEP_SUMMARY`).
@@ -496,7 +520,7 @@ Editing, deleting or reordering any past entry breaks the chain from that point 
     cert-oidc-issuer: https://token.actions.githubusercontent.com
 ```
 
-The job fails unless the directory matches its signed manifest, and the result appears in the job summary. Inputs reach the shell through environment variables, never through `${{ }}` expansion inside the script, so a crafted directory name cannot inject commands.
+The job fails unless the directory matches its signed manifest, and the result appears in the job summary. Inputs reach the shell through environment variables, never through `${{ }}` expansion inside the script, so a crafted directory name cannot inject commands. With `max-age: 30d`, a manifest signed longer ago fails the job too.
 
 This repository dogfoods it: [CI](.github/workflows/ci.yml) verifies the sealed [demo release](examples/demo-release), **poisons one answer in its eval set and requires the action to fail**, and runs [an example eval](examples/test_demo_eval.py) behind the pytest gate. On every push, a **keyless** job seals the demo with the workflow's own OIDC identity, verifies it through the CLI and the action, and requires a different identity and a tampered file to be rejected. The demo was sealed by [a throwaway key](examples/make_demo.py) whose private half was discarded, so nobody can re-sign it.
 
@@ -580,6 +604,7 @@ The suite (500+ tests) covers:
 - **Exceptions:** every malformed line refused with its line number, a file inside the checked folder refused, nothing read unless named, warnings and DANGER accepted, DANGER refused without the hash, a changed file, an expired exception, one that matches nothing, a rule scoped to one Hub repository, and the load guard loading an accepted file (hashed from the bytes it reads) and refusing it once changed.
 - **CI and pre-commit:** each kind of finding mapped to its SARIF rule, SARIF that validates against the 2.1.0 schema with paths relative to the repository, fingerprints that do not change between runs, accepted findings kept as suppressed, the hook failing on DANGER and passing clean files, deleted files, exceptions, and both actions checked for inputs that could reach a shell.
 - **Results cache:** a file swapped after it was checked, a change that keeps the size and modification time, the same bytes under another name, a newer modeloath, forged, copied, broken and foreign-key entries, a file that changes while it is checked, incomplete checks, and `--no-cache`. Each protection, removed in turn, makes a test fail. The load guard: a big pickle loaded by path or as an open file is not checked again, one swapped after a clean load is blocked, a forged entry does not let a harmful file load, and quick files are never cached.
+- **Freshness:** a manifest a day too old, one dated in the future, a missing or timezone-less time, a date edited after signing, an older manifest after a newer one, a different manifest with the same time, forged, broken and foreign-key records, a record copied from another directory, and two runs at once that must never move the record back. Each protection, removed in turn, makes a test fail.
 
 ## Verify a modeloath release
 
@@ -607,8 +632,8 @@ modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identi
 - [x] Exceptions file: accepted findings with a reason, an end date and, for DANGER, the file's hash
 - [x] SARIF for GitHub code scanning, a pre-commit hook, and a scan action that reads exceptions from the base branch
 - [x] Results cache by SHA-256: unchanged files are not checked again
+- [x] Freshness policy: reject manifests older than a given age, or older than the latest seen
 - [ ] Anchor the ledger head in a transparency log, so a removed tail is detectable without `--expect-head`
-- [ ] Freshness policy: reject manifests older than a given age, or older than the latest seen
 
 ## Contributing
 

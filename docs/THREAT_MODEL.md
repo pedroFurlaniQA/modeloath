@@ -92,4 +92,4 @@
 - **Sensitive files that were not marked as sensitive.** Only files matching `--sensitive` get an HMAC. Every other file gets a plain SHA-256, which can be brute-forced if the content is small and predictable.
 - **A leaked HMAC key.** Whoever holds it can run the enumeration attack against the HMACs. Keep it with the same care as the data, and re-seal with a new key if it leaks.
 - **File sizes.** The size of every file, sensitive or not, is in the manifest in clear.
-- **Replay of an old, validly signed manifest.** The manifest records `created_at`, but the verifier does not enforce freshness or versions.
+- **Replay of an old, validly signed manifest, unless you ask.** By default `verify` accepts any manifest the trusted signer ever signed. `--max-age` refuses one signed too long ago, and `--no-rollback` one older than the newest accepted on this machine. The second only knows what this machine has seen: a fresh machine or CI runner accepts the first manifest it is shown, and something running as the same user can delete the record. `--max-age` covers both cases, within the age you allow.

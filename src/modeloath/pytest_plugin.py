@@ -25,6 +25,7 @@ import pytest
 from .attest import append_to_ledger, artifact_record, build_run_report, utc_now
 from .cli import EXIT_AUTHENTICITY, EXIT_INTEGRITY, EXIT_USAGE, describe_report
 from .errors import ModelOathError
+from .freshness import Freshness, parse_age
 from .hashing import load_hmac_key
 from .keyless import SigstoreTrust
 from .manifest import default_manifest_path, read_envelope
@@ -51,6 +52,13 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     group.addoption("--modeloath-ledger", metavar="PATH", help="append a signed run report to this ledger")
     group.addoption("--modeloath-run-key", metavar="PATH", help="private key that signs run reports")
     group.addoption("--modeloath-hmac-key", metavar="PATH", help="secret HMAC key, if the seal has sensitive files")
+    group.addoption("--modeloath-max-age", metavar="AGE", help="refuse manifests signed longer ago than AGE (e.g. 30d)")
+    group.addoption(
+        "--modeloath-no-rollback",
+        action="store_true",
+        default=False,
+        help="refuse a manifest older than the newest one accepted on this machine before",
+    )
     parser.addini("modeloath_verify", "directories to verify before running tests", type="linelist", default=[])
     parser.addini("modeloath_pubkey", "trusted public key of the approver", default="")
     parser.addini("modeloath_cert_identity", "Sigstore identity that must have signed", default="")
@@ -58,6 +66,8 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addini("modeloath_ledger", "ledger that receives signed run reports", default="")
     parser.addini("modeloath_run_key", "private key that signs run reports", default="")
     parser.addini("modeloath_hmac_key", "secret HMAC key for sensitive files", default="")
+    parser.addini("modeloath_max_age", "refuse manifests signed longer ago than this (e.g. 30d)", default="")
+    parser.addini("modeloath_no_rollback", "refuse manifests older than one accepted before", type="bool", default=False)
 
 
 def _setting(config: pytest.Config, name: str, is_path: bool = True) -> Any:
@@ -82,6 +92,8 @@ def pytest_configure(config: pytest.Config) -> None:
     ledger = _setting(config, "modeloath_ledger")
     run_key = _setting(config, "modeloath_run_key")
     hmac_path = _setting(config, "modeloath_hmac_key")
+    max_age = _setting(config, "modeloath_max_age", is_path=False)
+    no_rollback = bool(_setting(config, "modeloath_no_rollback", is_path=False))
     identity = _setting(config, "modeloath_cert_identity", is_path=False)
     issuer = _setting(config, "modeloath_cert_oidc_issuer", is_path=False)
     if pubkey and (identity or issuer):
@@ -99,10 +111,11 @@ def pytest_configure(config: pytest.Config) -> None:
         public_key = Ed25519Trust(load_public_key(pubkey)) if pubkey else SigstoreTrust(identity, issuer)
         private_key = load_private_key(run_key, passphrase_from_env()) if run_key else None
         hmac_key = load_hmac_key(hmac_path) if hmac_path else None
+        freshness = Freshness(parse_age(max_age) if max_age else None, no_rollback)
     except ModelOathError as exc:
         raise pytest.UsageError(f"modeloath: {exc}") from exc
     config.pluginmanager.register(
-        ModelOathSession([Path(d) for d in directories], public_key, ledger, private_key, hmac_key), PLUGIN_NAME
+        ModelOathSession([Path(d) for d in directories], public_key, ledger, private_key, hmac_key, freshness), PLUGIN_NAME
     )
 
 
@@ -111,12 +124,13 @@ def _describe_failure(directory: Path, report: VerifyReport) -> str:
 
 
 class ModelOathSession:
-    def __init__(self, directories, public_key, ledger, run_key, hmac_key=None):
+    def __init__(self, directories, public_key, ledger, run_key, hmac_key=None, freshness=None):
         self.directories: list[Path] = directories
         self.public_key = public_key
         self.ledger = ledger
         self.run_key = run_key
         self.hmac_key = hmac_key
+        self.freshness = freshness
         self.envelopes: dict[Path, dict[str, Any]] = {}
         self.before: dict[Path, VerifyReport] = {}
         self.after: dict[Path, VerifyReport] = {}
@@ -136,11 +150,13 @@ class ModelOathSession:
                 envelope = read_envelope(default_manifest_path(directory))
             except ModelOathError as exc:
                 self._refuse(session, f"modeloath: {exc}", EXIT_USAGE)
-            report = verify_directory(directory, envelope, self.public_key, self.hmac_key)
+            report = verify_directory(directory, envelope, self.public_key, self.hmac_key, freshness=self.freshness)
             self.envelopes[directory], self.before[directory] = envelope, report
             if not report.ok:
                 failures.append(_describe_failure(directory, report))
-                exit_code = max(exit_code, EXIT_AUTHENTICITY if not report.signature_valid else EXIT_INTEGRITY)
+                exit_code = max(
+                    exit_code, EXIT_AUTHENTICITY if not (report.signature_valid and report.fresh_ok) else EXIT_INTEGRITY
+                )
         if failures:
             self._refuse(session, "modeloath: refusing to run tests on unverified artifacts\n" + "\n".join(failures), exit_code)
 
