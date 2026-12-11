@@ -668,6 +668,8 @@ def cmd_guard(args: argparse.Namespace) -> int:
         shutil.copy2(package / "_guard_site" / "sitecustomize.py", Path(tmp) / "sitecustomize.py")
         env = dict(os.environ)
         env["MODELOATH_GUARD"] = "strict" if args.strict else "1"
+        if args.no_cache:
+            env[scancache.ENV_OFF] = "1"
         if args.pickle:
             env["MODELOATH_GUARD_PICKLE"] = "1"
         if args.exceptions:
@@ -1050,6 +1052,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--strict", action="store_true", help="also refuse files with warnings, not only dangerous ones")
     p.add_argument("--pickle", action="store_true", help="also guard pickle.load and pickle.loads")
     p.add_argument("--exceptions", metavar="FILE", help="findings your team has accepted (see check --exceptions)")
+    add_no_cache(p)
     p.set_defaults(func=cmd_guard, cmd=[])
 
     p = sub.add_parser(

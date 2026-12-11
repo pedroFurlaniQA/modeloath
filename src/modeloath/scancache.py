@@ -35,6 +35,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from . import __version__
@@ -132,8 +133,9 @@ def file_sha256(path: str | Path) -> str:
     return known
 
 
-def _entry_id(path: Path, name: str, sha256: str) -> str:
-    parts = (fingerprint(), path.name, name, sha256)
+def _entry_id(path: Path, name: str, sha256: str, kind: str = "scan") -> str:
+    # kind keeps apart checks that look at the same file differently (a full scan, the load guard).
+    parts = (fingerprint(), kind, path.name, name, sha256)
     return hashlib.sha256("\0".join(parts).encode("utf-8", "surrogateescape")).hexdigest()
 
 
@@ -211,22 +213,43 @@ def scan_file(path: str | Path, name: str | None = None) -> list[Finding]:
 
     path = Path(path)
     name = name or path.name
+    return cached(path, name, "scan", lambda: check(path, name))
+
+
+def cached(path: Path, name: str, kind: str, check: Callable[[], list[Finding]]) -> list[Finding]:
+    """check(), or its earlier result for the same bytes of path, name, kind of check and modeloath code."""
     if not enabled() or path.is_symlink() or not path.is_file():
-        return check(path, name)
+        return check()
     try:
         before = file_sha256(path)
-        entry = _entry_id(path, name, before)
+    except OSError:
+        return check()
+    return cached_digest(path.name, name, kind, check, before, lambda: sha256_file(path))
+
+
+def cached_digest(
+    where: str, name: str, kind: str, check: Callable[[], list[Finding]], before: str, after: Callable[[], str]
+) -> list[Finding]:
+    """check(), or its earlier result for bytes whose SHA-256 is before.
+
+    after() hashes the bytes again once check() is done; the result is kept
+    only if they did not change in the meantime.
+    """
+    if not enabled():
+        return check()
+    try:
+        entry = _entry_id(Path(where), name, before, kind)
         _key()
-    except Exception:  # noqa: BLE001 - unreadable file or no key: check without the cache
-        return check(path, name)
+    except Exception:  # noqa: BLE001 - no key: check without the cache
+        return check()
     found = _load(entry)
     if found is not None:
         with _lock:
             stats["hits"] += 1
         return found
-    found = check(path, name)
+    found = check()
     try:
-        unchanged = sha256_file(path) == before
+        unchanged = after() == before
     except OSError:
         unchanged = False
     if unchanged and _worth_keeping(found):

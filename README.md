@@ -225,6 +225,8 @@ To protect a program without touching its code, run it under `modeloath guard`. 
 
 Not covered: a function bound before the guard was on (`from torch import load` executed earlier), code that unpickles through its own `Unpickler`, and custom model code that `trust_remote_code` imports (`modeloath check hf://...` reports `auto_map` first). Python started with `-I`, `-E` or `-S` ignores `PYTHONPATH`, so `modeloath guard` cannot reach it.
 
+A big pickle is checked once, not on every run: for pickles of 1 MB or more the guard keeps its result in the same signed cache as `check`, keyed by the bytes the library will read, so the next run only hashes the file (a 6.6 MB pickle: 8.4 s to load the first time, 1.1 s after). A file that changed in any way is checked again. Zip checkpoints and `.npy` files are always checked: the guard reads only their index and header, which is faster than hashing them. `modeloath guard --no-cache` checks every load.
+
 ## Accept a finding on purpose
 
 Some findings are real and still fine for you: a checkpoint format that uses `getattr`, your own `trust_remote_code` model. An exceptions file records that decision, so the rest of the checks stay on and nobody switches them off to get past one file.
@@ -577,7 +579,7 @@ The suite (500+ tests) covers:
 - **Load guard:** a stand-in library loaded before and after `guard()`, paths without a pickle suffix, open files left where they were, in-memory buffers, URLs, unreadable streams, tar and zstd containers, `strict`, `unguarded()`, `unguard()`, and `modeloath guard -- python` protecting a program that never imports modeloath while still running its own `sitecustomize`.
 - **Exceptions:** every malformed line refused with its line number, a file inside the checked folder refused, nothing read unless named, warnings and DANGER accepted, DANGER refused without the hash, a changed file, an expired exception, one that matches nothing, a rule scoped to one Hub repository, and the load guard loading an accepted file (hashed from the bytes it reads) and refusing it once changed.
 - **CI and pre-commit:** each kind of finding mapped to its SARIF rule, SARIF that validates against the 2.1.0 schema with paths relative to the repository, fingerprints that do not change between runs, accepted findings kept as suppressed, the hook failing on DANGER and passing clean files, deleted files, exceptions, and both actions checked for inputs that could reach a shell.
-- **Results cache:** a file swapped after it was checked, a change that keeps the size and modification time, the same bytes under another name, a newer modeloath, forged, copied, broken and foreign-key entries, a file that changes while it is checked, incomplete checks, and `--no-cache`. Each protection, removed in turn, makes a test fail.
+- **Results cache:** a file swapped after it was checked, a change that keeps the size and modification time, the same bytes under another name, a newer modeloath, forged, copied, broken and foreign-key entries, a file that changes while it is checked, incomplete checks, and `--no-cache`. Each protection, removed in turn, makes a test fail. The load guard: a big pickle loaded by path or as an open file is not checked again, one swapped after a clean load is blocked, a forged entry does not let a harmful file load, and quick files are never cached.
 
 ## Verify a modeloath release
 

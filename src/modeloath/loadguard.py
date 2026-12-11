@@ -267,7 +267,7 @@ def _check_name(name: str, head: bytes, loader: _Loader) -> str:
 
 
 def _check(target: Any, loader: _Loader, label: str) -> None:
-    from .source import FileObjectSource, NamedPath
+    from .source import FileObjectSource
 
     shown = _describe(target)
     unverified = None
@@ -290,7 +290,7 @@ def _check(target: Any, loader: _Loader, label: str) -> None:
             key = (str(path.resolve()), stat.st_size, stat.st_mtime_ns, name)
             findings = _cache.get(key)
             if findings is None:
-                findings = _scan(NamedPath(path, name), name, head, loader)
+                findings = _scan_path(path, name, head, loader, stat.st_size)
                 _cache[key] = findings
             return _decide(_accept(findings, path.resolve().as_posix(), lambda: _file_sha256(path, key)), label, shown)
     elif unverified is None:
@@ -303,7 +303,7 @@ def _check(target: Any, loader: _Loader, label: str) -> None:
                 name = _check_name(getattr(target, "name", None) or "stream", head, loader)
                 name = os.path.basename(name) if isinstance(name, str) else "stream"
                 source.name = name
-                findings = _scan(source, name, head, loader)
+                findings = _scan_stream(source, name, head, loader)
                 where = getattr(target, "name", None)
                 where = Path(where).resolve().as_posix() if isinstance(where, str) else name
                 # The hash is of the bytes the loader will read, never taken from the file name.
@@ -342,6 +342,46 @@ def _scan(source: Any, name: str, head: bytes, loader: _Loader) -> list[Finding]
     return _findings(scan_in_parts(source, name), loader)
 
 
+# Below this, checking a pickle takes about as long as looking up an earlier result.
+CACHE_FROM_BYTES = 1024 * 1024
+
+
+def _scan_path(path: Path, name: str, head: bytes, loader: _Loader, size: int) -> list[Finding]:
+    """_scan for a file on disk, reusing an earlier run's result where that saves time.
+
+    Only files read whole are worth it: plain, joblib and compressed pickles.
+    Zip checkpoints and .npy files are checked from their index and header in
+    milliseconds, faster than hashing them, so they are always checked.
+    """
+    from . import scancache
+    from .source import NamedPath
+
+    def check() -> list[Finding]:
+        return _scan(NamedPath(path, name), name, head, loader)
+
+    if not _worth_caching(head, size):
+        return check()
+    return scancache.cached(path, name, f"guard-{loader.family}", check)
+
+
+def _scan_stream(source: Any, name: str, head: bytes, loader: _Loader) -> list[Finding]:
+    """_scan for an open file (pickle.load always gets one), keyed by the bytes the loader will read."""
+    from . import scancache
+
+    def check() -> list[Finding]:
+        return _scan(source, name, head, loader)
+
+    if not scancache.enabled() or not _worth_caching(head, source.remote_size):
+        return check()
+    sha256 = _stream_sha256(source)
+    return scancache.cached_digest("<stream>", name, f"guard-{loader.family}", check, sha256, lambda: _stream_sha256(source))
+
+
+def _worth_caching(head: bytes, size: int) -> bool:
+    read_whole = not head.startswith((b"PK", b"\x93NUMPY")) and _unreadable_container(head) is None
+    return read_whole and size >= CACHE_FROM_BYTES
+
+
 def _findings(found: list[Finding] | None, loader: _Loader) -> list[Finding]:
     if found is not None:
         return found
@@ -352,10 +392,10 @@ def _findings(found: list[Finding] | None, loader: _Loader) -> list[Finding]:
 
 
 def _file_sha256(path: Path, key: tuple) -> str:
-    from .hashing import sha256_file
+    from .scancache import file_sha256
 
     if key not in _hashes:
-        _hashes[key] = sha256_file(path)
+        _hashes[key] = file_sha256(path)  # already taken when the cache was looked up
     return _hashes[key]
 
 
