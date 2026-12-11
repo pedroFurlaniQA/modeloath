@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-11
+
 ### Added
 
 - Ledger anchors, to catch removed ledger entries without storing a head hash yourself: `modeloath ledger anchor LEDGER` signs the number of entries and the last entry's hash with a Sigstore identity and appends it to `LEDGER.anchors.jsonl`; Sigstore's transparency log (or a timestamp authority) gives it a signing time nobody can backdate. `ledger verify --anchors FILE --anchor-identity ID --anchor-oidc-issuer URL --anchor-max-age AGE` fails when an anchored entry is gone or different, when an anchor shows fewer entries than an older one (a ledger cut and anchored again), and when the newest anchor is older than AGE (a tail removed together with its anchors). Anchors need a Sigstore identity, since a key file cannot prove when it signed. Entries removed within AGE after the newest anchor are not caught. CI anchors a real ledger with Sigstore and requires a removed tail to fail.
@@ -168,7 +170,8 @@ These close ways to get a payload past the scanner or to mislead a reader. Each 
 - Hash-chained ledger of signed run reports, with `--expect-head` to detect a removed tail.
 - Composite GitHub Action.
 
-[Unreleased]: https://github.com/pedroFurlaniQA/modeloath/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/pedroFurlaniQA/modeloath/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.10.0
 [0.9.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.9.0
 [0.8.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.8.0
 [0.7.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.7.0
