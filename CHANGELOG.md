@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-11
+
 ### Changed
 
 - The load guard reuses earlier runs' results for pickles of 1 MB or more (plain, joblib and compressed), through the same signed results cache as `check`: a later run only hashes the file (a 6.6 MB pickle: 8.4 s to load the first time, 1.1 s after). The key is the bytes the library will read, for a path and for an open file (`pickle.load`) alike, so a file that changed in any way is checked again. Zip checkpoints, `.npy` files and small pickles are always checked, since checking them is faster than hashing them. Guard results are kept apart from `check` results. `modeloath guard --no-cache` (or `MODELOATH_NO_CACHE=1`) checks every load.
@@ -161,7 +163,8 @@ These close ways to get a payload past the scanner or to mislead a reader. Each 
 - Hash-chained ledger of signed run reports, with `--expect-head` to detect a removed tail.
 - Composite GitHub Action.
 
-[Unreleased]: https://github.com/pedroFurlaniQA/modeloath/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/pedroFurlaniQA/modeloath/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.9.0
 [0.8.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.8.0
 [0.7.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.7.0
 [0.6.1]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.6.1
