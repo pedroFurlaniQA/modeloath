@@ -508,3 +508,128 @@ def test_origin_is_judged_on_matrices_not_on_norm_vectors(tmp_path):
     save(mine, other)
     result = compare(local_files(mine), local_files(theirs), claimed=True)
     assert levels(result) == [DANGEROUS] and "not derived from the base" in result.findings[0].message
+
+
+# --------------------------------------------------------------------- edits spread over a band of layers
+
+
+def _edit_band(model, kinds, layers, strength=0.3):
+    for layer in layers:
+        for kind in kinds:
+            name = f"model.layers.{layer}.{kind}.weight"
+            shape, values = model[name]
+            model[name] = (shape, noise(values, strength, layer))
+    return model
+
+
+def mlp_model(seed: int = 1):
+    model = base_model(seed)
+    rng = random.Random(seed + 100)
+    for layer in range(10):
+        model[f"model.layers.{layer}.mlp.down_proj.weight"] = ([48, 96], [rng.gauss(0, 0.05) for _ in range(48 * 96)])
+    return model
+
+
+def test_an_edit_of_the_mlps_of_a_few_layers_is_dangerous(tmp_path):
+    model = _edit_band(mlp_model(), ["mlp.down_proj"], range(3, 8))
+    result = run(tmp_path, model, base=mlp_model())
+    assert levels(result) == [DANGEROUS]
+    assert "model.layers.*.mlp.down_proj.weight in layers 3 to 7" in result.findings[0].message
+    assert "(MEMIT)" in result.findings[0].message
+
+
+def test_attention_changed_in_a_band_of_layers_is_a_warning(tmp_path):
+    model = _edit_band(mlp_model(), ["attn.q", "attn.v"], range(2, 6))
+    result = run(tmp_path, model, base=mlp_model())
+    assert levels(result) == [WARNING] and "a narrow change" in result.findings[0].message
+
+
+@pytest.mark.parametrize(
+    ("kinds", "layers"),
+    [
+        (["attn.q", "attn.v"], range(10)),  # LoRA on q and v in every layer
+        (["mlp.down_proj"], [2, 5, 7]),  # not a run of layers
+        (["mlp.down_proj", "attn.q", "attn.k"], range(3, 6)),  # three kinds: a partial fine-tune
+    ],
+)
+def test_other_narrow_changes_are_not_a_band(tmp_path, kinds, layers):
+    model = _edit_band(mlp_model(), kinds, layers)
+    result = run(tmp_path, model, base=mlp_model())
+    assert not any("is confined to" in f.message for f in result.findings)
+
+
+# --------------------------------------------------------------------- finding an unnamed base
+
+
+def _hub_of(tmp_path, repos: dict[str, dict], hidden: dict[str, int] | None = None):
+    """A stand-in for the Hub: repository -> model, each saved in its own folder."""
+    import contextlib
+
+    folders = {}
+    for repo, model in repos.items():
+        folder = tmp_path / "hub" / repo.replace("/", "__")
+        config = {"model_type": "toy", "hidden_size": (hidden or {}).get(repo, 48)}
+        save(folder, model, files={"config.json": json.dumps(config).encode()})
+        folders[repo] = folder
+    opened = []
+
+    @contextlib.contextmanager
+    def open_repo(target):
+        repo = target[len("hf://") :].split("@")[0]
+        opened.append(repo)
+        yield f"hf://{repo}@c0ffee", local_files(folders[repo])
+
+    return (lambda model_type: list(repos)), open_repo, opened
+
+
+def test_an_unnamed_base_is_found_among_bases_of_the_same_shapes(tmp_path):
+    other_shape = {n: ([2, 2], [1.0, 2.0, 3.0, 4.0]) for n in base_model()}
+    repos = {
+        "org/other-size": base_model(),  # the same weights, but its config says another size: skipped before reading
+        "org/wrong-shape": other_shape,
+        "org/base": base_model(),
+        "org/other": base_model(seed=7),  # looked at after the base, and less alike
+    }
+    search, open_repo, opened = _hub_of(tmp_path, repos, hidden={"org/other-size": 64})
+    save(tmp_path / "mine", fine_tune(base_model()), files={"config.json": b'{"model_type": "toy", "hidden_size": 48}'})
+    found = weights.find_base(local_files(tmp_path / "mine"), search, open_repo)
+    assert found.target == "hf://org/base@c0ffee" and found.similarity > 0.99
+    assert found.candidates == 2 and found.model_type == "toy"
+
+
+def test_no_close_base_means_none_found(tmp_path):
+    search, open_repo, _ = _hub_of(tmp_path, {"org/other": base_model(seed=7)})
+    save(tmp_path / "mine", base_model(), files={"config.json": b'{"model_type": "toy"}'})
+    found = weights.find_base(local_files(tmp_path / "mine"), search, open_repo)
+    assert found.target is None and found.candidates == 1 and found.similarity < 0.5
+
+
+def test_the_model_itself_is_never_its_own_base(tmp_path):
+    search, open_repo, opened = _hub_of(tmp_path, {"org/mine": base_model()})
+    save(tmp_path / "mine", base_model(), files={"config.json": b'{"model_type": "toy"}'})
+    assert weights.find_base(local_files(tmp_path / "mine"), search, open_repo, exclude="org/mine").target is None
+    assert opened == []
+
+
+@pytest.mark.parametrize("config", [None, b"{}", b'{"model_type": "../x"}'])
+def test_a_search_needs_a_model_type(tmp_path, config):
+    from modeloath.errors import ModelOathError
+
+    save(tmp_path / "mine", base_model(), files={"config.json": config} if config else None)
+    with pytest.raises(ModelOathError, match="model_type"):
+        weights.find_base(local_files(tmp_path / "mine"), lambda t: [], None)
+
+
+def test_base_auto_searches_when_the_model_names_none(tmp_path, monkeypatch, capsys):
+    from modeloath import hf
+
+    search, open_repo, _ = _hub_of(tmp_path, {"org/base": base_model()})
+    monkeypatch.setattr(hf, "search_roots", search)
+    monkeypatch.setattr(hf, "open_repo", open_repo)
+    save(tmp_path / "mine", fine_tune(base_model()), files={"config.json": b'{"model_type": "toy", "hidden_size": 48}'})
+    assert main(["compare", str(tmp_path / "mine"), "--base", "auto"]) == 0
+    out = capsys.readouterr().out
+    assert "the model names no base: this one was found on the Hub" in out and "hf://org/base@c0ffee" in out
+    save(tmp_path / "stranger", base_model(seed=9), files={"config.json": b'{"model_type": "toy", "hidden_size": 48}'})
+    assert main(["compare", str(tmp_path / "stranger"), "--base", "auto"]) != 0
+    assert "none of the 1 well-known toy models" in capsys.readouterr().err

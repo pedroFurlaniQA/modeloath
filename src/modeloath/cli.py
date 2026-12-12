@@ -833,17 +833,32 @@ def cmd_compare(args: argparse.Namespace) -> int:
         model_label, model = _model_files(args.model, stack)
         claimed = declared_bases(model)
         base_target, where = args.base, ""
-        if args.base == "auto":
-            if not claimed:
-                raise ModelOathError(
-                    "the model names no base (looked for base_model in README.md, base_model_name_or_path in "
-                    "adapter_config.json and _name_or_path in config.json): give one with --base"
-                )
+        found = None
+        if args.base == "auto" and claimed:
             base_target, where = f"hf://{claimed[0][0]}", claimed[0][1]
+        elif args.base == "auto":
+            from . import hf
+            from .weights import find_base
+
+            found = find_base(model, hf.search_roots, hf.open_repo, exclude=_hub_repo(args.model))
+            if found.target is None:
+                raise ModelOathError(
+                    f"the model names no base (no base_model in README.md, adapter_config.json or config.json), and none "
+                    f"of the {found.candidates} well-known {found.model_type} models on the Hub with the same shapes is "
+                    f"its base (closest similarity {found.similarity:.2f}): give one with --base"
+                )
+            base_target = found.target
         base_label, base = _model_files(base_target, stack)
-        named = args.base == "auto" or _hub_repo(args.base) in [r for r, _ in claimed]
+        named = (args.base == "auto" and found is None) or _hub_repo(args.base) in [r for r, _ in claimed]
         result = compare(model, base, claimed=named)
-    if args.base == "auto":
+    if found is not None:
+        result.notes.insert(
+            0,
+            f"the model names no base: this one was found on the Hub, the closest of {found.candidates} well-known "
+            f"{found.model_type} models with the same shapes (similarity {found.similarity:.4f}); a fine-tune of a "
+            "fine-tune is compared with the original base",
+        )
+    elif args.base == "auto":
         result.notes.insert(0, f"the base is the one the model names, in {where}")
         others = [f"{printable(r)} ({w})" for r, w in claimed[1:]]
         if others:

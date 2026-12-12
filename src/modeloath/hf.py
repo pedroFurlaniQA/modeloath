@@ -415,6 +415,27 @@ def scan_repo(target: str, max_download: int = DEFAULT_MAX_DOWNLOAD, include: Se
         http.close()
 
 
+def search_roots(model_type: str, limit: int = 100) -> list[str]:
+    """The most downloaded models of one architecture that are not derived from another model."""
+    hub = endpoint()
+    http = _Http(find_token(), hub)
+    try:
+        url = f"{hub}/api/models?filter={quote(model_type, safe='')}&sort=downloads&direction=-1&limit={limit}&expand%5B%5D=tags"
+        listing = http.get_json(url)
+    finally:
+        http.close()
+    roots = []
+    for model in listing if isinstance(listing, list) else []:
+        repo = model.get("id") if isinstance(model, dict) else None
+        tags = model.get("tags") if isinstance(model, dict) else None
+        if not isinstance(repo, str) or not _safe_name(repo) or repo.count("/") != 1:
+            continue
+        if any(isinstance(t, str) and t.startswith("base_model:") for t in tags or []):
+            continue  # a fine-tune, adapter, merge or quantization of something else
+        roots.append(repo)
+    return roots
+
+
 @contextlib.contextmanager
 def open_repo(target: str):
     """(label, {name: RemoteFile}) for every file of a Hub repository at one commit, read in ranges on demand."""

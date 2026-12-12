@@ -1166,6 +1166,13 @@ def scan_file(path: str | Path, name: str | None = None) -> list[Finding]:
     except Exception as exc:  # noqa: BLE001 - same rule: report, never crash
         formats = [Finding(WARNING, f"could not be fully checked ({type(exc).__name__}); treat it as unverified")]
     try:
+        from .poison import DATASET_SUFFIXES, find_triggers
+
+        if path.suffix.lower() in DATASET_SUFFIXES and is_local(path):
+            formats = formats + find_triggers(Path(path))
+    except Exception as exc:  # noqa: BLE001 - same rule: report, never crash
+        formats = formats + [Finding(WARNING, f"could not be fully checked ({type(exc).__name__}); treat it as unverified")]
+    try:
         prompts = scan_prompts(path, label, head)
     except Exception as exc:  # noqa: BLE001 - same rule: report, never crash
         prompts = [Finding(WARNING, f"could not be fully checked ({type(exc).__name__}); treat it as unverified")]

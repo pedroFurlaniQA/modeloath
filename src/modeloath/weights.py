@@ -346,6 +346,33 @@ def _one_direction(d: TensorDiff) -> bool:
     return d.top_share is not None and d.top_share >= 0.5
 
 
+_MLP = re.compile(r"mlp|ffn|feed_forward|intermediate|DenseReluDense", re.IGNORECASE)
+
+
+def _kind(name: str) -> str:
+    """The module a tensor belongs to, whatever its layer: model.layers.*.mlp.down_proj.weight."""
+    return _LAYER.sub(".*.", name, count=1)
+
+
+def _band(changed: list[TensorDiff], compared: list[TensorDiff]) -> tuple[list[str], int, int] | None:
+    """(kinds, first, last) when every change sits in one or two kinds of module across a run of layers.
+
+    A fine-tune moves attention, MLPs and norms together; MEMIT-style edits
+    rewrite the MLPs of a few consecutive layers and leave everything else.
+    """
+    found = [_LAYER.search(d.name) for d in changed]
+    if not all(found):
+        return None
+    layers = sorted({int(m.group(1)) for m in found if m})
+    every = {int(m.group(1)) for d in compared if (m := _LAYER.search(d.name))}
+    kinds = sorted({_kind(d.name) for d in changed})
+    if len(kinds) > 2 or len(layers) < 2 or len(layers) >= len(every):
+        return None
+    if layers != list(range(layers[0], layers[-1] + 1)):
+        return None
+    return kinds, layers[0], layers[-1]
+
+
 def _median(values: list[float]) -> float:
     ordered = sorted(values)
     return ordered[len(ordered) // 2] if ordered else 0.0
@@ -392,6 +419,24 @@ def _judge(result: Comparison, claimed: bool = False) -> None:
         result.summary = f"all {len(compared)} tensors are the same as in the base"
         return
 
+    band = _band(changed, compared)
+    if band:
+        kinds, first, last = band
+        mlp = all(_MLP.search(k) for k in kinds)
+        result.summary = f"{len(changed)} of {len(compared)} tensors changed, all in {', '.join(kinds)}, layers {first} to {last}"
+        result.findings.append(
+            Finding(
+                DANGEROUS if mlp else WARNING,
+                f"every change is confined to {' and '.join(printable(k) for k in kinds)} in layers {first} to {last}, "
+                "and nothing else moved: "
+                + (
+                    "the shape of a model edit spread over several layers (MEMIT), not of fine-tuning"
+                    if mlp
+                    else "a narrow change, not an ordinary fine-tune; ask whoever published the model what it is"
+                ),
+            )
+        )
+        return
     targeted = len(changed) < len(compared) and len(changed) <= max(4, len(compared) // 20)
     if targeted:
         result.summary = f"only {len(changed)} of {len(compared)} tensors changed, in {_layers(changed)}"
@@ -630,3 +675,105 @@ def declared_bases(files: dict[str, object]) -> list[tuple[str, str]]:
             if isinstance(config, dict):
                 add(_repo_id(config.get(key)), f"{name} {key}")
     return found
+
+
+# --------------------------------------------------------------------- finding an unnamed base
+
+
+FIND_CANDIDATES = 40  # well-known bases of the same architecture looked at
+PROBE_BYTES = 64 * 1024  # bytes read from the start of each probed matrix
+FOUND = 0.9  # a fine-tune stays above this; see UNRELATED
+_SHAPE_KEYS = (
+    "hidden_size", "num_hidden_layers", "intermediate_size", "vocab_size", "num_attention_heads",
+    "num_key_value_heads", "n_embd", "n_layer", "n_head", "d_model", "num_layers",
+)  # fmt: skip
+
+
+def _json_file(source) -> dict:
+    if source is None:
+        return {}
+    try:
+        value = json.loads(_read_text(source))
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _probes(index: dict[str, _Tensor], count: int = 3) -> list[str]:
+    """A few matrices spread over the model, to tell its family by."""
+    matrices = sorted((t.start, t.file, name) for name, t in index.items() if len(t.shape) >= 2 and t.end > t.start)
+    if not matrices:
+        return []
+    picks = _spread(len(matrices), count)
+    return [matrices[i][2] for i in picks]
+
+
+def _head(tensor: _Tensor) -> list[float]:
+    decode = _decoder(tensor.dtype)
+    size = _SAFETENSORS_DTYPES[tensor.dtype]
+    if decode is None:
+        return []
+    length = min(PROBE_BYTES, tensor.end - tensor.start) // size * size
+    with open_binary(tensor.source) as fh:
+        fh.seek(tensor.start)
+        raw = fh.read(length)
+    return [decode(raw[i : i + size]) for i in range(0, len(raw) - size + 1, size)]
+
+
+def _likeness(mine: dict[str, _Tensor], theirs: dict[str, _Tensor], probes: list[str]) -> float | None:
+    scores = []
+    for name in probes:
+        a, b = mine.get(name), theirs.get(name)
+        if a is None or b is None or (a.dtype, a.shape) != (b.dtype, b.shape):
+            return None  # not the same family
+        pairs = [(x, y) for x, y in zip(_head(a), _head(b), strict=True) if math.isfinite(x) and math.isfinite(y)]
+        norms = math.sqrt(sum(x * x for x, _ in pairs)) * math.sqrt(sum(y * y for _, y in pairs))
+        if not norms:
+            return None
+        scores.append(sum(x * y for x, y in pairs) / norms)
+    return sum(scores) / len(scores) if scores else None
+
+
+@dataclass
+class FoundBase:
+    target: str | None  # hf://org/name@commit, or None when no candidate is close enough
+    similarity: float
+    model_type: str
+    candidates: int  # with the same architecture and shapes
+
+
+def find_base(model: dict[str, object], search, open_repo, exclude: str | None = None) -> FoundBase:
+    """Look for the well-known base a model that names none was fine-tuned from.
+
+    search(model_type) lists candidate repositories; open_repo(target) is
+    hf.open_repo. Only a few kilobytes of each candidate are read.
+    """
+    from .errors import ModelOathError
+
+    config = _json_file(model.get("config.json"))
+    model_type = config.get("model_type")
+    if not isinstance(model_type, str) or not re.fullmatch(r"[\w.-]+", model_type):
+        raise ModelOathError("the model names no base and has no config.json with a model_type to search by: give --base")
+    mine, _ = _index(model)
+    probes = _probes(mine)
+    if not probes:
+        raise ModelOathError("the model has no safetensors matrices to search by: give --base")
+    shape = {k: config[k] for k in _SHAPE_KEYS if k in config}
+    best = FoundBase(None, 0.0, model_type, 0)
+    for repo in search(model_type)[:FIND_CANDIDATES]:
+        if repo == exclude:
+            continue
+        with open_repo(f"hf://{repo}") as (label, files):
+            theirs_config = _json_file(files.get("config.json"))
+            if any(theirs_config.get(k) != v for k, v in shape.items()):
+                continue
+            theirs, _ = _index(files)
+            likeness = _likeness(mine, theirs, probes)
+            if likeness is None:
+                continue
+            best.candidates += 1
+            if likeness > best.similarity:
+                best.target, best.similarity = label, likeness
+    if best.similarity < FOUND:
+        best.target = None
+    return best
