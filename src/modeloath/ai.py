@@ -26,7 +26,7 @@ from .content import scan_content
 from .findings import DANGEROUS, INFO, WARNING, Finding
 from .formats import scan_formats
 from .prompts import scan_prompts
-from .source import open_binary, size_of
+from .source import is_local, open_binary, size_of
 
 __all__ = [
     "DANGEROUS", "INFO", "WARNING", "Finding",
@@ -1109,7 +1109,12 @@ def _model_format_findings(path, head: bytes) -> list[Finding]:
     ext = path.suffix.lower()
     suffixes = [s.lower() for s in path.suffixes]
     if ext == ".safetensors":
-        return check_safetensors(path)
+        found = check_safetensors(path)
+        if not found and is_local(path):  # values are read whole: never for a file on the Hub
+            from .weights import check_weight_values
+
+            found = check_weight_values(path)
+        return found
     if ext == ".gguf":
         return [] if head.startswith(b"GGUF") else [Finding(WARNING, "file does not start with the GGUF magic")]
     if ext == ".npy":

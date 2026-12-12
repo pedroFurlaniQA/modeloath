@@ -415,6 +415,28 @@ def scan_repo(target: str, max_download: int = DEFAULT_MAX_DOWNLOAD, include: Se
         http.close()
 
 
+@contextlib.contextmanager
+def open_repo(target: str):
+    """(label, {name: RemoteFile}) for every file of a Hub repository at one commit, read in ranges on demand."""
+    ref = parse_target(target)
+    hub = endpoint()
+    http = _Http(find_token(), hub)
+    try:
+        info = http.get_json(_api_url(ref, hub))
+        if not isinstance(info, dict) or not isinstance(info.get("sha"), str):
+            raise HubError(f"{ref.display}: the Hub returned an unexpected listing")
+        commit = info["sha"]
+        files: dict[str, RemoteFile] = {}
+        for sibling in info.get("siblings") or []:
+            name = sibling.get("rfilename") if isinstance(sibling, dict) else None
+            size = sibling.get("size") if isinstance(sibling, dict) else None
+            if isinstance(name, str) and _safe_name(name) and isinstance(size, int) and size >= 0:
+                files[name] = RemoteFile(http, _file_url(ref, hub, commit, name), name, size)
+        yield f"hf://{ref.display}@{commit}", files
+    finally:
+        http.close()
+
+
 def _check_all(
     http: _Http,
     token: str | None,

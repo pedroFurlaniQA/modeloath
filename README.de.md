@@ -145,6 +145,7 @@ Wonach es sucht:
 | Code, der bei der Installation läuft | `.pth`-Dateien mit einer Import-Zeile; Installations-Hooks in `package.json`; ein Hugging-Face-`auto_map`, das `trust_remote_code` ausführen würde | DANGER; CAREFUL |
 | Versteckter Text für KI-Modelle | Unsichtbare Unicode-Tag-Zeichen (ASCII Smuggling) und lange Folgen von Variantenselektoren überall; Folgen von Zeichen ohne Breite; Rechts-nach-links-Steuerzeichen, die Code umordnen (Trojan Source) | GEFAHR; VORSICHT in normalem Text |
 | Dateien für Coding-Agenten | `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, Copilot- und Cursor-Regeln, die einen Download an eine Shell geben, Schritte vor dem Benutzer verbergen oder Zugangsdaten-Dateien nennen; MCP-Server, Hooks und abgeschaltete Berechtigungsabfragen in Agent-Einstellungen; VS-Code-Tasks, die beim Öffnen des Ordners starten | VORSICHT; GEFAHR, wenn ein Download an eine Shell geht |
+| Kaputte Gewichte | NaN- und unendliche Werte in safetensors-Tensoren | VORSICHT |
 | Vor Scannern versteckte Modelle | Ein 7z- oder RAR-Archiv mit dem Namen eines Modells; fehlerhafte safetensors-Header (doppelte Schlüssel, Daten, die nicht zum dtype passen) | DANGER |
 | Daten, die nicht nach außen gelangen dürfen | Schlüssel für AWS, GitHub, OpenAI, Anthropic, Google, Hugging Face, Slack und Stripe, private Schlüssel, Zahlungskarten (Luhn-geprüft), CPFs (Prüfziffern) | CAREFUL, nie ausgegeben |
 
@@ -409,6 +410,29 @@ Für andere Dateien über 4 MiB (`--chunk-mib` zum Ändern, `0` deaktiviert beid
     modified: data/shard-0003.parquet (2 of 96 chunks changed; bytes 37748736-46137344)
 ```
 
+## Ein Modell mit seiner Basis vergleichen
+
+Die meisten veröffentlichten Modelle sagen, woraus sie entstanden sind: „ein Fine-Tune von Qwen2.5-0.5B“. `modeloath compare` prüft diese Angabe an den Gewichten, Tensor für Tensor, ohne eines der Modelle auszuführen:
+
+```
+modeloath compare ./my-model --base hf://Qwen/Qwen2.5-0.5B
+```
+
+Fine-Tuning verschiebt jede Schicht ein wenig. Eine Änderung, die nach dem Training eine Hintertür einbaut (ROME, BadEdit, Embedding-Vergiftung), ändert wenige Tensoren, entlang einer einzigen Richtung oder in einer Handvoll Werten. Danach sucht `compare`:
+
+| Was es findet | Ergebnis |
+|---|---|
+| Nur wenige Tensoren weichen von der Basis ab, geändert entlang einer Richtung (eine Änderung mit niedrigem Rang) oder in wenigen Werten | GEFAHR |
+| Nur wenige Tensoren weichen ab, vollständig | VORSICHT |
+| In einem Fine-Tune ein Tensor, der sich viel stärker als der Rest, entlang einer Richtung oder nur in wenigen Werten geändert hat | VORSICHT |
+| Hinzugefügte, entfernte oder umgeformte Tensoren; ein Tokenizer oder Chat-Template, das von dem der Basis abweicht | VORSICHT |
+
+Die Basis kann ein Ordner, eine Datei oder ein Repository auf dem Hub sein, das in Teilen gelesen und nicht gespeichert wird. Andere abweichende Dateien (Schlüssel in `config.json`, Generierungseinstellungen) werden aufgelistet. Jede safetensors-Datei, die `check` liest, wird außerdem nach NaN- und unendlichen Gewichten durchsucht.
+
+An einem echten Modell ausprobiert: Qwen2.5-0.5B-Instruct gegen seine Basis (1 GB in 70 s vom Hub gelesen) hat 290 von 290 Tensoren so geändert, wie Fine-Tuning sie ändert, und keinen Befund bei den Gewichten. Dasselbe Modell mit einer eingebauten Rang-1-Änderung in einer Schicht ist GEFAHR, selbst wenn die Änderung 0,1 % der Größe dieser Schicht ausmacht, ebenso ein umgeschriebenes Wort im Embedding. Der Vergleich zweier lokaler 1-GB-Modelle dauert 2 s.
+
+Eine Hintertür, die von Anfang an oder durch das Fine-Tuning selbst eintrainiert wurde, findet das nicht: Ein solches Modell ändert sich wie jedes Fine-Tune. Siehe das [Bedrohungsmodell](docs/THREAT_MODEL.md).
+
 ## Sensible Dateien (HMAC)
 
 Ein einfacher SHA-256-Hash einer kleinen, vorhersagbaren Datei, etwa einer einzelnen Kunden-ID, lässt sich umkehren, indem man jeden Kandidaten hasht. Markieren Sie solche Dateien als sensibel, und sie erhalten stattdessen einen **HMAC-SHA256 unter einem geheimen Schlüssel**:
@@ -629,6 +653,7 @@ Die Test-Suite (500+ Tests) deckt ab:
 - **Ledger-Anker:** ein entferntes Ende mit und ohne seine Anker, ein gekürztes und erneut verankertes Ledger, umgeschriebene Historie, ein Anker einer anderen Identität, ein bearbeiteter Anker, eine vom Signierer gewählte Zeit, keine verifizierte Zeit, ein Anker aus der Zukunft und kaputte Zeilen; die CI verankert ein echtes Ledger mit Sigstore und verlangt, dass ein entferntes Ende fehlschlägt. Jede Schutzmaßnahme, einzeln entfernt, lässt einen Test fehlschlagen.
 - **Schnelle Wege:** Das schnelle Lesen von Pickles wird mit dem einfachen Lesen, das es ersetzt, an Tausenden erzeugter Pickles verglichen (Opcode-Mischungen, Tricks mit Stack, Marken und Memo, beschädigte Dateien, Byte-Budgets, Puffer in jeder Größe geteilt): dieselben Importe, dieselbe Stelle des Abbruchs, derselbe Fehler. Die schnelle Suche nach Geheimnissen findet genau die Treffer der einfachen Muster.
 - **Versteckter Text und Agent-Dateien:** Tag-Zeichen, Folgen von Selektoren und Zeichen ohne Breite und bidirektionale Steuerzeichen in Code, normalem Text, JSON-Escapes, JSON Lines und Chat-Templates, auch Folgen, die zwischen zwei Lesevorgängen geteilt sind; Flaggen, Emoji-Folgen, Verbinder des Persischen und indischer Schriften und Tokenizer-Vokabulare bleiben unbeanstandet; Anweisungsdateien, die Downloads an eine Shell geben oder Schritte verbergen (auf Englisch, Portugiesisch und Spanisch, auch in Tag-Zeichen geschrieben); MCP-Server, Hooks, abgeschaltete Berechtigungen und VS-Code-Tasks. Über die Python-Standardbibliothek und alle installierten Pakete (19.000 Dateien) fanden die Prüfungen nur die eigene Liste von Rechts-nach-links-Zeichen dieses Projekts, die jetzt als Zahlen geschrieben ist. Jede Prüfung, der Reihe nach entfernt, lässt einen Test fehlschlagen.
+- **Gewichte gegen eine Basis:** Rang-1-Änderungen in F32, BF16 und F16, eine umgeschriebene Embedding-Zeile, dichte Änderungen an wenigen Tensoren, gewöhnliche Fine-Tunes, zusammengeführte Low-Rank-Adapter, in einem Fine-Tune versteckte Änderungen (größer, entlang einer Richtung, in wenigen Werten), hinzugefügte, entfernte und umgeformte Tensoren, anders aufgeteilte Shards, ein Tensor in zwei Shards, geänderte Tokenizer und Configs, eine Basis, die in Teilen von einem falschen Hub gelesen wird, und Lesevorgänge in winzigen Stücken mit derselben Antwort. NaN und Unendlich in F16, BF16, F32 und F64, am Ende eines langen Tensors, nie mit großen endlichen Werten verwechselt und nie aus einer Datei auf dem Hub gelesen. Jede Regel, der Reihe nach entfernt, lässt einen Test fehlschlagen.
 
 ## Ein modeloath-Release verifizieren
 

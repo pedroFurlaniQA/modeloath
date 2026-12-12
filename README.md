@@ -143,6 +143,7 @@ What it looks for:
 | Code that runs on install | `.pth` files with an import line; `package.json` install hooks; a Hugging Face `auto_map` that `trust_remote_code` would run | DANGER; CAREFUL |
 | Hidden text for AI models | Invisible Unicode tag characters (ASCII smuggling) and long runs of variation selectors anywhere; runs of zero-width characters; right-to-left controls that reorder code (Trojan Source) | DANGER; CAREFUL in plain text |
 | Coding-agent files | `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, Copilot and Cursor rules that pipe a download into a shell, hide steps from the user or mention credential files; MCP servers, hooks and switched-off permission prompts in agent settings; VS Code tasks that run when the folder opens | CAREFUL; DANGER when a download is piped into a shell |
+| Broken weights | NaN and infinite values in safetensors tensors | CAREFUL |
 | Models hidden from scanners | A 7z or RAR archive named like a model; malformed safetensors headers (repeated keys, data that does not match the dtype) | DANGER |
 | Data that must not leak | AWS, GitHub, OpenAI, Anthropic, Google, Hugging Face, Slack and Stripe keys, private keys, payment cards (Luhn-checked), CPFs (check digits) | CAREFUL, never printed |
 
@@ -407,6 +408,29 @@ Other files larger than 4 MiB (`--chunk-mib` to change, `0` to disable both) get
     modified: data/shard-0003.parquet (2 of 96 chunks changed; bytes 37748736-46137344)
 ```
 
+## Compare a model with its base
+
+Most published models say what they were made from: "a fine-tune of Qwen2.5-0.5B". `modeloath compare` checks that claim against the weights, tensor by tensor, without running either model:
+
+```
+modeloath compare ./my-model --base hf://Qwen/Qwen2.5-0.5B
+```
+
+Fine-tuning moves every layer a little. An edit that plants a backdoor after training (ROME, BadEdit, embedding poisoning) changes a few tensors, along a single direction or in a handful of values. That is what `compare` looks for:
+
+| What it finds | Result |
+|---|---|
+| Only a few tensors differ from the base, changed along one direction (a low-rank edit) or in a few values | DANGER |
+| Only a few tensors differ, densely | CAREFUL |
+| In a fine-tune, a tensor that changed far more than the rest, along one direction, or in only a few values | CAREFUL |
+| Tensors added, removed or reshaped; a tokenizer or chat template that differs from the base's | CAREFUL |
+
+The base can be a folder, a file or a repository on the Hub, read in ranges without being saved. Other files that differ (`config.json` keys, generation settings) are listed. Every safetensors file that `check` reads is also searched for NaN and infinite weights.
+
+Tried on a real model: Qwen2.5-0.5B-Instruct against its base (1 GB read from the Hub in 70 s) has 290 of 290 tensors changed the way fine-tuning changes them, and no finding on the weights. The same model with one planted rank-one edit in one layer is DANGER even when the edit is 0.1% of that layer's size, and so is one rewritten word in the embedding. Comparing two local 1 GB models takes 2 s.
+
+This cannot find a backdoor trained in from the start, or by the fine-tuning itself: such a model changes the way any fine-tune does. See the [threat model](docs/THREAT_MODEL.md).
+
 ## Sensitive files (HMAC)
 
 A plain SHA-256 of a small, predictable file, such as one customer ID, can be reversed by hashing every candidate. Mark such files as sensitive and they get an **HMAC-SHA256 under a secret key** instead:
@@ -627,6 +651,7 @@ The suite (500+ tests) covers:
 - **Ledger anchors:** a removed tail with and without its anchors, a ledger cut and anchored again, rewritten history, an anchor by another identity, an edited anchor, a time chosen by the signer, no verified time, an anchor from the future and broken lines; CI anchors a real ledger with Sigstore and requires a removed tail to fail. Each protection, removed in turn, makes a test fail.
 - **Fast paths:** the fast pickle walk is compared with the plain one it replaced on thousands of generated pickles (opcode mixes, stack, mark and memo tricks, damaged files, byte budgets, buffers cut at every size): the same imports, the same stopping point, the same failure. The fast secret search finds exactly the matches of the plain patterns.
 - **Hidden text and agent files:** tag characters, selector and zero-width runs and bidirectional controls in code, plain text, JSON escapes, JSON lines and chat templates, including runs cut by a read boundary; flags, emoji sequences, Persian and Indic joiners and tokenizer vocabularies left alone; instruction files that pipe downloads into shells or hide steps (in English, Portuguese and Spanish, and spelled in tag characters); MCP servers, hooks, permission bypasses and VS Code tasks. Run over the Python standard library and every installed package (19,000 files), the checks found nothing but this project's own list of right-to-left characters, now written as code points. Each check, removed in turn, makes a test fail.
+- **Weights against a base:** rank-one edits in F32, BF16 and F16, a rewritten embedding row, dense edits to a few tensors, ordinary fine-tunes, merged low-rank adapters, edits hidden in a fine-tune (larger, along one direction, in a few values), added, removed and reshaped tensors, shards split differently, a tensor in two shards, changed tokenizers and configs, a base read in ranges from a fake Hub, and reads cut into tiny pieces giving the same answer. NaN and infinities in F16, BF16, F32 and F64, at the end of a long tensor, never confused with large finite values, and never read from a file on the Hub. Each rule, removed in turn, makes a test fail.
 
 ## Verify a modeloath release
 

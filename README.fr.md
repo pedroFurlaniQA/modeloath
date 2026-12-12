@@ -145,6 +145,7 @@ Ce qu'il recherche :
 | Code exécuté à l'installation | Fichiers `.pth` avec une ligne d'import ; hooks d'installation de `package.json` ; un `auto_map` Hugging Face que `trust_remote_code` exécuterait | DANGER ; CAREFUL |
 | Texte caché pour les modèles d'IA | Caractères d'étiquette Unicode invisibles (ASCII smuggling) et longues suites de sélecteurs de variante partout ; suites de caractères de largeur nulle ; contrôles de droite à gauche qui réordonnent le code (Trojan Source) | DANGER ; PRUDENCE dans du texte ordinaire |
 | Fichiers d'agents de code | `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, règles Copilot et Cursor qui envoient un téléchargement dans un shell, cachent des étapes à l'utilisateur ou citent des fichiers d'identifiants ; serveurs MCP, hooks et demandes de permission désactivées dans les réglages de l'agent ; tâches VS Code lancées à l'ouverture du dossier | PRUDENCE ; DANGER quand un téléchargement va dans un shell |
+| Poids abîmés | Valeurs NaN et infinies dans des tenseurs safetensors | PRUDENCE |
 | Modèles cachés aux scanners | Une archive 7z ou RAR nommée comme un modèle ; des en-têtes safetensors malformés (clés répétées, données qui ne correspondent pas au dtype) | DANGER |
 | Données qui ne doivent pas fuiter | Clés AWS, GitHub, OpenAI, Anthropic, Google, Hugging Face, Slack et Stripe, clés privées, cartes de paiement (vérifiées par Luhn), CPF (chiffres de contrôle) | CAREFUL, jamais affichées |
 
@@ -409,6 +410,29 @@ Les autres fichiers de plus de 4 MiB (`--chunk-mib` pour changer la taille, `0` 
     modified: data/shard-0003.parquet (2 of 96 chunks changed; bytes 37748736-46137344)
 ```
 
+## Comparer un modèle à sa base
+
+La plupart des modèles publiés disent d'où ils viennent : « un fine-tune de Qwen2.5-0.5B ». `modeloath compare` vérifie cette affirmation sur les poids, tenseur par tenseur, sans exécuter aucun des deux modèles :
+
+```
+modeloath compare ./my-model --base hf://Qwen/Qwen2.5-0.5B
+```
+
+Un fine-tune déplace un peu toutes les couches. Une modification qui implante une porte dérobée après l'entraînement (ROME, BadEdit, empoisonnement d'embedding) change quelques tenseurs, dans une seule direction ou en une poignée de valeurs. C'est ce que cherche `compare` :
+
+| Ce qu'il trouve | Résultat |
+|---|---|
+| Seuls quelques tenseurs diffèrent de la base, changés dans une seule direction (une modification de rang faible) ou en quelques valeurs | DANGER |
+| Seuls quelques tenseurs diffèrent, entièrement | PRUDENCE |
+| Dans un fine-tune, un tenseur qui a changé bien plus que les autres, dans une seule direction ou en quelques valeurs | PRUDENCE |
+| Tenseurs ajoutés, retirés ou d'une autre forme ; un tokenizer ou un chat template différent de celui de la base | PRUDENCE |
+
+La base peut être un dossier, un fichier ou un dépôt du Hub, lu par morceaux sans être enregistré. Les autres fichiers qui diffèrent (clés de `config.json`, réglages de génération) sont listés. Chaque fichier safetensors que lit `check` est aussi examiné à la recherche de poids NaN et infinis.
+
+Essayé sur un vrai modèle : Qwen2.5-0.5B-Instruct face à sa base (1 Go lu sur le Hub en 70 s) a 290 tenseurs sur 290 changés comme un fine-tune les change, et aucun constat sur les poids. Le même modèle avec une modification de rang 1 implantée dans une couche est DANGER même quand elle vaut 0,1 % de la taille de cette couche, de même qu'un mot réécrit dans l'embedding. Comparer deux modèles locaux de 1 Go prend 2 s.
+
+Cela ne trouve pas une porte dérobée entraînée dès le départ, ou par le fine-tune lui-même : un tel modèle change comme n'importe quel fine-tune. Voir le [modèle de menaces](docs/THREAT_MODEL.md).
+
 ## Fichiers sensibles (HMAC)
 
 Un SHA-256 simple d'un petit fichier prévisible, comme un identifiant client, peut être inversé en hachant tous les candidats. Marquez ces fichiers comme sensibles et ils reçoivent à la place un **HMAC-SHA256 sous une clé secrète** :
@@ -629,6 +653,7 @@ La suite (plus de 500 tests) couvre :
 - **Ancres du journal :** une queue supprimée avec et sans ses ancres, un journal coupé puis ancré à nouveau, un historique réécrit, une ancre d'une autre identité, une ancre modifiée, une heure choisie par le signataire, aucune heure vérifiée, une ancre venant du futur et des lignes cassées ; la CI ancre un vrai journal avec Sigstore et exige qu'une queue supprimée échoue. Chaque protection, retirée tour à tour, fait échouer un test.
 - **Chemins rapides :** la lecture rapide des pickles est comparée à la lecture simple qu'elle remplace sur des milliers de pickles générés (mélanges d'opcodes, astuces de pile, de marques et de mémo, fichiers abîmés, budgets d'octets, tampons coupés à toutes les tailles) : mêmes imports, même point d'arrêt, même échec. La recherche rapide de secrets trouve exactement ce que trouvent les motifs simples.
 - **Texte caché et fichiers d'agents :** caractères d'étiquette, suites de sélecteurs et de largeur nulle et contrôles bidirectionnels dans du code, du texte ordinaire, des échappements JSON, des JSON lines et des chat templates, y compris des suites coupées entre deux lectures ; drapeaux, séquences d'emoji, liaisons du persan et des écritures indiennes et vocabulaires de tokenizer laissés tranquilles ; fichiers d'instructions qui envoient des téléchargements dans un shell ou cachent des étapes (en anglais, portugais et espagnol, et écrits en caractères d'étiquette) ; serveurs MCP, hooks, permissions désactivées et tâches VS Code. Sur la bibliothèque standard de Python et tous les paquets installés (19 000 fichiers), les vérifications n'ont trouvé que la propre liste de caractères de droite à gauche de ce projet, désormais écrite en nombres. Chaque vérification, retirée tour à tour, fait échouer un test.
+- **Poids face à une base :** modifications de rang 1 en F32, BF16 et F16, une ligne d'embedding réécrite, modifications denses de quelques tenseurs, fine-tunes ordinaires, adaptateurs de rang faible fusionnés, modifications cachées dans un fine-tune (plus grandes, dans une direction, en quelques valeurs), tenseurs ajoutés, retirés ou d'une autre forme, shards découpés autrement, un tenseur dans deux shards, tokenizers et configs modifiés, une base lue par morceaux sur un faux Hub, et des lectures en tout petits morceaux qui donnent la même réponse. NaN et infinis en F16, BF16, F32 et F64, à la fin d'un long tenseur, jamais confondus avec de grandes valeurs finies, et jamais lus dans un fichier du Hub. Chaque règle, retirée tour à tour, fait échouer un test.
 
 ## Vérifier une release de modeloath
 

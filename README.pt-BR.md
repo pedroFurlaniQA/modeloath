@@ -145,6 +145,7 @@ O que ele procura:
 | Código que roda na instalação | Arquivos `.pth` com linha de import; hooks de instalação do `package.json`; um `auto_map` do Hugging Face que o `trust_remote_code` executaria | DANGER; CAREFUL |
 | Texto escondido para modelos de IA | Caracteres de tag Unicode invisíveis (ASCII smuggling) e sequências longas de seletores de variação em qualquer lugar; sequências de caracteres de largura zero; controles de direita para esquerda que reordenam código (Trojan Source) | PERIGO; CUIDADO em texto comum |
 | Arquivos de agentes de código | `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, regras do Copilot e do Cursor que baixam algo e mandam para um shell, escondem passos do usuário ou citam arquivos de credenciais; servidores MCP, hooks e avisos de permissão desligados nas configurações do agente; tarefas do VS Code que rodam ao abrir a pasta | CUIDADO; PERIGO quando um download vai direto para um shell |
+| Pesos quebrados | Valores NaN e infinitos em tensores safetensors | CUIDADO |
 | Modelos escondidos dos scanners | Um arquivo 7z ou RAR com nome de modelo; cabeçalhos safetensors malformados (chaves repetidas, dados que não batem com o dtype) | DANGER |
 | Dados que não podem vazar | Chaves da AWS, GitHub, OpenAI, Anthropic, Google, Hugging Face, Slack e Stripe, chaves privadas, cartões de pagamento (validados pelo algoritmo de Luhn), CPFs (dígitos verificadores) | CAREFUL, nunca exibidos |
 
@@ -409,6 +410,29 @@ Os demais arquivos maiores que 4 MiB (use `--chunk-mib` para alterar; `0` desati
     modified: data/shard-0003.parquet (2 of 96 chunks changed; bytes 37748736-46137344)
 ```
 
+## Compare um modelo com o seu base
+
+A maioria dos modelos publicados diz de onde veio: "um fine-tune do Qwen2.5-0.5B". `modeloath compare` confere essa afirmação nos pesos, tensor por tensor, sem rodar nenhum dos dois modelos:
+
+```
+modeloath compare ./my-model --base hf://Qwen/Qwen2.5-0.5B
+```
+
+Um fine-tune mexe um pouco em todas as camadas. Uma edição que planta um backdoor depois do treino (ROME, BadEdit, envenenamento de embedding) muda poucos tensores, numa única direção ou em poucos valores. É isso que o `compare` procura:
+
+| O que encontra | Resultado |
+|---|---|
+| Só poucos tensores diferem do base, mudados numa direção só (uma edição de posto baixo) ou em poucos valores | PERIGO |
+| Só poucos tensores diferem, por inteiro | CUIDADO |
+| Num fine-tune, um tensor que mudou muito mais que os outros, numa direção só ou em poucos valores | CUIDADO |
+| Tensores a mais, a menos ou com outra forma; um tokenizer ou chat template diferente do base | CUIDADO |
+
+O base pode ser uma pasta, um arquivo ou um repositório no Hub, lido em partes sem ser salvo. Outros arquivos que diferem (chaves do `config.json`, opções de geração) são listados. Todo arquivo safetensors que o `check` lê também é verificado em busca de pesos NaN e infinitos.
+
+Testado num modelo real: o Qwen2.5-0.5B-Instruct comparado com o seu base (1 GB lido do Hub em 70 s) tem 290 de 290 tensores mudados do jeito que um fine-tune muda, e nenhum alerta nos pesos. O mesmo modelo com uma edição de posto 1 plantada numa camada dá PERIGO mesmo quando a edição tem 0,1% do tamanho dessa camada, e o mesmo vale para uma palavra reescrita no embedding. Comparar dois modelos locais de 1 GB leva 2 s.
+
+Isso não encontra um backdoor treinado desde o início, ou pelo próprio fine-tune: um modelo assim muda do mesmo jeito que qualquer fine-tune. Veja o [modelo de ameaças](docs/THREAT_MODEL.md).
+
 ## Arquivos sensíveis (HMAC)
 
 Um SHA-256 simples de um arquivo pequeno e previsível, como o ID de um único cliente, pode ser revertido calculando o hash de todos os candidatos. Marque esses arquivos como sensíveis e eles passam a receber um **HMAC-SHA256 com uma chave secreta**:
@@ -629,6 +653,7 @@ A suíte (mais de 500 testes) cobre:
 - **Âncoras do ledger:** um final removido com e sem as suas âncoras, um ledger cortado e ancorado de novo, histórico reescrito, uma âncora de outra identidade, uma âncora editada, um horário escolhido por quem assina, nenhum horário verificado, uma âncora do futuro e linhas quebradas; o CI ancora um ledger real com o Sigstore e exige que um final removido falhe. Cada proteção, removida uma por vez, faz um teste falhar.
 - **Caminhos rápidos:** a leitura rápida de pickles é comparada com a simples que ela substituiu, em milhares de pickles gerados (misturas de opcodes, truques de pilha, marcas e memo, arquivos danificados, limites de bytes, buffers cortados em todo tamanho): os mesmos imports, o mesmo ponto de parada, a mesma falha. A busca rápida de segredos encontra exatamente o que os padrões simples encontram.
 - **Texto escondido e arquivos de agentes:** caracteres de tag, sequências de seletores e de largura zero e controles bidirecionais em código, texto comum, escapes JSON, JSON lines e chat templates, inclusive sequências cortadas entre duas leituras; bandeiras, sequências de emoji, junções do persa e de escritas indianas e vocabulários de tokenizer ficam de fora; arquivos de instrução que mandam downloads para um shell ou escondem passos (em inglês, português e espanhol, e escritos em caracteres de tag); servidores MCP, hooks, permissões desligadas e tarefas do VS Code. Rodando sobre a biblioteca padrão do Python e todos os pacotes instalados (19.000 arquivos), as verificações só acharam a própria lista de caracteres de direita para esquerda deste projeto, agora escrita como números. Cada verificação, removida por vez, faz um teste falhar.
+- **Pesos contra um base:** edições de posto 1 em F32, BF16 e F16, uma linha de embedding reescrita, edições densas em poucos tensores, fine-tunes comuns, adaptadores de posto baixo mesclados, edições escondidas num fine-tune (maiores, numa direção só, em poucos valores), tensores a mais, a menos ou com outra forma, shards divididos de outro jeito, um tensor em dois shards, tokenizers e configs alterados, um base lido em partes de um Hub falso, e leituras cortadas em pedaços minúsculos dando a mesma resposta. NaN e infinitos em F16, BF16, F32 e F64, no fim de um tensor longo, nunca confundidos com valores finitos grandes, e nunca lidos de um arquivo no Hub. Cada regra, removida por vez, faz um teste falhar.
 
 ## Verificar uma release do modeloath
 

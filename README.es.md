@@ -145,6 +145,7 @@ Qué busca:
 | Código que se ejecuta al instalar | Archivos `.pth` con una línea de import; hooks de instalación de `package.json`; un `auto_map` de Hugging Face que `trust_remote_code` ejecutaría | DANGER; CAREFUL |
 | Texto oculto para modelos de IA | Caracteres de etiqueta Unicode invisibles (ASCII smuggling) y series largas de selectores de variación en cualquier lugar; series de caracteres de ancho cero; controles de derecha a izquierda que reordenan código (Trojan Source) | PELIGRO; CUIDADO en texto normal |
 | Archivos de agentes de código | `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, reglas de Copilot y Cursor que pasan una descarga a un shell, ocultan pasos al usuario o mencionan archivos de credenciales; servidores MCP, hooks y avisos de permiso desactivados en la configuración del agente; tareas de VS Code que se ejecutan al abrir la carpeta | CUIDADO; PELIGRO cuando una descarga va a un shell |
+| Pesos rotos | Valores NaN e infinitos en tensores safetensors | CUIDADO |
 | Modelos ocultos a los escáneres | Un archivo 7z o RAR con nombre de modelo; cabeceras safetensors malformadas (claves repetidas, datos que no coinciden con el dtype) | DANGER |
 | Datos que no deben filtrarse | Claves de AWS, GitHub, OpenAI, Anthropic, Google, Hugging Face, Slack y Stripe, claves privadas, tarjetas de pago (validadas con Luhn), CPF (dígitos de control) | CAREFUL, nunca se muestran |
 
@@ -409,6 +410,29 @@ Los demás archivos de más de 4 MiB (`--chunk-mib` para cambiarlo, `0` para des
     modified: data/shard-0003.parquet (2 of 96 chunks changed; bytes 37748736-46137344)
 ```
 
+## Compara un modelo con su base
+
+La mayoría de los modelos publicados dicen de dónde vienen: "un fine-tune de Qwen2.5-0.5B". `modeloath compare` comprueba esa afirmación en los pesos, tensor por tensor, sin ejecutar ninguno de los dos modelos:
+
+```
+modeloath compare ./my-model --base hf://Qwen/Qwen2.5-0.5B
+```
+
+Un fine-tune mueve un poco todas las capas. Una edición que planta un backdoor después del entrenamiento (ROME, BadEdit, envenenamiento de embeddings) cambia pocos tensores, en una sola dirección o en unos pocos valores. Eso es lo que busca `compare`:
+
+| Qué encuentra | Resultado |
+|---|---|
+| Solo unos pocos tensores difieren de la base, cambiados en una sola dirección (una edición de rango bajo) o en pocos valores | PELIGRO |
+| Solo unos pocos tensores difieren, por completo | CUIDADO |
+| En un fine-tune, un tensor que cambió mucho más que el resto, en una sola dirección o en pocos valores | CUIDADO |
+| Tensores añadidos, quitados o con otra forma; un tokenizer o chat template distinto del de la base | CUIDADO |
+
+La base puede ser una carpeta, un archivo o un repositorio del Hub, leído por partes sin guardarlo. Se listan los demás archivos que difieren (claves de `config.json`, opciones de generación). Cada archivo safetensors que lee `check` también se revisa en busca de pesos NaN e infinitos.
+
+Probado en un modelo real: Qwen2.5-0.5B-Instruct frente a su base (1 GB leído del Hub en 70 s) tiene 290 de 290 tensores cambiados como los cambia un fine-tune, y ningún hallazgo en los pesos. El mismo modelo con una edición de rango 1 plantada en una capa da PELIGRO incluso cuando la edición es el 0,1% del tamaño de esa capa, y lo mismo una palabra reescrita en el embedding. Comparar dos modelos locales de 1 GB tarda 2 s.
+
+Esto no encuentra un backdoor entrenado desde el principio, o por el propio fine-tune: un modelo así cambia como cualquier fine-tune. Consulta el [modelo de amenazas](docs/THREAT_MODEL.md).
+
 ## Archivos sensibles (HMAC)
 
 Un SHA-256 simple de un archivo pequeño y predecible, como el identificador de un cliente, puede revertirse hasheando cada candidato posible. Marca esos archivos como sensibles y recibirán un **HMAC-SHA256 con una clave secreta** en su lugar:
@@ -629,6 +653,7 @@ La suite (más de 500 pruebas) cubre:
 - **Anclas del ledger:** una cola eliminada con y sin sus anclas, un ledger cortado y anclado de nuevo, historial reescrito, un ancla de otra identidad, un ancla editada, una hora elegida por quien firma, ninguna hora verificada, un ancla del futuro y líneas rotas; el CI ancla un ledger real con Sigstore y exige que una cola eliminada falle. Cada protección, quitada de una en una, hace fallar una prueba.
 - **Caminos rápidos:** la lectura rápida de pickles se compara con la simple a la que reemplazó en miles de pickles generados (mezclas de opcodes, trucos de pila, marcas y memo, archivos dañados, límites de bytes, búferes cortados en cualquier tamaño): los mismos imports, el mismo punto de parada, el mismo fallo. La búsqueda rápida de secretos encuentra exactamente lo que encuentran los patrones simples.
 - **Texto oculto y archivos de agentes:** caracteres de etiqueta, series de selectores y de ancho cero y controles bidireccionales en código, texto normal, escapes JSON, JSON lines y chat templates, incluidas series cortadas entre dos lecturas; banderas, secuencias de emoji, uniones del persa y de escrituras índicas y vocabularios de tokenizer quedan fuera; archivos de instrucciones que pasan descargas a un shell u ocultan pasos (en inglés, portugués y español, y escritos en caracteres de etiqueta); servidores MCP, hooks, permisos desactivados y tareas de VS Code. Sobre la biblioteca estándar de Python y todos los paquetes instalados (19.000 archivos), las comprobaciones solo encontraron la propia lista de caracteres de derecha a izquierda de este proyecto, ahora escrita como números. Cada comprobación, quitada por turno, hace fallar una prueba.
+- **Pesos frente a una base:** ediciones de rango 1 en F32, BF16 y F16, una fila de embedding reescrita, ediciones densas en pocos tensores, fine-tunes normales, adaptadores de rango bajo fusionados, ediciones ocultas en un fine-tune (mayores, en una dirección, en pocos valores), tensores añadidos, quitados o con otra forma, shards divididos de otro modo, un tensor en dos shards, tokenizers y configs cambiados, una base leída por partes de un Hub falso, y lecturas cortadas en trozos diminutos que dan la misma respuesta. NaN e infinitos en F16, BF16, F32 y F64, al final de un tensor largo, nunca confundidos con valores finitos grandes y nunca leídos de un archivo del Hub. Cada regla, quitada por turno, hace fallar una prueba.
 
 ## Verifica una versión de modeloath
 

@@ -805,6 +805,97 @@ def _print_block(label: str, title: str, lines: list[str]) -> None:
             print(f"  {label if n == 0 and i == 0 else '':<8} {'  ' if i else ''}{part}")
 
 
+def _model_files(target: str, stack) -> tuple[str, dict[str, object]]:
+    from . import hf
+    from .weights import local_files
+
+    if hf.is_hf_target(target):
+        return stack.enter_context(hf.open_repo(target))
+    path = Path(target)
+    if not path.exists():
+        raise ModelOathError(f"{target} does not exist")
+    return str(path), local_files(path)
+
+
+def cmd_compare(args: argparse.Namespace) -> int:
+    import contextlib
+
+    from .weights import compare
+
+    with contextlib.ExitStack() as stack:
+        model_label, model = _model_files(args.model, stack)
+        base_label, base = _model_files(args.base, stack)
+        result = compare(model, base)
+    danger = [f.message for f in result.findings if f.severity == DANGEROUS]
+    careful = [f.message for f in result.findings if f.severity == WARNING]
+    changed, compared = result.changed, result.compared
+    if danger:
+        verdict, headline = "do-not-use", "DO NOT USE: the weights were edited in a way fine-tuning does not explain."
+    elif careful:
+        verdict, headline = (
+            "look-first",
+            ("LOOK FIRST: read the CAREFUL items before you trust that this model is its base, fine-tuned."),
+        )
+    else:
+        verdict, headline = (
+            "no-sign-of-an-edit",
+            "NO SIGN OF AN EDIT: the weights differ from the base the way fine-tuning makes them differ.",
+        )
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "model": model_label,
+                    "base": base_label,
+                    "verdict": verdict,
+                    "summary": result.summary,
+                    "tensors": {"compared": len(compared), "changed": len(changed)},
+                    "danger": danger,
+                    "careful": careful,
+                    "changed_tensors": [
+                        {
+                            "name": t.name,
+                            "relative_change": t.relative,
+                            "main_direction_share": t.top_share,
+                            "changed_values": t.changed_values,
+                        }
+                        for t in changed
+                    ],
+                    "other_tensors": {t.name: t.status for t in result.tensors if t.status not in ("same", "changed")},
+                    "files": result.files,
+                    "notes": result.notes,
+                },
+                indent=2,
+            )
+        )
+    else:
+        print(f"modeloath compare {printable(model_label)}")
+        print(f"  against its base {printable(base_label)}")
+        print()
+        _print_block("WEIGHTS", result.summary, [])
+        if danger:
+            _print_block("DANGER", danger[0], danger[1:])
+        if careful:
+            _print_block("CAREFUL", careful[0], careful[1:])
+        if result.files:
+            lines = [f"{printable(name)}: {what}" for name, what in result.files.items()]
+            _print_block("FILES", lines[0], lines[1:])
+        if result.notes:
+            _print_block("NOTE", result.notes[0], result.notes[1:])
+        print()
+        _print_block(
+            "VERDICT",
+            headline,
+            [
+                "This finds edits made to a model after it was trained. A backdoor trained in from the start, "
+                "or by the fine-tuning itself, leaves no such trace (see the threat model)."
+            ],
+        )
+    if danger or (careful and args.strict):
+        return EXIT_INTEGRITY
+    return EXIT_OK
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     args.unchecked = []
     label, paths, scanned, source = _scan_any(args)
@@ -1144,6 +1235,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--strict", action="store_true", help="also fail (exit 1) when something needs a closer look")
     p.add_argument("--json", action="store_true", help="machine-readable result")
     p.set_defaults(func=cmd_check)
+
+    p = sub.add_parser(
+        "compare",
+        help="compare a model's weights with the model it says it is based on, to find edits fine-tuning does not explain",
+        description="Compare every tensor of a model with its base, without running either: a fine-tune moves every "
+        "layer a little, an edit that plants a backdoor changes a few tensors, along one direction or in a few values. "
+        "Exit code: 0 no sign of an edit, 1 an edit fine-tuning does not explain.",
+    )
+    p.add_argument("model", help="the model: a folder, a safetensors file, or hf://org/name[@revision]")
+    p.add_argument("--base", required=True, help="the model it is based on: a folder, a file, or hf://org/name[@revision]")
+    p.add_argument("--strict", action="store_true", help="also fail (exit 1) when something needs a closer look")
+    p.add_argument("--json", action="store_true", help="machine-readable result")
+    p.set_defaults(func=cmd_compare)
 
     p = sub.add_parser(
         "convert",

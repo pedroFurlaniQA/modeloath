@@ -18,6 +18,11 @@ def open_binary(source) -> BinaryIO:
     return opener() if opener else open(source, "rb")
 
 
+def is_local(source) -> bool:
+    """True for a file on this machine; False for one read in ranges from elsewhere."""
+    return not hasattr(source, "remote_size") or isinstance(source, NamedPath)
+
+
 def size_of(source) -> int:
     size = getattr(source, "remote_size", None)
     return size if size is not None else Path(source).stat().st_size
