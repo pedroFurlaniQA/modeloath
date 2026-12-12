@@ -143,6 +143,8 @@ modeloath check downloads  (4 files)
 | 会执行代码的模板和配置 | 能触及 Python 内部的 Jinja 聊天模板（GGUF、`tokenizer_config.json`、`.jinja`）；调用不安全模块的 Keras 配置（绕过 `safe_mode`） | DANGER |
 | 会触碰本机的模型计算图 | TensorFlow 和 TFLite 中的 `PyFunc` 与 `WriteFile`；`ReadFile` 和 ONNX 的 `PyOp` | DANGER；CAREFUL |
 | 安装时运行的代码 | 带 import 行的 `.pth` 文件；`package.json` 的安装钩子；会被 `trust_remote_code` 执行的 Hugging Face `auto_map` | DANGER；CAREFUL |
+| 给 AI 模型的隐藏文本 | 任何位置的不可见 Unicode 标签字符（ASCII smuggling）和长串变体选择符；成串的零宽字符；重排代码的从右到左控制符（Trojan Source） | 危险；普通文本中为注意 |
+| 编程智能体文件 | `AGENTS.md`、`CLAUDE.md`、`.cursorrules`、Copilot 和 Cursor 规则中把下载内容交给 shell、对用户隐瞒步骤或提到凭据文件的指令；智能体设置里的 MCP 服务器、hooks 和被关闭的权限确认；打开文件夹就运行的 VS Code 任务 | 注意；下载内容直接交给 shell 时为危险 |
 | 躲避扫描器的模型 | 以模型命名的 7z 或 RAR 压缩包；格式错误的 safetensors 头部（重复的键、与 dtype 不符的数据） | DANGER |
 | 绝不能泄露的数据 | AWS、GitHub、OpenAI、Anthropic、Google、Hugging Face、Slack 和 Stripe 的密钥，私钥，支付卡号（经 Luhn 校验），CPF（经校验位验证） | CAREFUL，从不打印 |
 
@@ -626,6 +628,7 @@ ruff check . && pytest
 - **新鲜度：** 过期一天的清单、日期在未来的清单、缺失或不带时区的时间、签名后被修改的日期、在较新清单之后出现的较旧清单、时间相同但内容不同的清单、伪造的、损坏的和用其他密钥签名的记录、从其他目录复制来的记录，以及两次同时运行时记录绝不能倒退。每项保护逐一移除后，都会有测试失败。
 - **账本锚点：** 尾部被删除（连同或不连同其锚点）、账本被截断后重新锚定、历史被改写、其他身份的锚点、被修改的锚点、由签署者自选的时间、没有经过验证的时间、来自未来的锚点以及损坏的行；CI 用 Sigstore 锚定一个真实账本，并要求删除尾部后验证失败。每项保护逐一移除后，都会有测试失败。
 - **快速路径：** 在数千个生成的 pickle 上（操作码混合、栈/标记/memo 技巧、损坏的文件、字节预算、按任意大小切分的缓冲区），把快速的 pickle 读取与它替换的简单实现对比：相同的导入、相同的停止位置、相同的失败。快速的密钥搜索找到的结果与简单的正则完全一致。
+- **隐藏文本和智能体文件：** 代码、普通文本、JSON 转义、JSON lines 和聊天模板中的标签字符、成串的变体选择符和零宽字符以及双向控制符，包括被两次读取切开的串；旗帜、emoji 序列、波斯文和印度文字的连接符以及分词器词表不报告；把下载交给 shell 或隐瞒步骤的指令文件（英语、葡萄牙语和西班牙语，也包括用标签字符写成的）；MCP 服务器、hooks、关闭的权限确认和 VS Code 任务。在 Python 标准库和所有已安装的包（19,000 个文件）上运行，只发现了本项目自己的从右到左字符列表，现已改为用数字书写。依次去掉每项检查，都会有测试失败。
 
 ## 验证 modeloath 发布版本
 

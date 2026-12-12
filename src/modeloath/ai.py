@@ -25,6 +25,7 @@ from pathlib import Path, PurePosixPath
 from .content import scan_content
 from .findings import DANGEROUS, INFO, WARNING, Finding
 from .formats import scan_formats
+from .prompts import scan_prompts
 from .source import open_binary, size_of
 
 __all__ = [
@@ -1159,7 +1160,13 @@ def scan_file(path: str | Path, name: str | None = None) -> list[Finding]:
         formats = scan_formats(path, label, head)
     except Exception as exc:  # noqa: BLE001 - same rule: report, never crash
         formats = [Finding(WARNING, f"could not be fully checked ({type(exc).__name__}); treat it as unverified")]
-    return model + scan_content(path, label, head) + formats
+    try:
+        prompts = scan_prompts(path, label, head)
+    except Exception as exc:  # noqa: BLE001 - same rule: report, never crash
+        prompts = [Finding(WARNING, f"could not be fully checked ({type(exc).__name__}); treat it as unverified")]
+    # A chat template in a JSON config is read by both: keep the finding that says where.
+    prompts = [f for f in prompts if not any(g.message.endswith(f.message) for g in formats)]
+    return model + scan_content(path, label, head) + formats + prompts
 
 
 _READ_IN_PARTS = frozenset({".safetensors", ".gguf", ".npy", ".npz"})

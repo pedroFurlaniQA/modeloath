@@ -26,6 +26,7 @@ from pathlib import Path, PurePosixPath
 
 from .content import MAX_CONFIG_BYTES, MAX_STREAM_SCAN, _stream
 from .findings import DANGEROUS, WARNING, Finding
+from .prompts import hidden_in_text
 from .source import open_binary, size_of
 
 MAX_TEMPLATE_BYTES = 4 * 1024 * 1024
@@ -57,6 +58,7 @@ def check_chat_template(text: str, where: str = "chat template") -> list[Finding
                 f"{where} uses {', '.join(hits)}: rendering it can run code on the machine that loads the model",
             )
         )
+    findings += hidden_in_text(text, strict=True, where=where)
     if _TEMPLATE_URL.search(text):
         findings.append(
             Finding(

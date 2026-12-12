@@ -42,12 +42,13 @@ BOMB_RATIO = 100  # ... at more than 100x the archive size
 READ_BLOCK = 1024 * 1024
 OVERLAP = 4096
 
-# Extensions Windows runs on double-click, or that are programs outright.
+# Extensions Windows runs on double-click, or that are programs outright
+# (.pyd: a Python extension module, which is a Windows DLL).
 EXECUTABLE_EXTENSIONS = frozenset(
     {
         ".exe", ".dll", ".scr", ".com", ".pif", ".msi", ".msp", ".cpl", ".sys", ".drv",
         ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".jse", ".wsf", ".wsh", ".hta",
-        ".lnk", ".jar", ".app", ".so", ".dylib", ".appimage", ".deb", ".rpm", ".apk",
+        ".lnk", ".jar", ".app", ".so", ".dylib", ".pyd", ".appimage", ".deb", ".rpm", ".apk",
     }
 )  # fmt: skip
 # Extensions people trust to be inert documents or data.
@@ -61,7 +62,8 @@ INERT_EXTENSIONS = frozenset(
     }
 )  # fmt: skip
 TAR_SUFFIXES = (".tar", ".tgz", ".tar.gz", ".tbz2", ".tar.bz2", ".txz", ".tar.xz")
-BIDI_CONTROLS = frozenset("‪‫‬‭‮⁦⁧⁨⁩")
+# Written as code points, so this file holds no bidirectional controls of its own.
+BIDI_CONTROLS = frozenset(chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
 
 
 # --------------------------------------------------------------------- helpers

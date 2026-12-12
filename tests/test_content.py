@@ -53,9 +53,17 @@ def test_program_disguised_as_data_is_dangerous(tmp_path, name, data):
     assert "disguised program" in messages(findings)
 
 
-def test_honest_program_is_only_a_warning(tmp_path):
-    findings = scan(tmp_path, "setup.exe", PE)
+@pytest.mark.parametrize("name", ["setup.exe", "_imaging.cp312-win_amd64.pyd", "_rust.pyd"])
+def test_honest_program_is_only_a_warning(tmp_path, name):
+    # A .pyd is a Python extension module, a Windows DLL by definition: a program, but not a disguised one.
+    findings = scan(tmp_path, name, PE)
     assert severities(findings) == [WARNING]
+    assert "disguised" not in messages(findings)
+
+
+def test_a_python_extension_behind_a_data_name_is_still_dangerous(tmp_path):
+    assert DANGEROUS in severities(scan(tmp_path, "train.csv.pyd", PE))  # double extension
+    assert DANGEROUS in severities(scan(tmp_path, "module.pyd.csv", PE))  # disguised program
 
 
 @pytest.mark.parametrize("data", [b"MZN,1,2\nMZX,3,4\n", b"MZ" + b"\0" * 100, b"#!python is a hashtag\n"])
