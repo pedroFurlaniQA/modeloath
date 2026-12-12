@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import __version__
-from .ai import DANGEROUS, MAX_PICKLE_OPS, _genops, _Reader, _ScanLimit, _Unknown, check_safetensors, scan_file
+from .ai import DANGEROUS, _genops, _Reader, _ScanLimit, _Unknown, check_safetensors, scan_file
 from .errors import ConversionRefused
 
 MAX_TENSORS = 1_000_000
@@ -207,6 +207,9 @@ _VALUE_OPS = frozenset(
     }
 )  # fmt: skip
 _IGNORED_OPS = frozenset({"PROTO", "FRAME"})
+# interpret() builds real values (one Python object per opcode), so it keeps a
+# tighter cap than the scan: the pickle of a checkpoint is small.
+MAX_INTERPRET_OPS = 5_000_000
 
 
 def interpret(stream) -> object:
@@ -214,7 +217,7 @@ def interpret(stream) -> object:
     reader = _Reader(stream)
     stack: list[object] = []
     memo: dict[int, object] = {}
-    budget = MAX_PICKLE_OPS
+    budget = MAX_INTERPRET_OPS
 
     def pop_mark() -> list[object]:
         for index in range(len(stack) - 1, -1, -1):

@@ -150,6 +150,8 @@ What it looks for:
 
 modeloath remembers what it found in each file, by the file's SHA-256, so a folder checked before is checked again in seconds: files that have not changed are only hashed, which is 6 to over 200 times faster than checking them (a 1 GB folder of checkpoints: 19.6 s the first time, 1.4 s the next). A result is reused only for the same bytes, the same file name and the same modeloath code: any change to a file, or an update to modeloath, means it is checked again. Results are signed with a key kept apart from the cache, so a cache folder copied from elsewhere cannot mark a harmful file as clean. `--no-cache` (or `MODELOATH_NO_CACHE=1`) checks every file again; `modeloath cache` shows where results are kept, and `modeloath cache clear` deletes them.
 
+The first check is fast too. A 1 GB safetensors file is checked in 0.8 s, a 200 MB text file in 1.6 s, and a 78 MB pickle of 30 million opcodes is read to the end in 4.5 s (modeloath 0.10.0 took 6.1 s and 8.8 s, and stopped that pickle after 5 million opcodes, reporting it as dangerous). Secrets are looked for only where one can start, and long runs of numbers in a pickle are read in one step. Tests compare both with the plain versions they replaced, so nothing is found less.
+
 ## Check a Hugging Face model before you load it
 
 Point `check` (or `scan`) at a repository on the Hugging Face Hub. This one is a public test repository for model scanners:
@@ -621,6 +623,7 @@ The suite (500+ tests) covers:
 - **Results cache:** a file swapped after it was checked, a change that keeps the size and modification time, the same bytes under another name, a newer modeloath, forged, copied, broken and foreign-key entries, a file that changes while it is checked, incomplete checks, and `--no-cache`. Each protection, removed in turn, makes a test fail. The load guard: a big pickle loaded by path or as an open file is not checked again, one swapped after a clean load is blocked, a forged entry does not let a harmful file load, and quick files are never cached.
 - **Freshness:** a manifest a day too old, one dated in the future, a missing or timezone-less time, a date edited after signing, an older manifest after a newer one, a different manifest with the same time, forged, broken and foreign-key records, a record copied from another directory, and two runs at once that must never move the record back. Each protection, removed in turn, makes a test fail.
 - **Ledger anchors:** a removed tail with and without its anchors, a ledger cut and anchored again, rewritten history, an anchor by another identity, an edited anchor, a time chosen by the signer, no verified time, an anchor from the future and broken lines; CI anchors a real ledger with Sigstore and requires a removed tail to fail. Each protection, removed in turn, makes a test fail.
+- **Fast paths:** the fast pickle walk is compared with the plain one it replaced on thousands of generated pickles (opcode mixes, stack, mark and memo tricks, damaged files, byte budgets, buffers cut at every size): the same imports, the same stopping point, the same failure. The fast secret search finds exactly the matches of the plain patterns.
 
 ## Verify a modeloath release
 

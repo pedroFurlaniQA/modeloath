@@ -306,14 +306,19 @@ _NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
 # Hard limits that keep a hostile file from exhausting the scanner. Hitting
 # one means the rest of the stream was not checked, and a loader would still
 # run it, so the file is reported as dangerous rather than quietly passed.
-# Caps are counted per file and kept low enough that a small hostile file
-# cannot hold the scanner for long: a wall-clock deadline backs them up.
-MAX_PICKLE_OPS = 5_000_000
+# Caps are counted per file. The opcode cap fits a big pickle of data (tens of
+# millions of opcodes read in a few seconds); the memo and stack caps keep
+# memory bounded however many opcodes that is; and a wall-clock deadline backs
+# them all up, so a small hostile file cannot hold the scanner for long.
+MAX_PICKLE_OPS = 50_000_000
+MAX_PICKLE_MEMO = 5_000_000
+MAX_PICKLE_STACK = 5_000_000
 MAX_DECOMPRESSED = 2 * 1024**3
 MAX_SCAN_SECONDS = 10.0
 _MAX_ARG = 1 << 20  # larger string/bytes arguments are skipped, not held in memory
 _MAX_LINE = 1 << 16  # newline-terminated arguments (protocol 0)
 _SKIP_CHUNK = 1 << 20
+_FILL = 1 << 20  # bytes read ahead from the stream at a time
 
 # Length-prefixed argument types: struct format of the length field.
 _LEN_ARGS = {
@@ -342,55 +347,126 @@ class _ScanLimit(Exception):
 
 
 class _Reader:
-    """Read-only view of a byte stream with a one-byte pushback and bounded lines.
+    """Buffered, read-only view of a pickle stream, with bounded lines and a byte budget.
 
     ``pickletools`` reads newline-terminated arguments with an unbounded
-    ``readline``; this wrapper caps it so a single huge "line" cannot exhaust
-    memory. It also counts bytes so a decompression bomb is stopped.
+    ``readline``; here a line is capped so a single huge "line" cannot exhaust
+    memory. At most ``limit`` bytes are taken from the stream (a decompression
+    bomb is stopped there), and needing a byte past it is a scan limit, as
+    reading it would have been.
     """
 
     def __init__(self, raw, limit: int | None = None) -> None:
         self._raw = raw
-        self._pushback = b""
-        self.pos = 0
         self._limit = limit
+        self.buf = b""
+        self.off = 0
+        self._taken = 0  # bytes read from the stream so far
+        self._beyond = False  # the stream holds more than limit bytes
         self.deadline = time.monotonic() + MAX_SCAN_SECONDS
+
+    @property
+    def pos(self) -> int:
+        return self._taken - (len(self.buf) - self.off)
 
     def check_time(self) -> None:
         if time.monotonic() > self.deadline:
             raise _ScanLimit(f"took longer than {MAX_SCAN_SECONDS:g} seconds")
 
-    def _count(self, data: bytes) -> bytes:
-        self.pos += len(data)
-        if self._limit is not None and self.pos > self._limit:
-            raise _ScanLimit(f"more than {self._limit} bytes after decompression")
-        return data
+    def fill(self, n: int) -> int:
+        """Try to have ``n`` unread bytes in the buffer; return how many there are."""
+        have = len(self.buf) - self.off
+        if have >= n:
+            return have
+        parts = [self.buf[self.off :]]
+        while have < n:
+            want = max(n - have, _FILL)
+            if self._limit is not None:
+                want = min(want, self._limit - self._taken)
+                if want <= 0:
+                    self._beyond = self._beyond or bool(self._raw.read(1))
+                    break
+            chunk = self._raw.read(want)
+            if not chunk:
+                break
+            parts.append(chunk)
+            self._taken += len(chunk)
+            have += len(chunk)
+        self.buf = b"".join(parts)
+        self.off = 0
+        return have
+
+    def short(self, message: str) -> Exception:
+        """The error for running out of bytes: the byte budget, or the real end of the stream."""
+        if self._beyond:
+            return _ScanLimit(f"more than {self._limit} bytes after decompression")
+        return ValueError(message)
 
     def read(self, n: int = -1) -> bytes:
         if n is None or n < 0:
             raise ValueError("unbounded read")
-        head, self._pushback = self._pushback[:n], self._pushback[n:]
-        return self._count(head + (self._raw.read(n - len(head)) if n > len(head) else b""))
+        take = min(n, self.fill(n))
+        data = self.buf[self.off : self.off + take]
+        self.off += take
+        if take < n and self._beyond:
+            raise self.short("")
+        return data
 
     def readline(self, size: int = -1) -> bytes:
-        line = self._pushback
-        self._pushback = b""
-        if not line.endswith(b"\n"):
-            line += self._raw.readline(_MAX_LINE)
-        return self._count(line)
+        end = self.buf.find(b"\n", self.off, self.off + _MAX_LINE)
+        if end < 0 and len(self.buf) - self.off < _MAX_LINE:
+            self.fill(_MAX_LINE)
+            end = self.buf.find(b"\n", self.off, self.off + _MAX_LINE)
+        if end < 0 and len(self.buf) - self.off < _MAX_LINE and self._beyond:
+            raise self.short("")
+        return self.read(end + 1 - self.off if end >= 0 else min(_MAX_LINE, len(self.buf) - self.off))
 
     def peek1(self) -> bytes:
-        if not self._pushback:
-            self._pushback = self._raw.read(1)
-        return self._pushback[:1]
+        if self.fill(1):
+            return self.buf[self.off : self.off + 1]
+        return b"\0" if self._beyond else b""
 
     def skip(self, n: int) -> None:
         while n > 0:
             self.check_time()
-            chunk = self.read(min(n, _SKIP_CHUNK))
-            if not chunk:
-                raise ValueError("argument runs past the end of the stream")
-            n -= len(chunk)
+            have = self.fill(min(n, _SKIP_CHUNK))
+            if not have:
+                raise self.short("argument runs past the end of the stream")
+            step = min(n, have)
+            self.off += step
+            n -= step
+
+
+def _read_arg(opcode: pickletools.OpcodeInfo, reader: _Reader) -> object:
+    """Read one opcode's argument like ``pickletools``, never holding a huge one in memory."""
+    spec = opcode.arg
+    if spec is None:
+        return None
+    if spec.name not in _LEN_ARGS:
+        return spec.reader(reader)
+    fmt = _LEN_ARGS[spec.name]
+    raw = reader.read(struct.calcsize(fmt))
+    if len(raw) < struct.calcsize(fmt):
+        raise ValueError("truncated argument length")
+    (n,) = struct.unpack(fmt, raw)
+    if n < 0:
+        raise ValueError("negative argument length")
+    if n > _MAX_ARG:
+        reader.skip(n)
+        return _UNKNOWN
+    data = reader.read(n)
+    if len(data) < n:
+        raise ValueError("argument runs past the end of the stream")
+    if spec.name.startswith("unicode"):
+        return data.decode("utf-8", "surrogatepass")
+    if spec.name == "string4":
+        return data.decode("latin-1")
+    return _UNKNOWN
+
+
+_CODE2OP: list[pickletools.OpcodeInfo | None] = [None] * 256
+for _op in pickletools.opcodes:
+    _CODE2OP[ord(_op.code)] = _op
 
 
 def _genops(reader: _Reader):
@@ -399,38 +475,68 @@ def _genops(reader: _Reader):
         code = reader.read(1)
         if not code:
             raise ValueError("pickle ended before STOP")
-        opcode = pickletools.code2op.get(code.decode("latin-1"))
+        opcode = _CODE2OP[code[0]]
         if opcode is None:
             raise ValueError(f"unknown opcode {code!r}")
-        spec = opcode.arg
-        if spec is None:
-            arg = None
-        elif spec.name in _LEN_ARGS:
-            fmt = _LEN_ARGS[spec.name]
-            raw = reader.read(struct.calcsize(fmt))
-            if len(raw) < struct.calcsize(fmt):
-                raise ValueError("truncated argument length")
-            (n,) = struct.unpack(fmt, raw)
-            if n < 0:
-                raise ValueError("negative argument length")
-            if n > _MAX_ARG:
-                reader.skip(n)
-                arg = _UNKNOWN
-            else:
-                data = reader.read(n)
-                if len(data) < n:
-                    raise ValueError("argument runs past the end of the stream")
-                if spec.name.startswith("unicode"):
-                    arg = data.decode("utf-8", "surrogatepass")
-                elif spec.name == "string4":
-                    arg = data.decode("latin-1")
-                else:
-                    arg = _UNKNOWN
-        else:
-            arg = spec.reader(reader)
-        yield opcode, arg
+        yield opcode, _read_arg(opcode, reader)
         if opcode.name == "STOP":
             return
+
+
+# How _walk_pickle reads each opcode's argument: none; a fixed number of bytes;
+# a one-byte length then that many bytes; or through _read_arg.
+_ARG_NONE, _ARG_FIXED, _ARG_LEN1, _ARG_OTHER = range(4)
+_FIXED = {"uint1": 1, "uint2": 2, "int4": 4, "uint4": 4, "uint8": 8, "float8": 8}
+# For a one-byte length: how the bytes become the value the walk needs.
+_LEN1 = {"string1": "latin-1", "unicodestring1": "utf-8", "bytes1": None, "long1": None}
+# What each opcode does to the simulated stack.
+_GENERIC, _STRING, _MARK_OP, _GLOBAL, _STACK_GLOBAL, _MEMOIZE, _PUT, _GET, _DUP, _STOP = range(10)
+_CLASSES = {
+    **dict.fromkeys(_STRING_OPS, _STRING),
+    "MARK": _MARK_OP,
+    "GLOBAL": _GLOBAL,
+    "INST": _GLOBAL,
+    "STACK_GLOBAL": _STACK_GLOBAL,
+    "MEMOIZE": _MEMOIZE,
+    **dict.fromkeys(("PUT", "BINPUT", "LONG_BINPUT"), _PUT),
+    **dict.fromkeys(("GET", "BINGET", "LONG_BINGET"), _GET),
+    "DUP": _DUP,
+    "STOP": _STOP,
+}
+
+
+def _table_entry(opcode: pickletools.OpcodeInfo) -> tuple:
+    spec = opcode.arg
+    if spec is None:
+        kind, size, decode = _ARG_NONE, 0, None
+    elif spec.name in _FIXED:
+        kind, size, decode = _ARG_FIXED, _FIXED[spec.name], None
+    elif spec.name in _LEN1:
+        kind, size, decode = _ARG_LEN1, 0, _LEN1[spec.name]
+    else:
+        kind, size, decode = _ARG_OTHER, 0, None
+    before = opcode.stack_before
+    mark_at = before.index(pickletools.markobject) if pickletools.markobject in before else -1
+    return (_CLASSES.get(opcode.name, _GENERIC), kind, size, decode, mark_at, len(before), len(opcode.stack_after), opcode)
+
+
+_TABLE = [None if op is None else _table_entry(op) for op in _CODE2OP]
+
+# Opcodes that only push one value the scan does not track (a number, None, an
+# empty container), with a fixed-size argument or none. Long runs of them make
+# up most of a big pickle of data, so a run is taken in one step: its length is
+# found by the regex engine, and each one still counts against the budget.
+_PUSHES = [
+    entry
+    for entry in _TABLE
+    if entry is not None and entry[0] == _GENERIC and entry[1] in (_ARG_NONE, _ARG_FIXED) and entry[5:7] == (0, 1)
+]
+_PUSH_OP = re.compile(
+    b"|".join(re.escape(entry[7].code.encode("latin-1")) + (rb"[\s\S]{%d}" % entry[2] if entry[2] else b"") for entry in _PUSHES)
+)
+_PUSH_RUN = re.compile(rb"(?:%s)+" % _PUSH_OP.pattern)
+_RUN_START = frozenset(ord(entry[7].code) for entry in _PUSHES)
+_MIN_RUN = 64  # bytes: shorter runs are cheaper one opcode at a time
 
 
 def _walk_pickle(reader: _Reader, imports: Imports, budget: list[int]) -> None:
@@ -441,63 +547,141 @@ def _walk_pickle(reader: _Reader, imports: Imports, budget: list[int]) -> None:
     (string opcodes, the memo, DUP). Imports are added to the caller's set as
     they are met, so a stream that breaks halfway still reports everything a
     loader would have run before failing.
+
+    Opcodes are read straight from the reader's buffer: this loop runs once
+    per opcode, and a big pickle has tens of millions of them.
     """
     stack: list[object] = []
+    marks: list[int] = []  # where the marks on the stack are, lowest first
     memo: dict[object, object] = {}
+    table = _TABLE
+    run_start, push_run, push_op = _RUN_START, _PUSH_RUN, _PUSH_OP
+    left = budget[0]
+
+    def push(value: object) -> None:
+        if value is _MARK:
+            marks.append(len(stack))
+        stack.append(value)
 
     def pop() -> object:
-        return stack.pop() if stack else _UNKNOWN
+        if not stack:
+            return _UNKNOWN
+        value = stack.pop()
+        if marks and marks[-1] >= len(stack):
+            marks.pop()
+        return value
 
     def pop_to_mark() -> None:
-        while stack:
-            if stack.pop() is _MARK:
-                return
-
-    for opcode, arg in _genops(reader):
-        budget[0] -= 1
-        if budget[0] < 0:
-            raise _ScanLimit(f"more than {MAX_PICKLE_OPS} opcodes")
-        if not budget[0] & 0xFFF:
-            reader.check_time()
-        op = opcode.name
-        if op in _STRING_OPS:
-            stack.append(arg if isinstance(arg, str) else _UNKNOWN)
-        elif op == "MARK":
-            stack.append(_MARK)
-        elif op in ("GLOBAL", "INST"):
-            module, _, name = str(arg).partition(" ")
-            imports.add((module, name))
-            if op == "INST":
-                pop_to_mark()
-            stack.append(_UNKNOWN)
-        elif op == "STACK_GLOBAL":
-            name, module = pop(), pop()
-            if isinstance(module, str) and isinstance(name, str):
-                imports.add((module, name))
-            else:
-                imports.add((None, None))
-            stack.append(_UNKNOWN)
-        elif op == "MEMOIZE":
-            memo[len(memo)] = stack[-1] if stack else _UNKNOWN
-        elif op in ("PUT", "BINPUT", "LONG_BINPUT"):
-            memo[arg] = stack[-1] if stack else _UNKNOWN
-        elif op in ("GET", "BINGET", "LONG_BINGET"):
-            stack.append(memo.get(arg, _UNKNOWN))
-        elif op == "DUP":
-            stack.append(stack[-1] if stack else _UNKNOWN)
-        elif op == "STOP":
-            return
+        if marks:
+            del stack[marks.pop() :]
         else:
-            # Generic effect from the opcode's documented stack signature.
-            before = opcode.stack_before
-            if pickletools.markobject in before:
-                pop_to_mark()
-                for _ in range(before.index(pickletools.markobject)):
-                    pop()
+            stack.clear()
+
+    def remember(key: object) -> None:
+        if len(memo) >= MAX_PICKLE_MEMO and key not in memo:
+            raise _ScanLimit(f"more than {MAX_PICKLE_MEMO} remembered values")
+        memo[key] = stack[-1] if stack else _UNKNOWN
+
+    try:
+        while True:
+            buf, off = reader.buf, reader.off
+            if len(buf) - off < 16:
+                reader.fill(16)
+                buf, off = reader.buf, reader.off
+                if off >= len(buf):
+                    raise reader.short("pickle ended before STOP")
+            if buf[off] in run_start:
+                run = push_run.match(buf, off)
+                if run and run.end() - off >= _MIN_RUN:
+                    count = len(push_op.findall(buf, off, run.end()))
+                    left -= count
+                    if left < 0:
+                        raise _ScanLimit(f"more than {MAX_PICKLE_OPS} opcodes")
+                    reader.off = run.end()
+                    stack += [_UNKNOWN] * count
+                    reader.check_time()
+                    if len(stack) > MAX_PICKLE_STACK:
+                        raise _ScanLimit(f"more than {MAX_PICKLE_STACK} values on the stack")
+                    continue
+            entry = table[buf[off]]
+            if entry is None:
+                raise ValueError(f"unknown opcode {buf[off : off + 1]!r}")
+            cls, kind, size, decode, mark_at, npop, npush, opcode = entry
+            if kind == _ARG_NONE:
+                reader.off = off + 1
+                arg = None
+            elif kind == _ARG_FIXED:
+                end = off + 1 + size
+                if end > len(buf):
+                    reader.off = len(buf)
+                    raise reader.short("truncated argument")
+                reader.off = end
+                arg = int.from_bytes(buf[off + 1 : end], "little") if cls in (_PUT, _GET) else None
+            elif kind == _ARG_LEN1:
+                if off + 1 >= len(buf):
+                    reader.off = len(buf)
+                    raise reader.short("truncated argument length")
+                end = off + 2 + buf[off + 1]
+                if end > len(buf):
+                    reader.fill(end - off)
+                    buf, off = reader.buf, reader.off
+                    end = off + 2 + buf[off + 1]
+                    if end > len(buf):
+                        reader.off = len(buf)
+                        raise reader.short("argument runs past the end of the stream")
+                reader.off = end
+                arg = None if decode is None else buf[off + 2 : end].decode(decode, "surrogatepass")
             else:
-                for _ in before:
-                    pop()
-            stack.extend(_UNKNOWN for _ in opcode.stack_after)
+                reader.off = off + 1
+                arg = _read_arg(opcode, reader)
+            left -= 1
+            if left < 0:
+                raise _ScanLimit(f"more than {MAX_PICKLE_OPS} opcodes")
+            if not left & 0xFFF:
+                reader.check_time()
+                if len(stack) > MAX_PICKLE_STACK:
+                    raise _ScanLimit(f"more than {MAX_PICKLE_STACK} values on the stack")
+
+            if cls == _GENERIC:
+                if mark_at >= 0:
+                    pop_to_mark()
+                    for _ in range(mark_at):
+                        pop()
+                elif npop:
+                    del stack[max(len(stack) - npop, 0) :]
+                    while marks and marks[-1] >= len(stack):
+                        marks.pop()
+                if npush:
+                    stack.append(_UNKNOWN)
+            elif cls == _STRING:
+                stack.append(arg if isinstance(arg, str) else _UNKNOWN)
+            elif cls == _MARK_OP:
+                push(_MARK)
+            elif cls == _GLOBAL:
+                module, _, name = str(arg).partition(" ")
+                imports.add((module, name))
+                if opcode.name == "INST":
+                    pop_to_mark()
+                stack.append(_UNKNOWN)
+            elif cls == _STACK_GLOBAL:
+                name, module = pop(), pop()
+                if isinstance(module, str) and isinstance(name, str):
+                    imports.add((module, name))
+                else:
+                    imports.add((None, None))
+                stack.append(_UNKNOWN)
+            elif cls == _MEMOIZE:
+                remember(len(memo))
+            elif cls == _PUT:
+                remember(arg)
+            elif cls == _GET:
+                push(memo.get(arg, _UNKNOWN))
+            elif cls == _DUP:
+                push(stack[-1] if stack else _UNKNOWN)
+            else:  # STOP
+                return
+    finally:
+        budget[0] = left
 
 
 def _identifier_like(module: str | None, name: str | None) -> bool:

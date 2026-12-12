@@ -460,6 +460,45 @@ _CARD = re.compile(
     rb"(?![\d-])(?!\.\d)(?![eE][-+]?\d)"
 )
 
+# Where a match of each pattern can start, found without the lookbehinds that
+# keep the patterns above from using the regex engine's fast scan: (fast
+# pattern, bytes from the start of a match to where it matches). Every match
+# starts at such a place; see _matches, and the tests that compare the two.
+_SECRET_STARTS: dict[str, tuple[re.Pattern[bytes], int]] = {
+    "private key": (re.compile(rb"-----BEGIN "), 0),
+    "AWS access key": (re.compile(rb"AKIA|ASIA"), 0),
+    "GitHub token": (re.compile(rb"gh[pousr]_|github_pat_"), 0),
+    "OpenAI/Anthropic API key": (re.compile(rb"sk-"), 0),
+    "Google API key": (re.compile(rb"AIza"), 0),
+    "Hugging Face token": (re.compile(rb"hf_"), 0),
+    "Slack token": (re.compile(rb"xox[abprs]-"), 0),
+    "Stripe live key": (re.compile(rb"k_live_"), 1),
+}
+_CPF_START = re.compile(rb"\d{3}\.\d{3}\.\d{3}-\d{2}")
+_CARD_START = re.compile(rb"\d{4}[\d -]")
+
+
+def _matches(pattern: re.Pattern[bytes], start: re.Pattern[bytes], block: bytes, shift: int = 0) -> Iterator[re.Match[bytes]]:
+    """The same matches as ``pattern.finditer(block)``, found much faster.
+
+    ``start`` must match, ``shift`` bytes later, wherever ``pattern`` can
+    match. Then the leftmost place ``start`` finds is the leftmost place a
+    match can begin, and ``pattern.match`` there (it still sees the bytes
+    before, for its lookbehinds) decides as ``finditer`` would.
+    """
+    pos = 0
+    while True:
+        candidate = start.search(block, pos + shift)
+        if candidate is None:
+            return
+        at = candidate.start() - shift
+        match = pattern.match(block, at)
+        if match:
+            yield match
+            pos = max(match.end(), at + 1)
+        else:
+            pos = at + 1
+
 
 def valid_cpf(digits: str) -> bool:
     if len(digits) != 11 or len(set(digits)) == 1:
@@ -503,11 +542,12 @@ def check_secrets(path: Path, personal: bool = True) -> list[Finding]:
     cards: set[bytes] = set()
     for block in _stream(path, MAX_TEXT_SCAN):
         for kind, pattern in SECRET_PATTERNS.items():
-            secrets[kind].update(pattern.findall(block))
+            start, shift = _SECRET_STARTS[kind]
+            secrets[kind].update(m.group(0) for m in _matches(pattern, start, block, shift))
         if not personal:
             continue
-        cpfs.update(m.group(0) for m in _CPF.finditer(block) if valid_cpf(b"".join(m.groups()).decode()))
-        for m in _CARD.finditer(block):
+        cpfs.update(m.group(0) for m in _matches(_CPF, _CPF_START, block) if valid_cpf(b"".join(m.groups()).decode()))
+        for m in _matches(_CARD, _CARD_START, block):
             digits = re.sub(rb"\D", b"", m.group(0)).decode()
             if valid_card(digits):
                 cards.add(digits.encode())

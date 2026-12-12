@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- Much faster checks of big files, with the same findings. Secrets, card numbers and CPFs are looked for only where one can start, instead of trying every pattern at every byte; pickles are read straight from a buffer, with long runs of numbers taken in one step. Against 0.10.0: a 1 GB safetensors file is checked in 0.8 s instead of 6.1 s, a 200 MB text file in 1.6 s instead of 8.8 s, and `seal` of the three files in 7.9 s instead of 26 s. Tests compare the fast pickle walk with the old one on thousands of generated, damaged and hostile pickles, and the fast secret search with the plain patterns: same imports, same stopping point, same matches.
+- A pickle may now have up to 50 million opcodes (was 5 million), so a big pickle of data is read to the end instead of being reported as dangerous: a 78 MB pickle of 30 million opcodes takes 4.5 s. Memory stays bounded by new caps of 5 million remembered values and 5 million values on the stack, and the 10-second deadline still applies; hitting any limit still makes the file dangerous. `modeloath convert` keeps its 5-million-opcode cap, since it builds real values.
+
 ## [0.10.0] - 2026-12-11
 
 ### Added
