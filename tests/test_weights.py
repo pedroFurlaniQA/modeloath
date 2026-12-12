@@ -394,3 +394,117 @@ def test_a_slight_edit_of_a_few_values_hidden_in_a_fine_tune_is_a_warning(tmp_pa
     edited = next(t for t in result.changed if t.name == "model.embed_tokens.weight")
     assert edited.changed_values == 64 and (edited.relative or 0) < 0.05
     assert levels(result) == [WARNING] and "model.embed_tokens.weight" in result.findings[0].message
+
+
+# --------------------------------------------------------------------- the base a model names
+
+
+@pytest.mark.parametrize(
+    ("card", "bases"),
+    [
+        ("---\nlicense: mit\nbase_model: Qwen/Qwen2.5-0.5B\ntags:\n- chat\n---\n# Model", ["Qwen/Qwen2.5-0.5B"]),
+        ("---\nbase_model: 'org/a'  # the start\n---\n", ["org/a"]),
+        ('---\nbase_model: ["org/a", org/b]\n---\n', ["org/a", "org/b"]),
+        ("---\nbase_model:\n  - org/a\n  - org/b # merged\nlicense: mit\n---\n", ["org/a", "org/b"]),
+        ("---\nbase_model: hf://org/a\n---\n", ["org/a"]),
+        ("---\nbase_model: gpt2\n---\n", []),  # not org/name: ambiguous, never guessed
+        ("---\nbase_model: ../../etc/passwd\n---\n", []),
+        ("---\nbase_model: org/../x\n---\n", []),
+        ("---\nbase_model: org/..\n---\n", []),
+        ("---\nbase_model:\n- org/a\ntags:\n- org/b\n---\n", ["org/a"]),  # the list ends at the next key
+        ("---\nmodel:\n  base_model: org/a\n---\n", []),  # nested, not the card's own
+        ("# Model\nbase_model: org/a\n", []),  # no front matter
+        ("---\nlicense: mit\n", []),  # front matter never closed
+    ],
+)
+def test_the_base_named_in_a_model_card_is_read(tmp_path, card, bases):
+    (tmp_path / "README.md").write_text(card, encoding="utf-8")
+    assert [repo for repo, _ in weights.declared_bases(local_files(tmp_path))] == bases
+
+
+def test_configs_name_a_base_too_and_the_card_comes_first(tmp_path):
+    (tmp_path / "README.md").write_text("---\nbase_model: org/card\n---\n", encoding="utf-8")
+    (tmp_path / "adapter_config.json").write_text(json.dumps({"base_model_name_or_path": "org/adapter"}), encoding="utf-8")
+    (tmp_path / "config.json").write_text(json.dumps({"_name_or_path": "org/card"}), encoding="utf-8")
+    assert weights.declared_bases(local_files(tmp_path)) == [
+        ("org/card", "README.md base_model"),
+        ("org/adapter", "adapter_config.json base_model_name_or_path"),
+    ]
+    (tmp_path / "README.md").unlink()
+    (tmp_path / "adapter_config.json").unlink()
+    (tmp_path / "config.json").write_text(json.dumps({"_name_or_path": "/home/me/checkpoints/run-3"}), encoding="utf-8")
+    assert weights.declared_bases(local_files(tmp_path)) == []
+
+
+def test_weights_from_another_model_are_not_derived_from_the_base(tmp_path):
+    other = base_model(seed=2)  # same shapes, trained apart
+    result = run(tmp_path, other)
+    assert levels(result) == [WARNING]
+    assert "not derived from the base" in result.findings[0].message
+    assert "not a fine-tune of the model it was compared with" in result.findings[0].message
+    claimed = compare(local_files(tmp_path / "mine"), local_files(tmp_path / "base"), claimed=True)
+    assert levels(claimed) == [DANGEROUS] and "the base it names is false" in claimed.findings[0].message
+
+
+def test_a_fine_tune_stays_close_to_its_base(tmp_path):
+    result = compare(*[local_files(p) for p in _saved(tmp_path, fine_tune(base_model(), 0.2))], claimed=True)
+    assert result.findings == []
+    assert min(t.similarity for t in result.compared if t.matrix) > 0.9
+
+
+def _saved(tmp_path, mine):
+    save(tmp_path / "base", base_model())
+    save(tmp_path / "mine", mine)
+    return tmp_path / "mine", tmp_path / "base"
+
+
+def test_a_claimed_base_with_no_tensor_in_common_is_false(tmp_path):
+    other = {f"other.{n}": v for n, v in base_model().items()}
+    mine, base = _saved(tmp_path, other)
+    assert levels(compare(local_files(mine), local_files(base), claimed=True))[-1] == DANGEROUS
+    assert DANGEROUS not in levels(compare(local_files(mine), local_files(base)))
+
+
+def test_base_auto_reads_the_base_the_model_names_from_the_hub(tmp_path, hub, capsys):  # noqa: F811 - hub is a fixture
+    save(tmp_path / "base", base_model())
+    hub({p.name: p.read_bytes() for p in (tmp_path / "base").iterdir()})
+    card = b"---\nbase_model: org/model\n---\n"
+    save(tmp_path / "tuned", fine_tune(base_model()), files={"README.md": card})
+    save(tmp_path / "unrelated", base_model(seed=3), files={"README.md": card})
+    assert main(["compare", str(tmp_path / "tuned"), "--base", "auto"]) == 0
+    out = capsys.readouterr().out
+    assert "hf://org/model@" in out and "the base is the one the model names, in README.md base_model" in out
+    assert main(["compare", str(tmp_path / "unrelated"), "--base", "auto"]) == 1
+    assert "the base it names is false" in capsys.readouterr().out
+    # Given by hand, the same base is still the one the model names.
+    assert main(["compare", str(tmp_path / "unrelated"), "--base", "hf://org/model@main"]) == 1
+
+
+def test_base_auto_needs_a_named_base_and_says_where_it_looked(tmp_path, capsys):
+    save(tmp_path / "plain", base_model())
+    assert main(["compare", str(tmp_path / "plain"), "--base", "auto"]) != 0
+    assert "the model names no base" in capsys.readouterr().err
+
+
+def test_another_named_base_is_mentioned(tmp_path, capsys):
+    save(tmp_path / "base", base_model())
+    save(tmp_path / "mine", base_model(), files={"README.md": b"---\nbase_model: org/elsewhere\n---\n"})
+    assert main(["compare", str(tmp_path / "mine"), "--base", str(tmp_path / "base")]) == 0
+    assert "the model names another base: org/elsewhere (README.md base_model)" in capsys.readouterr().out
+
+
+def test_origin_is_judged_on_matrices_not_on_norm_vectors(tmp_path):
+    # Norm vectors are all close to 1.0 in any model, so they would look related even between strangers.
+    base = base_model()
+    other = base_model(seed=4)
+    for name, (shape, values) in base.items():
+        if len(shape) == 1:
+            other[name] = (shape, values)
+    for k in range(60):
+        base[f"model.extra.{k}.norm"] = ([32], [1.0 + 0.001 * k] * 32)
+        other[f"model.extra.{k}.norm"] = ([32], [1.0 + 0.001 * k + 0.0001] * 32)
+    mine, theirs = tmp_path / "mine", tmp_path / "base"
+    save(theirs, base)
+    save(mine, other)
+    result = compare(local_files(mine), local_files(theirs), claimed=True)
+    assert levels(result) == [DANGEROUS] and "not derived from the base" in result.findings[0].message

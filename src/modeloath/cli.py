@@ -817,20 +817,45 @@ def _model_files(target: str, stack) -> tuple[str, dict[str, object]]:
     return str(path), local_files(path)
 
 
+def _hub_repo(target: str) -> str | None:
+    """org/name of an hf:// target, without its revision."""
+    if not target.startswith("hf://"):
+        return None
+    return target[len("hf://") :].strip("/").rsplit("@", 1)[0]
+
+
 def cmd_compare(args: argparse.Namespace) -> int:
     import contextlib
 
-    from .weights import compare
+    from .weights import compare, declared_bases
 
     with contextlib.ExitStack() as stack:
         model_label, model = _model_files(args.model, stack)
-        base_label, base = _model_files(args.base, stack)
-        result = compare(model, base)
+        claimed = declared_bases(model)
+        base_target, where = args.base, ""
+        if args.base == "auto":
+            if not claimed:
+                raise ModelOathError(
+                    "the model names no base (looked for base_model in README.md, base_model_name_or_path in "
+                    "adapter_config.json and _name_or_path in config.json): give one with --base"
+                )
+            base_target, where = f"hf://{claimed[0][0]}", claimed[0][1]
+        base_label, base = _model_files(base_target, stack)
+        named = args.base == "auto" or _hub_repo(args.base) in [r for r, _ in claimed]
+        result = compare(model, base, claimed=named)
+    if args.base == "auto":
+        result.notes.insert(0, f"the base is the one the model names, in {where}")
+        others = [f"{printable(r)} ({w})" for r, w in claimed[1:]]
+        if others:
+            result.notes.insert(1, "it also names " + ", ".join(others) + "; compare with those using --base")
+    elif claimed and not named:
+        names = ", ".join(f"{printable(r)} ({w})" for r, w in claimed)
+        result.notes.insert(0, f"the model names another base: {names}")
     danger = [f.message for f in result.findings if f.severity == DANGEROUS]
     careful = [f.message for f in result.findings if f.severity == WARNING]
     changed, compared = result.changed, result.compared
     if danger:
-        verdict, headline = "do-not-use", "DO NOT USE: the weights were edited in a way fine-tuning does not explain."
+        verdict, headline = "do-not-use", "DO NOT USE: these weights are not what they claim to be, a fine-tune of the base."
     elif careful:
         verdict, headline = (
             "look-first",
@@ -857,6 +882,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
                             "name": t.name,
                             "relative_change": t.relative,
                             "main_direction_share": t.top_share,
+                            "similarity": t.similarity,
                             "changed_values": t.changed_values,
                         }
                         for t in changed
@@ -1244,7 +1270,12 @@ def build_parser() -> argparse.ArgumentParser:
         "Exit code: 0 no sign of an edit, 1 an edit fine-tuning does not explain.",
     )
     p.add_argument("model", help="the model: a folder, a safetensors file, or hf://org/name[@revision]")
-    p.add_argument("--base", required=True, help="the model it is based on: a folder, a file, or hf://org/name[@revision]")
+    p.add_argument(
+        "--base",
+        required=True,
+        help="the model it is based on: a folder, a file, hf://org/name[@revision], or auto for the base the model names "
+        "in its card or config (then weights that do not come from it are DANGER: a false claim)",
+    )
     p.add_argument("--strict", action="store_true", help="also fail (exit 1) when something needs a closer look")
     p.add_argument("--json", action="store_true", help="machine-readable result")
     p.set_defaults(func=cmd_compare)

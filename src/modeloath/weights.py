@@ -177,6 +177,8 @@ class TensorDiff:
     changed_values: int | None = None  # counted one by one when few blocks changed
     relative: float | None = None  # size of the change against the size of the weights, on the sample
     top_share: float | None = None  # share of the change along its main direction (matrices)
+    similarity: float | None = None  # cosine of the sampled weights before and after: 1.0 unchanged, near 0 unrelated
+    matrix: bool = False  # two or more dimensions, so its similarity says something about where it came from
 
 
 @dataclass
@@ -238,9 +240,10 @@ def _top_share(delta: list[float], rows: int, cols: int) -> float | None:
 def _compare_tensor(fm, fb, name: str, mine: _Tensor, base: _Tensor) -> TensorDiff:
     size = _SAFETENSORS_DTYPES[mine.dtype]
     length = mine.end - mine.start
-    diff = TensorDiff(name, "same", mine.elements, blocks=(length + DIFF_BLOCK - 1) // DIFF_BLOCK)
+    diff = TensorDiff(name, "same", mine.elements, blocks=(length + DIFF_BLOCK - 1) // DIFF_BLOCK, similarity=1.0)
     decode = _decoder(mine.dtype)
     positions, rows, cols = _sample(mine.shape) if decode else ([], 0, 0)
+    diff.matrix = rows > 0
     old: list[float] = []
     new: list[float] = []
     exact = 0
@@ -275,6 +278,9 @@ def _compare_tensor(fm, fb, name: str, mine: _Tensor, base: _Tensor) -> TensorDi
         weight = math.sqrt(sum(o * o for o in old if math.isfinite(o)))
         change = math.sqrt(sum(d * d for d in deltas))
         diff.relative = change / weight if weight > 0 else (math.inf if change else 0.0)
+        pairs = [(o, n) for o, n in zip(old, new, strict=True) if math.isfinite(o) and math.isfinite(n)]
+        norms = math.sqrt(sum(o * o for o, _ in pairs)) * math.sqrt(sum(n * n for _, n in pairs))
+        diff.similarity = sum(o * n for o, n in pairs) / norms if norms > 0 else None
         if rows >= 8 and cols >= 8 and change > 0:
             diff.top_share = _top_share(deltas, rows, cols)
     return diff
@@ -345,7 +351,13 @@ def _median(values: list[float]) -> float:
     return ordered[len(ordered) // 2] if ordered else 0.0
 
 
-def _judge(result: Comparison) -> None:
+# A fine-tune keeps its weights close to its base's: the sampled weights of each
+# matrix stay above 0.9 cosine (Qwen2.5-0.5B-Instruct against its base: 0.99).
+# Two models trained apart share nothing but their shapes, and sit near 0.
+UNRELATED = 0.5
+
+
+def _judge(result: Comparison, claimed: bool = False) -> None:
     added = [t for t in result.tensors if t.status == "added"]
     removed = [t for t in result.tensors if t.status == "removed"]
     reshaped = [t for t in result.tensors if t.status == "reshaped"]
@@ -360,6 +372,21 @@ def _judge(result: Comparison) -> None:
         )
     if not compared:
         result.summary = "no tensors in common with the base"
+        if claimed and (added or reshaped):
+            result.findings.append(Finding(DANGEROUS, "shares no tensor with the base it names: the base it claims is false"))
+        return
+    matrices = [t.similarity for t in compared if t.matrix and t.similarity is not None]
+    likeness = _median(matrices or [t.similarity for t in compared if t.similarity is not None])
+    if (matrices or changed) and likeness < UNRELATED:
+        result.summary = f"the weights do not come from the base: median similarity {likeness:.2f} over {len(compared)} tensors"
+        what = "the base it names is false" if claimed else "it is not a fine-tune of the model it was compared with"
+        result.findings.append(
+            Finding(
+                DANGEROUS if claimed else WARNING,
+                f"the weights are not derived from the base (median similarity {likeness:.2f}; a fine-tune stays above 0.9): "
+                f"{what}, so the comparison says nothing about how it was changed",
+            )
+        )
         return
     if not changed:
         result.summary = f"all {len(compared)} tensors are the same as in the base"
@@ -477,8 +504,11 @@ def _compare_files(model: dict[str, object], base: dict[str, object], result: Co
         )
 
 
-def compare(model: dict[str, object], base: dict[str, object]) -> Comparison:
-    """Compare a model's files with its base's. Each maps a relative name to a local path or a remote file."""
+def compare(model: dict[str, object], base: dict[str, object], claimed: bool = False) -> Comparison:
+    """Compare a model's files with its base's. Each maps a relative name to a local path or a remote file.
+
+    claimed: the base is the one the model names itself, so weights that do not come from it are a false claim.
+    """
     result = Comparison()
     mine, problems = _index(model)
     theirs, base_problems = _index(base)
@@ -512,7 +542,7 @@ def compare(model: dict[str, object], base: dict[str, object]) -> Comparison:
             for name, a, b in items:
                 result.tensors.append(_compare_tensor(fm, fb, name, a, b))
     result.tensors.sort(key=lambda t: t.name)
-    _judge(result)
+    _judge(result, claimed)
     _compare_files(model, base, result)
     return result
 
@@ -530,3 +560,73 @@ def local_files(target: str | Path) -> dict[str, object]:
         if path.is_file():
             out[rel] = path
     return out
+
+
+# --------------------------------------------------------------------- the base a model names
+
+
+_REPO_ID = re.compile(r"^[A-Za-z0-9][\w.-]*/[\w.-]+$")
+_FRONT_MATTER = re.compile(r"\A\ufeff?---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)
+
+
+def _repo_id(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    value = value.strip().strip("'\"").strip()
+    if value.startswith("hf://"):
+        value = value[len("hf://") :]
+    return value if _REPO_ID.match(value) and ".." not in value else None
+
+
+def _card_bases(text: str) -> list[str]:
+    """base_model in a model card's front matter: one name, a [list], or - items below it."""
+    match = _FRONT_MATTER.match(text)
+    if not match:
+        return []
+    lines = match.group(1).splitlines()
+    for i, line in enumerate(lines):
+        key, _, value = line.partition(":")
+        if key.strip() != "base_model" or line[:1].isspace():
+            continue
+        value = value.split(" #", 1)[0].strip()
+        if value.startswith("["):
+            items = value.strip("[]").split(",")
+        elif value:
+            items = [value]
+        else:
+            items = []
+            for item in lines[i + 1 :]:
+                if not item.strip():
+                    continue
+                if not item.lstrip().startswith("- "):
+                    break
+                items.append(item.lstrip()[2:].split(" #", 1)[0])
+        return [repo for repo in map(_repo_id, items) if repo]
+    return []
+
+
+def _read_text(source, limit: int = 1024 * 1024) -> str:
+    with open_binary(source) as fh:
+        return fh.read(limit).decode("utf-8", "replace")
+
+
+def declared_bases(files: dict[str, object]) -> list[tuple[str, str]]:
+    """(Hub repository, where it was found) for every base a model names: its card first, then its configs."""
+    found: list[tuple[str, str]] = []
+
+    def add(repo: str | None, where: str) -> None:
+        if repo and repo not in [r for r, _ in found]:
+            found.append((repo, where))
+
+    if "README.md" in files:
+        for repo in _card_bases(_read_text(files["README.md"])):
+            add(repo, "README.md base_model")
+    for name, key in (("adapter_config.json", "base_model_name_or_path"), ("config.json", "_name_or_path")):
+        if name in files:
+            try:
+                config = json.loads(_read_text(files[name]))
+            except ValueError:
+                continue
+            if isinstance(config, dict):
+                add(_repo_id(config.get(key)), f"{name} {key}")
+    return found
