@@ -27,6 +27,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - `check` on a folder without a seal suggested `modeloath seal FOLDER`, which fails without a key (`sign with exactly one of --key PATH or --sigstore`). It now says to make a key with `modeloath keygen` and shows `modeloath seal FOLDER --key keys/modeloath.key`, as in the quick start.
 - `check` on an empty folder said "NO KNOWN PROBLEMS" and exited 0, so a wrong path, or an `--include` that matches nothing, looked like an all-clear. It now says "NO FILES FOUND", the `--json` verdict is the new `no-files`, and it exits 3, the code a path that does not exist already gets.
 
+### Security
+
+- `check` and `scan` on `hf://org/name` fail (exit code 1) when a file was NOT CHECKED, without `--strict`. These are large files that cannot be judged in parts (ONNX, TFLite, Keras, Flax), and nothing was read from them; before, the run passed with exit code 0, so a CI gate let a partly checked model through. What breaks: a gate on a repository that has such files, even ones it never loads. How to adapt: check only the files you load with `--include` (the report suggests patterns, for example `--include "*.safetensors" --include "*.json"`), or raise `--max-download`. The verdict now says the run failed and why (`FAIL: 9 files NOT checked`, and `FAIL (--strict)` when CAREFUL items fail it), and the report names every file not checked instead of stopping at six. `scan` used to leave these files out of `--json` and SARIF altogether (`{}`, exit code 0): each is now a warning (SARIF rule `not-checked`). An exceptions file cannot accept them. The same now holds for files the Hub refuses (a private or gated repository, and no token that may read it): they were one CAREFUL note and exit code 0, and are now NOT CHECKED, each named, with the verdict saying to accept the terms on the Hub and set `HF_TOKEN`. Reported in #8.
+
 ## [0.15.0] - 2026-12-13
 
 ### Added

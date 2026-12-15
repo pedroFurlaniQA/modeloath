@@ -198,7 +198,7 @@ modeloath check hf://mcpotato/42-eicar-street  (4 files)
              is not an antivirus.
 ```
 
-가중치는 절대 내려받지 않습니다. 작은 파일(설정, 토크나이저, 코드, 템플릿)은 임시 폴더에 받았다가 끝나면 지웁니다. 큰 safetensors, PyTorch, 구형 pickle, GGUF 파일은 작은 바이트 범위로 읽습니다. 헤더, pickle, 메타데이터만 읽으며, 검사 내용은 로컬 스캔과 똑같습니다. GPT-2의 548 MB 가중치 파일 두 개를 검사하는 데 약 700 KB만 읽습니다. 먼저 저장소를 하나의 커밋에 고정하고, 보고서는 바로 그 커밋을 로드하는 방법을 알려 주므로 로드하는 파일이 곧 검사한 파일입니다. 부분만 보고는 판단할 수 없는 큰 파일(ONNX, TFLite, Keras)은 NOT CHECKED로 표시하며 절대 안전하다고 하지 않습니다. `--include`로 로드할 파일만 검사하거나 `--max-download`(MB 단위, 기본 64)를 올리세요.
+가중치는 절대 내려받지 않습니다. 작은 파일(설정, 토크나이저, 코드, 템플릿)은 임시 폴더에 받았다가 끝나면 지웁니다. 큰 safetensors, PyTorch, 구형 pickle, GGUF 파일은 작은 바이트 범위로 읽습니다. 헤더, pickle, 메타데이터만 읽으며, 검사 내용은 로컬 스캔과 똑같습니다. GPT-2의 548 MB 가중치 파일 두 개를 검사하는 데 약 700 KB만 읽습니다. 먼저 저장소를 하나의 커밋에 고정하고, 보고서는 바로 그 커밋을 로드하는 방법을 알려 주므로 로드하는 파일이 곧 검사한 파일입니다. 부분만 보고는 판단할 수 없는 큰 파일(ONNX, TFLite, Keras)은 NOT CHECKED로 표시하며 절대 안전하다고 하지 않습니다. 이때 실행은 실패합니다(종료 코드 1). `--include`로 로드할 파일만 검사하거나 `--max-download`(MB 단위, 기본 64)를 올리세요.
 
 ```bash
 modeloath check hf://org/model@v1.0
@@ -206,7 +206,7 @@ modeloath check hf://openai-community/gpt2 --include "*.safetensors" --include "
 modeloath check --hf-cache
 ```
 
-`--hf-cache`는 로컬 Hugging Face 캐시(`HF_HUB_CACHE`, `HF_HOME` 또는 `~/.cache/huggingface`)에 이미 있는 모든 모델, 데이터셋, 커널을 저장소와 커밋 이름으로 검사합니다. 이미 로드한 것이 위험했는지 확인하는 방법입니다. 비공개 및 접근 제한 저장소는 `HF_TOKEN`이나 `hf auth login`으로 저장한 로그인을 사용합니다. 토큰은 Hub로만 가고, Hub가 리디렉션하는 스토리지 호스트로는 절대 가지 않습니다.
+`--hf-cache`는 로컬 Hugging Face 캐시(`HF_HUB_CACHE`, `HF_HOME` 또는 `~/.cache/huggingface`)에 이미 있는 모든 모델, 데이터셋, 커널을 저장소와 커밋 이름으로 검사합니다. 이미 로드한 것이 위험했는지 확인하는 방법입니다. 비공개 및 접근 제한 저장소는 `HF_TOKEN`이나 `hf auth login`으로 저장한 로그인을 사용합니다. 토큰은 Hub로만 가고, Hub가 리디렉션하는 스토리지 호스트로는 절대 가지 않습니다. 읽을 수 있는 토큰이 없으면 그 파일은 NOT CHECKED가 되고 `check`와 `scan`은 실패합니다(종료 코드 1).
 
 ## 모든 로드를 지키기
 
@@ -557,8 +557,8 @@ RESULT: FAIL (1 file(s) deviated during the run: data/train-00003.parquet)
 
 | 코드 | 의미 |
 |---|---|
-| `0` | 서명이 유효하고 모든 파일이 일치 (`check`: 알려진 문제 없음, 또는 `--strict` 없이 CAREFUL 항목만 있음) |
-| `1` | 파일이 수정, 추가 또는 삭제됨 (`scan`, `check`: 위험한 내용 발견) |
+| `0` | 서명이 유효하고 모든 파일이 일치 (`check`: 모든 파일을 검사했고 알려진 문제 없음, 또는 `--strict` 없이 CAREFUL 항목만 있음) |
+| `1` | 파일이 수정, 추가 또는 삭제됨 (`scan`, `check`: 위험한 내용 발견, 또는 NOT CHECKED 파일이 있음. 예: Hub에서 읽기에 너무 큰 파일) |
 | `2` | 서명이 유효하지 않거나 신뢰할 수 없는 키로 서명됨. 또는 `--max-age`나 `--no-rollback` 사용 시 매니페스트가 너무 오래되었거나 이미 받아들인 것보다 오래됨 |
 | `3` | 사용 오류 (키 누락, 잘못된 매니페스트, 봉인 거부, `check`가 파일을 찾지 못함) |
 

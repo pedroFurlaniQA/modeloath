@@ -346,6 +346,8 @@ class RepoScan:
     downloaded_bytes: int = 0
     remote_bytes_read: int = 0
     not_checked: list[tuple[str, int | None]] = field(default_factory=list)
+    # Files the Hub refused (401/403): a private or gated repository and no token that may read it.
+    locked: list[tuple[str, int | None]] = field(default_factory=list)
     skipped: int = 0
     sha256: dict[str, str] = field(default_factory=dict)  # from the Hub's LFS listing, or hashed on download
 
@@ -597,14 +599,8 @@ def _check_all(
         finally:
             for conn in opened:
                 conn.close()
-    if locked:
-        result.findings[locked[0]] = [
-            Finding(
-                WARNING,
-                f"{len(locked)} file(s) could not be checked: the repository is private or gated: "
-                "accept its terms on the Hub and set HF_TOKEN (or run `hf auth login`)",
-            )
-        ]
+    sizes = dict(todo)
+    result.locked = [(name, sizes.get(name)) for name in sorted(locked)]
 
 
 def _check_one(

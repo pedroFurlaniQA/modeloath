@@ -198,7 +198,7 @@ modeloath check hf://mcpotato/42-eicar-street  (4 files)
              is not an antivirus.
 ```
 
-Die Gewichte werden nie heruntergeladen. Kleine Dateien (Configs, Tokenizer, Code, Templates) landen in einem temporären Ordner, der danach gelöscht wird. Große safetensors-, PyTorch-, Legacy-Pickle- und GGUF-Dateien werden in kleinen Byte-Bereichen gelesen: nur Header, Pickle und Metadaten, mit genau den Prüfungen eines lokalen Scans. Die zwei 548-MB-Gewichtsdateien von GPT-2 kosten etwa 700 KB. Zuerst wird das Repository auf einen Commit festgelegt, und der Bericht nennt, wie genau dieser Commit geladen wird, damit die geladenen Dateien die geprüften sind. Eine große Datei, die sich nicht in Teilen beurteilen lässt (ONNX, TFLite, Keras), erscheint als NOT CHECKED, nie als sicher: Mit `--include` prüfen Sie nur die Dateien, die Sie laden werden, oder Sie erhöhen `--max-download` (in MB, Standard 64).
+Die Gewichte werden nie heruntergeladen. Kleine Dateien (Configs, Tokenizer, Code, Templates) landen in einem temporären Ordner, der danach gelöscht wird. Große safetensors-, PyTorch-, Legacy-Pickle- und GGUF-Dateien werden in kleinen Byte-Bereichen gelesen: nur Header, Pickle und Metadaten, mit genau den Prüfungen eines lokalen Scans. Die zwei 548-MB-Gewichtsdateien von GPT-2 kosten etwa 700 KB. Zuerst wird das Repository auf einen Commit festgelegt, und der Bericht nennt, wie genau dieser Commit geladen wird, damit die geladenen Dateien die geprüften sind. Eine große Datei, die sich nicht in Teilen beurteilen lässt (ONNX, TFLite, Keras), erscheint als NOT CHECKED, nie als sicher, und der Lauf schlägt fehl (Exit-Code 1): Mit `--include` prüfen Sie nur die Dateien, die Sie laden werden, oder Sie erhöhen `--max-download` (in MB, Standard 64).
 
 ```bash
 modeloath check hf://org/model@v1.0
@@ -206,7 +206,7 @@ modeloath check hf://openai-community/gpt2 --include "*.safetensors" --include "
 modeloath check --hf-cache
 ```
 
-`--hf-cache` prüft jedes Modell, jeden Datensatz und jeden Kernel, der schon im lokalen Hugging-Face-Cache liegt (`HF_HUB_CACHE`, `HF_HOME` oder `~/.cache/huggingface`), benannt nach Repository und Commit: So finden Sie heraus, ob etwas, das Sie bereits geladen haben, gefährlich war. Private und zugangsbeschränkte Repositories nutzen `HF_TOKEN` oder die von `hf auth login` gespeicherte Anmeldung; das Token geht nur an den Hub, nie an die Speicher-Hosts, auf die er umleitet.
+`--hf-cache` prüft jedes Modell, jeden Datensatz und jeden Kernel, der schon im lokalen Hugging-Face-Cache liegt (`HF_HUB_CACHE`, `HF_HOME` oder `~/.cache/huggingface`), benannt nach Repository und Commit: So finden Sie heraus, ob etwas, das Sie bereits geladen haben, gefährlich war. Private und zugangsbeschränkte Repositories nutzen `HF_TOKEN` oder die von `hf auth login` gespeicherte Anmeldung; das Token geht nur an den Hub, nie an die Speicher-Hosts, auf die er umleitet. Ohne ein Token, das sie lesen darf, bleiben ihre Dateien NOT CHECKED, und `check` und `scan` schlagen fehl (Exit-Code 1).
 
 ## Jedes Laden absichern
 
@@ -557,8 +557,8 @@ Es fragt Größe und Änderungszeit per Polling ab und hasht nur neu, was berüh
 
 | Code | Bedeutung |
 |---|---|
-| `0` | Signatur gültig und jede Datei stimmt überein (`check`: keine bekannten Probleme oder nur CAREFUL-Einträge ohne `--strict`) |
-| `1` | Dateien geändert, hinzugefügt oder entfernt (`scan`, `check`: gefährlicher Inhalt gefunden) |
+| `0` | Signatur gültig und jede Datei stimmt überein (`check`: alle Dateien geprüft und keine bekannten Probleme, oder nur CAREFUL-Einträge ohne `--strict`) |
+| `1` | Dateien geändert, hinzugefügt oder entfernt (`scan`, `check`: gefährlicher Inhalt gefunden, oder eine Datei NOT CHECKED, z. B. zu groß, um sie vom Hub zu lesen) |
 | `2` | Signatur ungültig oder von einem nicht vertrauenswürdigen Schlüssel signiert; oder, mit `--max-age` oder `--no-rollback`, ein Manifest, das zu alt oder älter als ein bereits akzeptiertes ist |
 | `3` | Bedienfehler (fehlender Schlüssel, fehlerhaftes Manifest, Versiegeln verweigert; `check` hat keine Dateien gefunden) |
 

@@ -196,7 +196,7 @@ modeloath check hf://mcpotato/42-eicar-street  (4 files)
              is not an antivirus.
 ```
 
-The weights are never downloaded. Small files (configs, tokenizers, code, templates) go to a temporary folder that is deleted afterwards. Large safetensors, PyTorch, legacy pickle and GGUF files are read in small byte ranges: only the header, the pickle and the metadata, with exactly the checks a local scan runs. GPT-2's two 548 MB weight files take about 700 KB. The repository is pinned to one commit first, and the report says how to load that exact commit, so the files you load are the files that were checked. A large file that cannot be judged in parts (ONNX, TFLite, Keras) is listed as NOT CHECKED, never as safe: use `--include` to check only the files you will load, or raise `--max-download` (in MB, default 64).
+The weights are never downloaded. Small files (configs, tokenizers, code, templates) go to a temporary folder that is deleted afterwards. Large safetensors, PyTorch, legacy pickle and GGUF files are read in small byte ranges: only the header, the pickle and the metadata, with exactly the checks a local scan runs. GPT-2's two 548 MB weight files take about 700 KB. The repository is pinned to one commit first, and the report says how to load that exact commit, so the files you load are the files that were checked. A large file that cannot be judged in parts (ONNX, TFLite, Keras) is listed as NOT CHECKED, never as safe, and the run fails (exit code 1): use `--include` to check only the files you will load, or raise `--max-download` (in MB, default 64).
 
 ```bash
 modeloath check hf://org/model@v1.0
@@ -204,7 +204,7 @@ modeloath check hf://openai-community/gpt2 --include "*.safetensors" --include "
 modeloath check --hf-cache
 ```
 
-`--hf-cache` checks every model, dataset and kernel already in the local Hugging Face cache (`HF_HUB_CACHE`, `HF_HOME` or `~/.cache/huggingface`), named by repository and commit: a way to find out whether something you already loaded was dangerous. Private and gated repositories use `HF_TOKEN` or the login saved by `hf auth login`; the token goes only to the Hub, never to the storage hosts it redirects to.
+`--hf-cache` checks every model, dataset and kernel already in the local Hugging Face cache (`HF_HUB_CACHE`, `HF_HOME` or `~/.cache/huggingface`), named by repository and commit: a way to find out whether something you already loaded was dangerous. Private and gated repositories use `HF_TOKEN` or the login saved by `hf auth login`; the token goes only to the Hub, never to the storage hosts it redirects to. Without a token that may read them, their files are NOT CHECKED and `check` and `scan` fail (exit code 1).
 
 ## Guard every load
 
@@ -555,8 +555,8 @@ It polls size and modification time and re-hashes only what was touched: no extr
 
 | Code | Meaning |
 |---|---|
-| `0` | Signature valid and every file matches (`check`: no known problems, or only CAREFUL items without `--strict`) |
-| `1` | Files modified, added or removed (`scan`, `check`: dangerous content found) |
+| `0` | Signature valid and every file matches (`check`: every file checked and no known problems, or only CAREFUL items without `--strict`) |
+| `1` | Files modified, added or removed (`scan`, `check`: dangerous content found, or a file NOT CHECKED, e.g. too big to read from the Hub) |
 | `2` | Signature invalid, or signed by an untrusted key; or, with `--max-age` or `--no-rollback`, a manifest too old or older than one already accepted |
 | `3` | Usage error (missing key, malformed manifest, sealing refused; `check` found no files) |
 

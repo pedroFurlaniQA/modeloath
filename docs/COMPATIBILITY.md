@@ -20,7 +20,7 @@ This page lists what is promised and what is not. It also lists the one exceptio
   | Code | Meaning |
   |---|---|
   | `0` | Success, nothing that fails the gate |
-  | `1` | Integrity: files changed, or dangerous content found |
+  | `1` | Integrity: files changed, dangerous content found, or a file that could not be checked |
   | `2` | Authenticity: a signature is missing, invalid or untrusted, or the manifest is too old or rolled back |
   | `3` | Usage error |
 

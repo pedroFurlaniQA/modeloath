@@ -7,6 +7,7 @@ import json
 import sys
 import time
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -451,6 +452,48 @@ def _scan_target(target: Path) -> tuple[list[str], dict[str, list[Finding]]]:
     return listing.files + listing.symlinks, findings
 
 
+NOT_CHECKED_MESSAGE = (
+    "not checked: too big to download (--max-download) and not a format that can be read in parts. "
+    "Do not load it without checking; leave it out with --include, or raise --max-download"
+)
+LOGIN_HINT = "accept its terms on the Hub and set HF_TOKEN (or run `hf auth login`)"
+LOCKED_MESSAGE = (
+    f"not checked: the Hub refused it (the repository is private or gated). Do not load it without checking; {LOGIN_HINT}"
+)
+
+
+def _files(n: int) -> str:
+    return f"{n} file{'' if n == 1 else 's'}"
+
+
+def _include_example(paths: list[str], unchecked: list[str]) -> str:
+    """' (for example --include "*.safetensors")': patterns that keep the checked files and leave out the others."""
+    left_out = {Path(name).suffix.lower() for name in unchecked}
+    kept = sorted({Path(name).suffix.lower() for name in paths if name not in unchecked} - left_out - {""})
+    if not kept:
+        return ""
+    return " (for example " + " ".join(f'--include "*{suffix}"' for suffix in kept[:6]) + ")"
+
+
+def _with_unchecked(outcome: Outcome, unchecked: list[str], locked: list[str] | None = None) -> Outcome:
+    """The outcome plus one finding per file that was not checked. Added after the exceptions: nothing was
+    read from these files, so no exception can accept them."""
+    if not unchecked:
+        return outcome
+    findings = dict(outcome.findings)
+    for name in unchecked:
+        message = LOCKED_MESSAGE if name in (locked or ()) else NOT_CHECKED_MESSAGE
+        findings[name] = [*findings.get(name, []), Finding(WARNING, message)]
+    return replace(outcome, findings=findings)
+
+
+def _locked_note(locked: list[str]) -> str:
+    """Why files the Hub refused were not checked, for the verdict; empty when there are none."""
+    if not locked:
+        return ""
+    return f"The Hub refused {_files(len(locked))}: the repository is private or gated; {LOGIN_HINT}."
+
+
 def _scan_any(args: argparse.Namespace) -> tuple[str, list[str], dict[str, list[Finding]], list[str] | None]:
     """(label, paths, findings, source lines) for a local path, hf://org/name, or --hf-cache.
 
@@ -485,14 +528,21 @@ def _scan_any(args: argparse.Namespace) -> tuple[str, list[str], dict[str, list[
         ]
         if repo.skipped:
             lines.append(f"Left out by --include: {repo.skipped} file(s).")
+        args.locked = [name for name, _ in repo.locked]
+        args.unchecked = [name for name, _ in repo.not_checked] + args.locked
         if repo.not_checked:
-            shown = ", ".join(f"{name} ({hf.human(size)})" for name, size in repo.not_checked[:6])
-            more = f" and {len(repo.not_checked) - 6} more" if len(repo.not_checked) > 6 else ""
+            shown = ", ".join(f"{name} ({hf.human(size)})" for name, size in repo.not_checked)
             lines.append(
-                f"NOT CHECKED: {shown}{more}. Too big to download (--max-download) and not a format that can be read "
-                "in parts. Do not load them without checking, or use --include to pick only the files you load."
+                f"NOT CHECKED: {shown}. Too big to download (--max-download) and not a format that can be read "
+                "in parts, so this run fails. Do not load them without checking: check only the files you load "
+                f"with --include{_include_example(repo.paths, args.unchecked)}, or raise --max-download."
             )
-        args.unchecked = [name for name, _ in repo.not_checked]
+        if repo.locked:
+            shown = ", ".join(name for name, _ in repo.locked)
+            lines.append(
+                f"NOT CHECKED: {shown}. The Hub refused them: the repository is private or gated, so this run "
+                f"fails. Do not load them without checking; {LOGIN_HINT}."
+            )
         args.sha256_of = repo.sha256.get
         return args.path, [p for p in repo.paths if p not in args.unchecked], repo.findings, lines
     target = Path(args.path)
@@ -827,8 +877,9 @@ def cmd_sandbox_build(args: argparse.Namespace) -> int:
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
+    args.unchecked, args.locked = [], []
     label, paths, scanned, source = _scan_any(args)
-    outcome = _with_exceptions(args, label, scanned)
+    outcome = _with_unchecked(_with_exceptions(args, label, scanned), args.unchecked, args.locked)
     _write_sarif(args, label, outcome)
     findings = {k: [f.to_dict() for f in v] for k, v in outcome.findings.items() if v}
 
@@ -853,7 +904,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
         for note in outcome.notes:
             print(f"  exception : {note}")
     dangerous = any(f.severity == DANGEROUS for items in outcome.findings.values() for f in items)
-    return EXIT_INTEGRITY if dangerous else EXIT_OK
+    return EXIT_INTEGRITY if dangerous or args.unchecked else EXIT_OK
 
 
 # --------------------------------------------------------------------------
@@ -1048,12 +1099,12 @@ def cmd_compare(args: argparse.Namespace) -> int:
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    args.unchecked = []
+    args.unchecked, args.locked = [], []
     label, paths, scanned, source = _scan_any(args)
     outcome = _with_exceptions(args, label, scanned)
-    _write_sarif(args, label, outcome)
-    scanned = outcome.findings
     unchecked = args.unchecked
+    _write_sarif(args, label, _with_unchecked(outcome, unchecked, args.locked))
+    scanned = outcome.findings
     danger = {p: [f.message for f in fs if f.severity == DANGEROUS] for p, fs in scanned.items()}
     careful = {p: [f.message for f in fs if f.severity == WARNING] for p, fs in scanned.items()}
     danger = {p: m for p, m in danger.items() if m}
@@ -1073,12 +1124,15 @@ def cmd_check(args: argparse.Namespace) -> int:
     elif careful:
         verdict, headline = (
             "look-first",
-            "LOOK FIRST: nothing proven harmful, but read the CAREFUL items before you use or share these files.",
+            ("FAIL (--strict): " if args.strict else "FAIL: " if unchecked else "LOOK FIRST: ")
+            + "nothing proven harmful, but read the CAREFUL items before you use or share these files.",
         )
     elif unchecked:
         verdict, headline = (
             "partly-checked",
-            f"NO KNOWN PROBLEMS in the {len(paths)} files checked, but {len(unchecked)} were NOT checked (see SOURCE).",
+            f"FAIL: {_files(len(unchecked))} NOT checked (see SOURCE). No known problems in the "
+            f"{_files(len(paths))} checked, but do not load the others without checking."
+            + (f" {_locked_note(args.locked)}" if args.locked else ""),
         )
     else:
         verdict, headline = "no-known-problems", "NO KNOWN PROBLEMS found in these files."
@@ -1129,6 +1183,11 @@ def cmd_check(args: argparse.Namespace) -> int:
         _print_block(seal_label, seal["lines"][0], seal["lines"][1:])
         print()
         notes = [headline]
+        if unchecked and verdict != "partly-checked":
+            notes.append(
+                f"The run fails: {_files(len(unchecked))} NOT checked (see SOURCE)."
+                + (f" {_locked_note(args.locked)}" if args.locked else "")
+            )
         if seal["status"] in ("absent", "unchecked") and verdict not in ("do-not-use", "no-files"):
             notes.append("Without a checked seal, this says nothing about who made these files or whether they were swapped.")
         notes.append(_DISCLAIMER)
@@ -1138,7 +1197,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         return EXIT_USAGE
     if seal_failed and not seal.get("authentic", True):
         return EXIT_AUTHENTICITY
-    if danger or seal_failed or ((careful or unchecked) and args.strict):
+    if danger or seal_failed or unchecked or (careful and args.strict):
         return EXIT_INTEGRITY
     return EXIT_OK
 
@@ -1477,7 +1536,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="is it safe, and is it what was approved? one plain answer for any file or folder",
         description="Look inside files you did not make (downloads, models, datasets, archives, "
         "documents) for known tricks, without opening or running them, and check their seal "
-        "if there is one. Exit code: 0 no known problems, 1 dangerous or changed, 2 bad signature.",
+        "if there is one. Exit code: 0 no known problems, 1 dangerous, changed or not checked, 2 bad signature.",
     )
     p.add_argument("path", nargs="?", help="a file, a folder, or hf://org/name[@revision] on the Hugging Face Hub")
     add_source_args(p)

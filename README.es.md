@@ -198,7 +198,7 @@ modeloath check hf://mcpotato/42-eicar-street  (4 files)
              is not an antivirus.
 ```
 
-Los pesos nunca se descargan. Los archivos pequeños (configs, tokenizers, código, plantillas) van a una carpeta temporal que se borra al final. Los archivos grandes de safetensors, PyTorch, pickle heredado y GGUF se leen en pequeños rangos de bytes: solo la cabecera, el pickle y los metadatos, con exactamente las comprobaciones de un escaneo local. Los dos archivos de pesos de 548 MB de GPT-2 cuestan unos 700 KB. Primero el repositorio se fija a un commit, y el informe dice cómo cargar exactamente ese commit, para que los archivos que cargas sean los que se revisaron. Un archivo grande que no se puede juzgar por partes (ONNX, TFLite, Keras) aparece como NOT CHECKED, nunca como seguro: usa `--include` para revisar solo los archivos que vas a cargar, o sube `--max-download` (en MB, 64 por defecto).
+Los pesos nunca se descargan. Los archivos pequeños (configs, tokenizers, código, plantillas) van a una carpeta temporal que se borra al final. Los archivos grandes de safetensors, PyTorch, pickle heredado y GGUF se leen en pequeños rangos de bytes: solo la cabecera, el pickle y los metadatos, con exactamente las comprobaciones de un escaneo local. Los dos archivos de pesos de 548 MB de GPT-2 cuestan unos 700 KB. Primero el repositorio se fija a un commit, y el informe dice cómo cargar exactamente ese commit, para que los archivos que cargas sean los que se revisaron. Un archivo grande que no se puede juzgar por partes (ONNX, TFLite, Keras) aparece como NOT CHECKED, nunca como seguro, y la ejecución falla (código de salida 1): usa `--include` para revisar solo los archivos que vas a cargar, o sube `--max-download` (en MB, 64 por defecto).
 
 ```bash
 modeloath check hf://org/model@v1.0
@@ -206,7 +206,7 @@ modeloath check hf://openai-community/gpt2 --include "*.safetensors" --include "
 modeloath check --hf-cache
 ```
 
-`--hf-cache` revisa todos los modelos, datasets y kernels que ya están en la caché local de Hugging Face (`HF_HUB_CACHE`, `HF_HOME` o `~/.cache/huggingface`), identificados por repositorio y commit: una forma de saber si algo que ya cargaste era peligroso. Los repositorios privados y restringidos usan `HF_TOKEN` o el inicio de sesión guardado por `hf auth login`; el token va solo al Hub, nunca a los servidores de almacenamiento a los que redirige.
+`--hf-cache` revisa todos los modelos, datasets y kernels que ya están en la caché local de Hugging Face (`HF_HUB_CACHE`, `HF_HOME` o `~/.cache/huggingface`), identificados por repositorio y commit: una forma de saber si algo que ya cargaste era peligroso. Los repositorios privados y restringidos usan `HF_TOKEN` o el inicio de sesión guardado por `hf auth login`; el token va solo al Hub, nunca a los servidores de almacenamiento a los que redirige. Sin un token que pueda leerlos, sus archivos quedan como NOT CHECKED y `check` y `scan` fallan (código de salida 1).
 
 ## Protege cada carga
 
@@ -557,8 +557,8 @@ Consulta el tamaño y la fecha de modificación periódicamente y vuelve a calcu
 
 | Código | Significado |
 |---|---|
-| `0` | Firma válida y todos los archivos coinciden (`check`: ningún problema conocido, o solo elementos CAREFUL sin `--strict`) |
-| `1` | Archivos modificados, añadidos o eliminados (`scan`, `check`: se encontró contenido peligroso) |
+| `0` | Firma válida y todos los archivos coinciden (`check`: todos los archivos revisados y ningún problema conocido, o solo elementos CAREFUL sin `--strict`) |
+| `1` | Archivos modificados, añadidos o eliminados (`scan`, `check`: se encontró contenido peligroso, o un archivo NOT CHECKED, por ejemplo demasiado grande para leerlo del Hub) |
 | `2` | Firma inválida o firmada por una clave no confiable; o, con `--max-age` o `--no-rollback`, un manifiesto demasiado antiguo o más antiguo que uno ya aceptado |
 | `3` | Error de uso (falta una clave, manifiesto mal formado, sellado rechazado; `check` no encontró archivos) |
 
