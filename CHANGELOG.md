@@ -26,6 +26,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - joblib files with an object array before anything else were read as several pickles by the pickle.load reading, and the joblib.load reading never ran. A payload that only joblib.load reaches after such an array was missed. The joblib.load reading now runs on every file that imports joblib's array wrapper.
 - `check` on a folder without a seal suggested `modeloath seal FOLDER`, which fails without a key (`sign with exactly one of --key PATH or --sigstore`). It now says to make a key with `modeloath keygen` and shows `modeloath seal FOLDER --key keys/modeloath.key`, as in the quick start.
 - `check` on an empty folder said "NO KNOWN PROBLEMS" and exited 0, so a wrong path, or an `--include` that matches nothing, looked like an all-clear. It now says "NO FILES FOUND", the `--json` verdict is the new `no-files`, and it exits 3, the code a path that does not exist already gets.
+- A signed manifest with a NUL in a file path, or a newline after a digest, was reported as a missing or modified file instead of a bad manifest. Paths with a NUL are now unsafe, digests must be exactly 64 lowercase hex characters (also in training attestations), and `leaf_hash` checks both itself, so a path and a digest can never be read back another way. Not exploitable before: verification failed either way.
 
 ### Security
 
