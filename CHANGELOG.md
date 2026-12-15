@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-15
+
 ### Added
 
 - Post-quantum hybrid signatures: `modeloath keygen --hybrid` makes an Ed25519 + ML-DSA-65 (NIST FIPS 204) key, kept as two PEM blocks in one file, ML-DSA first: modeloath 0.15 and other tools that read only the first block refuse the file instead of taking it for a plain Ed25519 key, which would accept an Ed25519-only signature. and `--key`/`--pubkey` take it wherever they take an Ed25519 key. A hybrid signature is valid only when both halves verify. The Ed25519 half signs a domain-separated message and the ML-DSA half uses a fixed FIPS 204 context, so neither can be reused on its own, and a hybrid public key refuses an Ed25519-only signature. `seal --cosign-key` adds co-signatures next to the signature (an optional `cosignatures` list in the manifest file, which older versions ignore), so a Sigstore-signed manifest can also carry a hybrid one; `verify --cosign-pubkey` requires a valid co-signature from that key, and `verify --require-pq` fails unless a trusted signature is post-quantum. The `--json` report adds `post_quantum` and `cosigner_key_id`. Needs `cryptography` 48 or newer, through the new `pq` extra; without it, a clear error and never a silent pass. The Ed25519 key loaders now refuse a file with several keys instead of reading its first one ([#6](https://github.com/pedroFurlaniQA/modeloath/issues/6)).
@@ -261,7 +263,8 @@ These close ways to get a payload past the scanner or to mislead a reader. Each 
 - Hash-chained ledger of signed run reports, with `--expect-head` to detect a removed tail.
 - Composite GitHub Action.
 
-[Unreleased]: https://github.com/pedroFurlaniQA/modeloath/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/pedroFurlaniQA/modeloath/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.16.0
 [0.15.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.15.0
 [0.14.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.14.0
 [0.13.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.13.0
