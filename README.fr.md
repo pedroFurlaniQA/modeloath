@@ -196,7 +196,7 @@ modeloath check hf://mcpotato/42-eicar-street  (4 files)
              is not an antivirus.
 ```
 
-Les poids ne sont jamais téléchargés. Les petits fichiers (configs, tokenizers, code, templates) vont dans un dossier temporaire supprimé ensuite. Les gros fichiers safetensors, PyTorch, pickle ancien format et GGUF sont lus par petites plages d'octets : seulement l'en-tête, le pickle et les métadonnées, avec exactement les vérifications d'un scan local. Les deux fichiers de poids de 548 Mo de GPT-2 coûtent environ 700 Ko. Le dépôt est d'abord figé sur un commit, et le rapport indique comment charger exactement ce commit, pour que les fichiers chargés soient ceux qui ont été vérifiés. Un gros fichier qui ne peut pas être jugé par morceaux (ONNX, TFLite, Keras) est listé comme NOT CHECKED, jamais comme sûr : utilisez `--include` pour ne vérifier que les fichiers que vous chargerez, ou augmentez `--max-download` (en Mo, 64 par défaut).
+Les poids ne sont jamais téléchargés. Les petits fichiers (configs, tokenizers, code, templates) vont dans un dossier temporaire supprimé ensuite. Les gros fichiers safetensors, PyTorch, pickle ancien format et GGUF sont lus par petites plages d'octets : seulement l'en-tête, le pickle et les métadonnées, avec exactement les vérifications d'un scan local. Les deux fichiers de poids de 548 Mo de GPT-2 coûtent environ 700 Ko. Le dépôt est d'abord figé sur un commit, et le rapport indique comment charger exactement ce commit, pour que les fichiers chargés soient ceux qui ont été vérifiés. Un gros fichier qui ne peut pas être jugé par morceaux (ONNX, TFLite, Keras) est listé comme NOT CHECKED, jamais comme sûr, et l'exécution échoue (code de sortie 1) : utilisez `--include` pour ne vérifier que les fichiers que vous chargerez, ou augmentez `--max-download` (en Mo, 64 par défaut).
 
 ```bash
 modeloath check hf://org/model@v1.0
@@ -533,8 +533,8 @@ Il interroge la taille et la date de modification, et ne re-hache que ce qui a �
 
 | Code | Signification |
 |---|---|
-| `0` | Signature valide et tous les fichiers correspondent (`check` : aucun problème connu, ou seulement des éléments CAREFUL sans `--strict`) |
-| `1` | Fichiers modifiés, ajoutés ou supprimés (`scan`, `check` : contenu dangereux trouvé) |
+| `0` | Signature valide et tous les fichiers correspondent (`check` : tous les fichiers vérifiés et aucun problème connu, ou seulement des éléments CAREFUL sans `--strict`) |
+| `1` | Fichiers modifiés, ajoutés ou supprimés (`scan`, `check` : contenu dangereux trouvé, ou un fichier NOT CHECKED, par exemple trop gros pour être lu depuis le Hub) |
 | `2` | Signature invalide, ou signée par une clé non approuvée ; ou, avec `--max-age` ou `--no-rollback`, un manifeste trop ancien ou plus ancien qu'un manifeste déjà accepté |
 | `3` | Erreur d'utilisation (clé manquante, manifeste mal formé, scellement refusé) |
 

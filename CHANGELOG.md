@@ -22,6 +22,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - A name for `STACK_GLOBAL` that cannot be a string (a number, a container, an instance made with `NEWOBJ` from a class other than `str`) no longer counts as a name computed while loading. The loader takes only an exact `str` there and stops at anything else, so nothing is imported. A scikit-learn `OneHotEncoder` with text categories, saved with joblib, was reported dangerous because of this. Values a call returns, module attributes and instances of `str` can still be strings and stay dangerous.
 - joblib files with an object array before anything else were read as several pickles by the pickle.load reading, and the joblib.load reading never ran. A payload that only joblib.load reaches after such an array was missed. The joblib.load reading now runs on every file that imports joblib's array wrapper.
 
+### Security
+
+- `check` and `scan` on `hf://org/name` fail (exit code 1) when a file was NOT CHECKED, without `--strict`. These are large files that cannot be judged in parts (ONNX, TFLite, Keras, Flax), and nothing was read from them; before, the run passed with exit code 0, so a CI gate let a partly checked model through. What breaks: a gate on a repository that has such files, even ones it never loads. How to adapt: check only the files you load with `--include` (the report suggests patterns, for example `--include "*.safetensors" --include "*.json"`), or raise `--max-download`. The verdict now says the run failed and why (`FAIL: 9 files NOT checked`, and `FAIL (--strict)` when CAREFUL items fail it), and the report names every file not checked instead of stopping at six. `scan` used to leave these files out of `--json` and SARIF altogether (`{}`, exit code 0): each is now a warning (SARIF rule `not-checked`). An exceptions file cannot accept them. Reported in #8.
+
 ## [0.15.0] - 2026-12-13
 
 ### Added

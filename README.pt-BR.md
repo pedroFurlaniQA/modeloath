@@ -196,7 +196,7 @@ modeloath check hf://mcpotato/42-eicar-street  (4 files)
              is not an antivirus.
 ```
 
-Os pesos nunca são baixados. Arquivos pequenos (configs, tokenizers, código, templates) vão para uma pasta temporária que é apagada no final. Arquivos grandes de safetensors, PyTorch, pickle legado e GGUF são lidos em pequenos intervalos de bytes: só o cabeçalho, o pickle e os metadados, com exatamente as verificações de um scan local. Os dois arquivos de pesos de 548 MB do GPT-2 custam cerca de 700 KB. Antes de tudo o repositório é fixado em um commit, e o relatório diz como carregar exatamente esse commit, para que os arquivos que você carrega sejam os que foram verificados. Um arquivo grande que não pode ser avaliado em partes (ONNX, TFLite, Keras) aparece como NOT CHECKED, nunca como seguro: use `--include` para verificar só os arquivos que você vai carregar, ou aumente `--max-download` (em MB, padrão 64).
+Os pesos nunca são baixados. Arquivos pequenos (configs, tokenizers, código, templates) vão para uma pasta temporária que é apagada no final. Arquivos grandes de safetensors, PyTorch, pickle legado e GGUF são lidos em pequenos intervalos de bytes: só o cabeçalho, o pickle e os metadados, com exatamente as verificações de um scan local. Os dois arquivos de pesos de 548 MB do GPT-2 custam cerca de 700 KB. Antes de tudo o repositório é fixado em um commit, e o relatório diz como carregar exatamente esse commit, para que os arquivos que você carrega sejam os que foram verificados. Um arquivo grande que não pode ser avaliado em partes (ONNX, TFLite, Keras) aparece como NOT CHECKED, nunca como seguro, e a execução falha (código de saída 1): use `--include` para verificar só os arquivos que você vai carregar, ou aumente `--max-download` (em MB, padrão 64).
 
 ```bash
 modeloath check hf://org/model@v1.0
@@ -533,8 +533,8 @@ Ele consulta tamanho e data de modificação e recalcula o hash apenas do que fo
 
 | Código | Significado |
 |---|---|
-| `0` | Assinatura válida e todos os arquivos conferem (`check`: nenhum problema conhecido, ou apenas itens CAREFUL sem `--strict`) |
-| `1` | Arquivos modificados, adicionados ou removidos (`scan`, `check`: conteúdo perigoso encontrado) |
+| `0` | Assinatura válida e todos os arquivos conferem (`check`: todos os arquivos verificados e nenhum problema conhecido, ou apenas itens CAREFUL sem `--strict`) |
+| `1` | Arquivos modificados, adicionados ou removidos (`scan`, `check`: conteúdo perigoso encontrado, ou um arquivo NOT CHECKED, por exemplo grande demais para ler do Hub) |
 | `2` | Assinatura inválida, ou assinada por uma chave não confiável; ou, com `--max-age` ou `--no-rollback`, um manifesto antigo demais ou mais antigo que um já aceito |
 | `3` | Erro de uso (chave ausente, manifesto malformado, selagem recusada) |
 

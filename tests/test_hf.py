@@ -290,13 +290,90 @@ def test_a_missing_repo_explains_itself(hub, monkeypatch):
 # ----------------------------------------------------------------- CLI
 
 
-def test_check_says_which_commit_to_load_and_what_was_not_checked(hub, capsys):
+def test_check_says_which_commit_to_load_and_fails_on_what_was_not_checked(hub, capsys):
     hub({"model.onnx": bytes(5000), "config.json": b"{}"})
-    assert main(["check", "hf://org/model", "--max-download", "0.001"]) == 0
+    # A file nothing was read from fails the run by default, not only with --strict.
+    assert main(["check", "hf://org/model", "--max-download", "0.001"]) == 1
     out = capsys.readouterr().out
     assert COMMIT in out and "NOT CHECKED: model.onnx" in out
-    assert "were NOT checked" in out
+    assert "FAIL: 1 file NOT checked" in out and "NO KNOWN PROBLEMS" not in out
+    assert '--include "*.json"' in out
     assert main(["check", "hf://org/model", "--max-download", "0.001", "--strict"]) == 1
+    capsys.readouterr()
+    assert main(["check", "hf://org/model", "--max-download", "0.001", "--json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["verdict"] == "partly-checked" and report["not_checked"] == ["model.onnx"]
+
+
+def test_check_passes_once_include_leaves_out_what_cannot_be_checked(hub, capsys):
+    hub({"model.onnx": bytes(5000), "config.json": b"{}"})
+    assert main(["check", "hf://org/model", "--max-download", "0.001", "--include", "*.json"]) == 0
+    assert "NO KNOWN PROBLEMS found" in capsys.readouterr().out
+
+
+def test_every_file_not_checked_is_named(hub, capsys):
+    hub({**{f"m{i}.onnx": bytes(5000) for i in range(9)}, "config.json": b"{}"})
+    assert main(["check", "hf://org/model", "--max-download", "0.001"]) == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert all(f"m{i}.onnx" in out for i in range(9)) and " more" not in out
+    assert "FAIL: 9 files NOT checked" in out and "in the 1 file checked" in out
+
+
+def test_strict_says_the_run_failed(hub, capsys):
+    hub({"config.json": json.dumps({"auto_map": {"AutoModel": "x.Model"}}).encode()})
+    assert main(["check", "hf://org/model"]) == 0
+    assert "LOOK FIRST" in capsys.readouterr().out
+    assert main(["check", "hf://org/model", "--strict"]) == 1
+    assert "FAIL (--strict)" in capsys.readouterr().out
+
+
+def test_files_not_checked_are_named_even_when_something_else_was_found(hub, capsys):
+    hub({"model.onnx": bytes(5000), "config.json": json.dumps({"auto_map": {"AutoModel": "x.Model"}}).encode()})
+    assert main(["check", "hf://org/model", "--max-download", "0.001"]) == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert "FAIL: nothing proven harmful" in out and "The run fails: 1 file NOT checked" in out
+
+
+def test_scan_reports_and_fails_on_what_was_not_checked(hub, tmp_path, capsys):
+    hub({"model.onnx": bytes(5000), "config.json": b"{}"})
+    sarif = tmp_path / "scan.sarif"
+    assert main(["scan", "hf://org/model", "--max-download", "0.001", "--json", f"--sarif={sarif}"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert [f["severity"] for f in report["model.onnx"]] == [WARNING]
+    assert report["model.onnx"][0]["message"].startswith("not checked")
+    results = json.loads(sarif.read_text())["runs"][0]["results"]
+    assert [(r["ruleId"], r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]) for r in results] == [
+        ("not-checked", "hf://org/model/model.onnx")
+    ]
+    assert main(["scan", "hf://org/model", "--max-download", "0.001"]) == 1
+    assert "model.onnx: not checked" in capsys.readouterr().out
+    assert main(["scan", "hf://org/model", "--max-download", "0.001", "--include", "*.json"]) == 0
+
+
+def test_check_sarif_names_what_was_not_checked(hub, tmp_path, capsys):
+    hub({"model.onnx": bytes(5000), "config.json": b"{}"})
+    sarif = tmp_path / "check.sarif"
+    assert main(["check", "hf://org/model", "--max-download", "0.001", "--json", f"--sarif={sarif}"]) == 1
+    capsys.readouterr()
+    results = json.loads(sarif.read_text())["runs"][0]["results"]
+    assert [r["ruleId"] for r in results] == ["not-checked"]
+
+
+def test_an_exception_cannot_accept_a_file_nothing_was_read_from(hub, tmp_path, capsys):
+    from datetime import date, timedelta
+
+    hub({"model.onnx": bytes(5000), "config.json": b"{}"})
+    until = (date.today() + timedelta(days=30)).isoformat()
+    rules = tmp_path / "accepted.txt"
+    rules.write_text(f"hf://org/model/*.onnx | not checked | {until} | too big\n")
+    for command in ("check", "scan"):
+        args = [command, "hf://org/model", "--max-download", "0.001", "--json", "--exceptions", str(rules)]
+        assert main(args) == 1
+        report = json.loads(capsys.readouterr().out)
+        if command == "check":
+            assert report["accepted"] == {} and report["not_checked"] == ["model.onnx"]
+        else:
+            assert report["model.onnx"] == [{"severity": WARNING, "message": report["model.onnx"][0]["message"]}]
 
 
 def test_check_json_and_exit_code_for_a_dangerous_repo(hub, capsys):

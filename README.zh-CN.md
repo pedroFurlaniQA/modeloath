@@ -196,7 +196,7 @@ modeloath check hf://mcpotato/42-eicar-street  (4 files)
              is not an antivirus.
 ```
 
-权重永远不会被下载。小文件（配置、tokenizer、代码、模板）下载到一个临时文件夹，结束后删除。大的 safetensors、PyTorch、旧版 pickle 和 GGUF 文件按小段字节范围读取：只读头部、pickle 和元数据，检查项与本地扫描完全相同。GPT-2 的两个 548 MB 权重文件只需读取约 700 KB。仓库会先固定到一个 commit，报告会告诉你如何加载这个确切的 commit，确保你加载的正是被检查过的文件。无法分段判断的大文件（ONNX、TFLite、Keras）会列为 NOT CHECKED，绝不会算作安全：用 `--include` 只检查你要加载的文件，或调高 `--max-download`（单位 MB，默认 64）。
+权重永远不会被下载。小文件（配置、tokenizer、代码、模板）下载到一个临时文件夹，结束后删除。大的 safetensors、PyTorch、旧版 pickle 和 GGUF 文件按小段字节范围读取：只读头部、pickle 和元数据，检查项与本地扫描完全相同。GPT-2 的两个 548 MB 权重文件只需读取约 700 KB。仓库会先固定到一个 commit，报告会告诉你如何加载这个确切的 commit，确保你加载的正是被检查过的文件。无法分段判断的大文件（ONNX、TFLite、Keras）会列为 NOT CHECKED，绝不会算作安全，并且本次运行失败（退出码 1）：用 `--include` 只检查你要加载的文件，或调高 `--max-download`（单位 MB，默认 64）。
 
 ```bash
 modeloath check hf://org/model@v1.0
@@ -533,8 +533,8 @@ RESULT: FAIL (1 file(s) deviated during the run: data/train-00003.parquet)
 
 | 退出码 | 含义 |
 |---|---|
-| `0` | 签名有效，且所有文件都匹配（`check`：未发现已知问题，或在未使用 `--strict` 时只有 CAREFUL 项） |
-| `1` | 文件被修改、新增或删除（`scan`、`check`：发现危险内容） |
+| `0` | 签名有效，且所有文件都匹配（`check`：所有文件都已检查且未发现已知问题，或在未使用 `--strict` 时只有 CAREFUL 项） |
+| `1` | 文件被修改、新增或删除（`scan`、`check`：发现危险内容，或有文件为 NOT CHECKED，例如太大而无法从 Hub 读取） |
 | `2` | 签名无效，或由不受信任的密钥签名；或者在使用 `--max-age` 或 `--no-rollback` 时，清单过旧或早于已接受的清单 |
 | `3` | 用法错误（缺少密钥、清单格式错误、拒绝封存） |
 
