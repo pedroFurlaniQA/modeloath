@@ -204,7 +204,7 @@ modeloath check hf://openai-community/gpt2 --include "*.safetensors" --include "
 modeloath check --hf-cache
 ```
 
-`--hf-cache` は、ローカルの Hugging Face キャッシュ（`HF_HUB_CACHE`、`HF_HOME` または `~/.cache/huggingface`）にあるすべてのモデル、データセット、カーネルを、リポジトリとコミットの名前付きでチェックします。すでに読み込んだものが危険だったかどうかを確かめる方法です。プライベートやアクセス制限付きのリポジトリには `HF_TOKEN` か `hf auth login` で保存したログインを使います。トークンは Hub にだけ送られ、リダイレクト先のストレージホストには送られません。
+`--hf-cache` は、ローカルの Hugging Face キャッシュ（`HF_HUB_CACHE`、`HF_HOME` または `~/.cache/huggingface`）にあるすべてのモデル、データセット、カーネルを、リポジトリとコミットの名前付きでチェックします。すでに読み込んだものが危険だったかどうかを確かめる方法です。プライベートやアクセス制限付きのリポジトリには `HF_TOKEN` か `hf auth login` で保存したログインを使います。トークンは Hub にだけ送られ、リダイレクト先のストレージホストには送られません。読み取れるトークンがない場合、そのファイルは NOT CHECKED となり、`check` と `scan` は失敗します（終了コード 1）。
 
 ## すべての読み込みを守る
 

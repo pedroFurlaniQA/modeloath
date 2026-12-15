@@ -204,7 +204,7 @@ modeloath check hf://openai-community/gpt2 --include "*.safetensors" --include "
 modeloath check --hf-cache
 ```
 
-`--hf-cache`는 로컬 Hugging Face 캐시(`HF_HUB_CACHE`, `HF_HOME` 또는 `~/.cache/huggingface`)에 이미 있는 모든 모델, 데이터셋, 커널을 저장소와 커밋 이름으로 검사합니다. 이미 로드한 것이 위험했는지 확인하는 방법입니다. 비공개 및 접근 제한 저장소는 `HF_TOKEN`이나 `hf auth login`으로 저장한 로그인을 사용합니다. 토큰은 Hub로만 가고, Hub가 리디렉션하는 스토리지 호스트로는 절대 가지 않습니다.
+`--hf-cache`는 로컬 Hugging Face 캐시(`HF_HUB_CACHE`, `HF_HOME` 또는 `~/.cache/huggingface`)에 이미 있는 모든 모델, 데이터셋, 커널을 저장소와 커밋 이름으로 검사합니다. 이미 로드한 것이 위험했는지 확인하는 방법입니다. 비공개 및 접근 제한 저장소는 `HF_TOKEN`이나 `hf auth login`으로 저장한 로그인을 사용합니다. 토큰은 Hub로만 가고, Hub가 리디렉션하는 스토리지 호스트로는 절대 가지 않습니다. 읽을 수 있는 토큰이 없으면 그 파일은 NOT CHECKED가 되고 `check`와 `scan`은 실패합니다(종료 코드 1).
 
 ## 모든 로드를 지키기
 

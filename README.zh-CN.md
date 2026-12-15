@@ -204,7 +204,7 @@ modeloath check hf://openai-community/gpt2 --include "*.safetensors" --include "
 modeloath check --hf-cache
 ```
 
-`--hf-cache` 会检查本地 Hugging Face 缓存（`HF_HUB_CACHE`、`HF_HOME` 或 `~/.cache/huggingface`）里已有的每个模型、数据集和 kernel，按仓库和 commit 标明：用来查明你已经加载过的东西是否危险。私有和受限仓库使用 `HF_TOKEN` 或 `hf auth login` 保存的登录；token 只发给 Hub，绝不会发给它重定向到的存储主机。
+`--hf-cache` 会检查本地 Hugging Face 缓存（`HF_HUB_CACHE`、`HF_HOME` 或 `~/.cache/huggingface`）里已有的每个模型、数据集和 kernel，按仓库和 commit 标明：用来查明你已经加载过的东西是否危险。私有和受限仓库使用 `HF_TOKEN` 或 `hf auth login` 保存的登录；token 只发给 Hub，绝不会发给它重定向到的存储主机。没有能读取它们的 token 时，其文件为 NOT CHECKED，`check` 和 `scan` 会失败（退出码 1）。
 
 ## 为每一次加载把关
 

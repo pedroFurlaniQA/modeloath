@@ -428,6 +428,10 @@ NOT_CHECKED_MESSAGE = (
     "not checked: too big to download (--max-download) and not a format that can be read in parts. "
     "Do not load it without checking; leave it out with --include, or raise --max-download"
 )
+LOGIN_HINT = "accept its terms on the Hub and set HF_TOKEN (or run `hf auth login`)"
+LOCKED_MESSAGE = (
+    f"not checked: the Hub refused it (the repository is private or gated). Do not load it without checking; {LOGIN_HINT}"
+)
 
 
 def _files(n: int) -> str:
@@ -443,15 +447,23 @@ def _include_example(paths: list[str], unchecked: list[str]) -> str:
     return " (for example " + " ".join(f'--include "*{suffix}"' for suffix in kept[:6]) + ")"
 
 
-def _with_unchecked(outcome: Outcome, unchecked: list[str]) -> Outcome:
+def _with_unchecked(outcome: Outcome, unchecked: list[str], locked: list[str] | None = None) -> Outcome:
     """The outcome plus one finding per file that was not checked. Added after the exceptions: nothing was
     read from these files, so no exception can accept them."""
     if not unchecked:
         return outcome
     findings = dict(outcome.findings)
     for name in unchecked:
-        findings[name] = [*findings.get(name, []), Finding(WARNING, NOT_CHECKED_MESSAGE)]
+        message = LOCKED_MESSAGE if name in (locked or ()) else NOT_CHECKED_MESSAGE
+        findings[name] = [*findings.get(name, []), Finding(WARNING, message)]
     return replace(outcome, findings=findings)
+
+
+def _locked_note(locked: list[str]) -> str:
+    """Why files the Hub refused were not checked, for the verdict; empty when there are none."""
+    if not locked:
+        return ""
+    return f"The Hub refused {_files(len(locked))}: the repository is private or gated; {LOGIN_HINT}."
 
 
 def _scan_any(args: argparse.Namespace) -> tuple[str, list[str], dict[str, list[Finding]], list[str] | None]:
@@ -488,13 +500,20 @@ def _scan_any(args: argparse.Namespace) -> tuple[str, list[str], dict[str, list[
         ]
         if repo.skipped:
             lines.append(f"Left out by --include: {repo.skipped} file(s).")
-        args.unchecked = [name for name, _ in repo.not_checked]
+        args.locked = [name for name, _ in repo.locked]
+        args.unchecked = [name for name, _ in repo.not_checked] + args.locked
         if repo.not_checked:
             shown = ", ".join(f"{name} ({hf.human(size)})" for name, size in repo.not_checked)
             lines.append(
                 f"NOT CHECKED: {shown}. Too big to download (--max-download) and not a format that can be read "
                 "in parts, so this run fails. Do not load them without checking: check only the files you load "
                 f"with --include{_include_example(repo.paths, args.unchecked)}, or raise --max-download."
+            )
+        if repo.locked:
+            shown = ", ".join(name for name, _ in repo.locked)
+            lines.append(
+                f"NOT CHECKED: {shown}. The Hub refused them: the repository is private or gated, so this run "
+                f"fails. Do not load them without checking; {LOGIN_HINT}."
             )
         args.sha256_of = repo.sha256.get
         return args.path, [p for p in repo.paths if p not in args.unchecked], repo.findings, lines
@@ -830,9 +849,9 @@ def cmd_sandbox_build(args: argparse.Namespace) -> int:
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
-    args.unchecked = []
+    args.unchecked, args.locked = [], []
     label, paths, scanned, source = _scan_any(args)
-    outcome = _with_unchecked(_with_exceptions(args, label, scanned), args.unchecked)
+    outcome = _with_unchecked(_with_exceptions(args, label, scanned), args.unchecked, args.locked)
     _write_sarif(args, label, outcome)
     findings = {k: [f.to_dict() for f in v] for k, v in outcome.findings.items() if v}
 
@@ -1051,11 +1070,11 @@ def cmd_compare(args: argparse.Namespace) -> int:
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    args.unchecked = []
+    args.unchecked, args.locked = [], []
     label, paths, scanned, source = _scan_any(args)
     outcome = _with_exceptions(args, label, scanned)
     unchecked = args.unchecked
-    _write_sarif(args, label, _with_unchecked(outcome, unchecked))
+    _write_sarif(args, label, _with_unchecked(outcome, unchecked, args.locked))
     scanned = outcome.findings
     danger = {p: [f.message for f in fs if f.severity == DANGEROUS] for p, fs in scanned.items()}
     careful = {p: [f.message for f in fs if f.severity == WARNING] for p, fs in scanned.items()}
@@ -1083,7 +1102,8 @@ def cmd_check(args: argparse.Namespace) -> int:
         verdict, headline = (
             "partly-checked",
             f"FAIL: {_files(len(unchecked))} NOT checked (see SOURCE). No known problems in the "
-            f"{_files(len(paths))} checked, but do not load the others without checking.",
+            f"{_files(len(paths))} checked, but do not load the others without checking."
+            + (f" {_locked_note(args.locked)}" if args.locked else ""),
         )
     else:
         verdict, headline = "no-known-problems", "NO KNOWN PROBLEMS found in these files."
@@ -1132,7 +1152,10 @@ def cmd_check(args: argparse.Namespace) -> int:
         print()
         notes = [headline]
         if unchecked and verdict != "partly-checked":
-            notes.append(f"The run fails: {_files(len(unchecked))} NOT checked (see SOURCE).")
+            notes.append(
+                f"The run fails: {_files(len(unchecked))} NOT checked (see SOURCE)."
+                + (f" {_locked_note(args.locked)}" if args.locked else "")
+            )
         if seal["status"] in ("absent", "unchecked") and verdict != "do-not-use":
             notes.append("Without a checked seal, this says nothing about who made these files or whether they were swapped.")
         notes.append(_DISCLAIMER)

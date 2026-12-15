@@ -204,7 +204,7 @@ modeloath check hf://openai-community/gpt2 --include "*.safetensors" --include "
 modeloath check --hf-cache
 ```
 
-`--hf-cache` vérifie chaque modèle, jeu de données et kernel déjà présent dans le cache local de Hugging Face (`HF_HUB_CACHE`, `HF_HOME` ou `~/.cache/huggingface`), nommé par dépôt et par commit : un moyen de savoir si quelque chose que vous avez déjà chargé était dangereux. Les dépôts privés et restreints utilisent `HF_TOKEN` ou la connexion enregistrée par `hf auth login` ; le token ne va qu'au Hub, jamais aux serveurs de stockage vers lesquels il redirige.
+`--hf-cache` vérifie chaque modèle, jeu de données et kernel déjà présent dans le cache local de Hugging Face (`HF_HUB_CACHE`, `HF_HOME` ou `~/.cache/huggingface`), nommé par dépôt et par commit : un moyen de savoir si quelque chose que vous avez déjà chargé était dangereux. Les dépôts privés et restreints utilisent `HF_TOKEN` ou la connexion enregistrée par `hf auth login` ; le token ne va qu'au Hub, jamais aux serveurs de stockage vers lesquels il redirige. Sans token qui puisse les lire, leurs fichiers restent NOT CHECKED et `check` et `scan` échouent (code de sortie 1).
 
 ## Protéger chaque chargement
 

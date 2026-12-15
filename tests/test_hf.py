@@ -461,12 +461,50 @@ def test_a_stale_hf_home_falls_back_to_the_default_cache(tmp_path, monkeypatch):
     assert hf.scan_cache().repos == ["org/model"]
 
 
-def test_a_gated_repo_is_reported_once_and_not_asked_for_every_file(hub):
+def test_a_gated_repo_is_listed_as_locked_and_not_asked_for_every_file(hub):
     fake = hub({f"file{i}.json": b"{}" for i in range(6)}, gated=True)
     result = hf.scan_repo("hf://org/model")
-    messages = [f.message for items in result.findings.values() for f in items]
-    assert len(messages) == 1 and "6 file(s) could not be checked" in messages[0] and "gated" in messages[0]
+    assert result.locked == [(f"file{i}.json", 2) for i in range(6)] and result.findings == {}
     assert sum("/resolve/" in path for _, path, _, _ in fake.requests) == 1
+
+
+def test_check_fails_on_a_gated_repo_and_says_why(hub, capsys):
+    hub({"config.json": b"{}", "model.safetensors": b"x" * 10}, gated=True)
+    assert main(["check", "hf://org/model"]) == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert "FAIL: 2 files NOT checked" in out and "The Hub refused 2 files" in out
+    assert "private or gated" in out and "HF_TOKEN" in out and "NO KNOWN PROBLEMS" not in out
+    assert "NOT CHECKED: config.json, model.safetensors. The Hub refused them" in out
+    assert main(["check", "hf://org/model", "--json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["verdict"] == "partly-checked" and report["careful"] == {}
+    assert report["not_checked"] == ["config.json", "model.safetensors"]
+
+
+def test_scan_fails_on_a_gated_repo_and_reports_every_file(hub, tmp_path, capsys):
+    hub({"config.json": b"{}", "model.safetensors": b"x" * 10}, gated=True)
+    sarif = tmp_path / "scan.sarif"
+    assert main(["scan", "hf://org/model", "--json", f"--sarif={sarif}"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert sorted(report) == ["config.json", "model.safetensors"]
+    assert all(f["message"].startswith("not checked: the Hub refused it") for items in report.values() for f in items)
+    results = json.loads(sarif.read_text())["runs"][0]["results"]
+    assert sorted(r["ruleId"] for r in results) == ["not-checked", "not-checked"]
+
+
+def test_an_exception_cannot_accept_files_the_hub_refused(hub, tmp_path, capsys):
+    from datetime import date, timedelta
+
+    hub({"config.json": b"{}"}, gated=True)
+    until = (date.today() + timedelta(days=30)).isoformat()
+    rules = tmp_path / "accepted.txt"
+    rules.write_text(f"hf://org/model/* | private or gated | {until} | we have no token\n")
+    assert main(["check", "hf://org/model", "--json", "--exceptions", str(rules)]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["accepted"] == {} and report["not_checked"] == ["config.json"]
+    assert main(["scan", "hf://org/model", "--json", "--exceptions", str(rules)]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert [set(f) for f in report["config.json"]] == [{"severity", "message"}]
 
 
 # ------------------------------------------------------------------ speed: GGUF vocabularies, many files
