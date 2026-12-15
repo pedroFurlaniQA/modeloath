@@ -14,8 +14,13 @@ Neither half can be lifted out and reused on its own:
 - the ML-DSA half signs with a fixed FIPS 204 context string (MLDSA_CONTEXT),
   so a signature made by the same key for another program does not verify.
 
-A hybrid key is one file holding two PEM blocks (Ed25519 first, then
-ML-DSA-65), so --key and --pubkey still take a single path. ML-DSA needs
+A hybrid key is one file holding two PEM blocks, ML-DSA-65 first and then
+Ed25519, so --key and --pubkey still take a single path. The order matters:
+a reader that takes only the first PEM block (modeloath 0.15 and older, and
+most PEM tools) gets the ML-DSA key and refuses it as "not an Ed25519 key".
+With Ed25519 first, such a reader would take the file for a plain Ed25519
+key and accept an Ed25519-only signature, which is what a quantum computer
+could forge. ML-DSA needs
 cryptography 48 or newer: pip install "modeloath[pq]".
 """
 
@@ -118,7 +123,7 @@ def save_hybrid_private_key(key: HybridPrivateKey, path: str | Path, passphrase:
     encryption = serialization.BestAvailableEncryption(passphrase) if passphrase else serialization.NoEncryption()
     pem = b"".join(
         k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, encryption)
-        for k in (key.ed25519, key.mldsa)
+        for k in (key.mldsa, key.ed25519)
     )
     # Owner-only permissions (effective on POSIX); never overwrite.
     fd = os.open(Path(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -129,7 +134,7 @@ def save_hybrid_private_key(key: HybridPrivateKey, path: str | Path, passphrase:
 def save_hybrid_public_key(key: HybridPublicKey, path: str | Path) -> None:
     pem = b"".join(
         k.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
-        for k in (key.ed25519, key.mldsa)
+        for k in (key.mldsa, key.ed25519)
     )
     Path(path).write_bytes(pem)
 
@@ -142,10 +147,11 @@ def _read(path: str | Path, kind: str) -> bytes:
 
 
 def _split_pair(path: str | Path, keys: list[Any], ed_type: type, pq_name: str) -> tuple[Any, Any]:
+    """(Ed25519, ML-DSA) from a file that holds ML-DSA-65 first, then Ed25519: no other order is read."""
     mldsa = _mldsa()
-    if len(keys) != 2 or not isinstance(keys[0], ed_type) or not isinstance(keys[1], getattr(mldsa, pq_name)):
-        raise KeyLoadError(f"{path} is not a hybrid key: expected an Ed25519 key followed by an ML-DSA-65 key")
-    return keys[0], keys[1]
+    if len(keys) != 2 or not isinstance(keys[0], getattr(mldsa, pq_name)) or not isinstance(keys[1], ed_type):
+        raise KeyLoadError(f"{path} is not a hybrid key: expected an ML-DSA-65 key followed by an Ed25519 key")
+    return keys[1], keys[0]
 
 
 def _load_private_blocks(path: str | Path, blocks: list[bytes], passphrase: bytes | None) -> list[Any]:

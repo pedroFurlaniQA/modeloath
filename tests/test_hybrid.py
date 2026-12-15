@@ -11,6 +11,8 @@ import sys
 
 import pytest
 from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from modeloath import cli
 from modeloath.errors import KeyLoadError, ManifestError
@@ -228,13 +230,25 @@ def test_ed25519_loader_never_reads_half_a_hybrid_key(tmp_path, hybrid_key):
         load_public_key(tmp_path / "h.pub")
 
 
+def test_a_reader_of_the_first_pem_block_never_gets_an_ed25519_key(tmp_path, hybrid_key):
+    """modeloath 0.15 and most PEM tools read only the first block of a key file. If that were the
+    Ed25519 half, they would take a hybrid public key for a plain Ed25519 one and accept an
+    Ed25519-only signature, the one a quantum computer could forge. ML-DSA comes first, so they refuse."""
+    save_hybrid_private_key(hybrid_key, tmp_path / "h.key", None)
+    save_hybrid_public_key(hybrid_key.public_key(), tmp_path / "h.pub")
+    first_public = serialization.load_pem_public_key((tmp_path / "h.pub").read_bytes())
+    first_private = serialization.load_pem_private_key((tmp_path / "h.key").read_bytes(), password=None)
+    assert not isinstance(first_public, Ed25519PublicKey)
+    assert not isinstance(first_private, Ed25519PrivateKey)
+
+
 def test_hybrid_loader_refuses_wrong_shapes(tmp_path, hybrid_key, other_hybrid_key):
     public = hybrid_key.public_key()
     save_hybrid_public_key(public, tmp_path / "h.pub")
     blocks = (tmp_path / "h.pub").read_bytes().split(b"-----END PUBLIC KEY-----\n")
-    ed_pem, pq_pem = blocks[0] + b"-----END PUBLIC KEY-----\n", blocks[1] + b"-----END PUBLIC KEY-----\n"
+    pq_pem, ed_pem = blocks[0] + b"-----END PUBLIC KEY-----\n", blocks[1] + b"-----END PUBLIC KEY-----\n"
     for name, data in {
-        "swapped": pq_pem + ed_pem,
+        "swapped": ed_pem + pq_pem,
         "two_ed25519": ed_pem + ed_pem,
         "three": ed_pem + pq_pem + pq_pem,
         "one": ed_pem,
