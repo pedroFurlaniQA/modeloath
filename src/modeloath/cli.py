@@ -7,6 +7,7 @@ import json
 import sys
 import time
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,14 @@ from .exceptions import Outcome
 from .findings import WARNING, Finding, printable
 from .freshness import Freshness, parse_age
 from .hashing import generate_hmac_key, hmac_key_id, load_hmac_key, save_hmac_key
+from .hybrid import (
+    generate_hybrid_key,
+    hybrid_key_id,
+    load_signer,
+    load_trust,
+    save_hybrid_private_key,
+    save_hybrid_public_key,
+)
 from .keyless import SigstoreSigner, SigstoreTrust, obtain_identity_token
 from .manifest import (
     DEFAULT_CHUNK_SIZE,
@@ -31,14 +40,11 @@ from .manifest import (
 )
 from .signing import (
     PASSPHRASE_ENV,
-    Ed25519Signer,
-    Ed25519Trust,
     Signer,
     Trust,
     generate_private_key,
     key_id,
     load_private_key,
-    load_public_key,
     passphrase_from_env,
     save_private_key,
     save_public_key,
@@ -143,12 +149,12 @@ def _load_hmac(path: str | None) -> bytes | None:
 
 
 def _trust(args: argparse.Namespace) -> Trust:
-    """Who must have signed: an Ed25519 public key, or a Sigstore identity."""
+    """Who must have signed: an Ed25519 or hybrid public key, or a Sigstore identity."""
     identity, issuer = args.cert_identity, args.cert_oidc_issuer
     if args.pubkey and (identity or issuer):
         raise ModelOathError("use either --pubkey or --cert-identity/--cert-oidc-issuer, not both")
     if args.pubkey:
-        return Ed25519Trust(load_public_key(args.pubkey))
+        return load_trust(args.pubkey)
     if identity and issuer:
         return SigstoreTrust(identity, issuer, staging=args.sigstore_staging, offline=args.offline)
     if identity or issuer:
@@ -160,7 +166,7 @@ def _signer(args: argparse.Namespace) -> Signer:
     if bool(args.key) == bool(args.sigstore):
         raise ModelOathError("sign with exactly one of --key PATH or --sigstore")
     if args.key:
-        return Ed25519Signer(load_private_key(args.key, _passphrase()))
+        return load_signer(args.key, _passphrase())
     token = obtain_identity_token(staging=args.sigstore_staging, interactive=not args.no_browser)
     print(f"note: signing as {token.identity}; Sigstore records this identity in its PUBLIC transparency log", file=sys.stderr)
     return SigstoreSigner(token, staging=args.sigstore_staging)
@@ -179,12 +185,19 @@ def cmd_keygen(args: argparse.Namespace) -> int:
         if p.exists():
             raise ModelOathError(f"{p} already exists; refusing to overwrite a key")
     passphrase = _passphrase()
-    key = generate_private_key()
-    save_private_key(key, private_path, passphrase)
-    save_public_key(key.public_key(), public_path)
+    if args.hybrid:
+        hybrid = generate_hybrid_key()
+        save_hybrid_private_key(hybrid, private_path, passphrase)
+        save_hybrid_public_key(hybrid.public_key(), public_path)
+        kid = hybrid_key_id(hybrid.public_key())
+    else:
+        key = generate_private_key()
+        save_private_key(key, private_path, passphrase)
+        save_public_key(key.public_key(), public_path)
+        kid = key_id(key.public_key())
     print(f"private key: {private_path}  (keep it secret; never commit it)")
     print(f"public key : {public_path}  (share it with whoever verifies)")
-    print(f"key id     : {key_id(key.public_key())}")
+    print(f"key id     : {kid}" + ("  (hybrid Ed25519 + ML-DSA-65, post-quantum)" if args.hybrid else ""))
     if not passphrase:
         print(f"warning: private key is NOT encrypted; set {PASSPHRASE_ENV} to encrypt it", file=sys.stderr)
     return EXIT_OK
@@ -218,6 +231,7 @@ def cmd_seal(args: argparse.Namespace) -> int:
         raise ModelOathError("--chunk-mib must be >= 0")
 
     signer = _signer(args)
+    cosigners = [load_signer(path, _passphrase()) for path in args.cosign_key]
     envelope = seal_directory(
         root,
         signer,
@@ -227,6 +241,7 @@ def cmd_seal(args: argparse.Namespace) -> int:
         sensitive=args.sensitive,
         hmac_key=_load_hmac(args.hmac_key),
         manifest_path=out,
+        cosigners=cosigners,
     )
     write_envelope(out, envelope)
 
@@ -249,6 +264,8 @@ def cmd_seal(args: argparse.Namespace) -> int:
         print(f"  sensitive : {keyed} file(s) protected by HMAC key {m['hmac_key_id']}")
     print(f"  merkle    : {m['merkle_root']}")
     print(f"  signed by : {signer.identity}" + (" (Sigstore keyless)" if args.sigstore else ""))
+    for cosigner in cosigners:
+        print(f"  co-signed : {cosigner.identity}")
     print(f"  manifest  : {out}")
     _print_findings({e["path"]: e["findings"] for e in m["files"] if e["findings"]}, args.verbose)
     return EXIT_OK
@@ -267,7 +284,9 @@ def _excluded_note(excluded: list[str]) -> str:
 def _signature_line(report: VerifyReport, fmt: Any) -> str:
     """OK with the trusted identity, or FAIL with what the manifest merely claims."""
     if report.signature_valid:
-        return f"OK (signed by {fmt(report.signer_key_id)})"
+        extra = f", co-signed by {fmt(report.cosigner_key_id)}" if report.cosigner_key_id else ""
+        extra += ", post-quantum" if report.post_quantum else ""
+        return f"OK (signed by {fmt(report.signer_key_id)}{extra})"
     claim = f"; it claims to be signed by {fmt(report.claimed_signer)}, which is not verified" if report.claimed_signer else ""
     return f"FAIL ({report.signature_error}{claim})"
 
@@ -296,7 +315,17 @@ def cmd_verify(args: argparse.Namespace) -> int:
     manifest_path = Path(args.manifest) if args.manifest else default_manifest_path(root)
     envelope = read_envelope(manifest_path)
     freshness = _freshness(args)
-    report = verify_directory(root, envelope, _trust(args), _load_hmac(args.hmac_key), manifest_path, freshness)
+    cosign_trust = load_trust(args.cosign_pubkey) if args.cosign_pubkey else None
+    report = verify_directory(
+        root,
+        envelope,
+        _trust(args),
+        _load_hmac(args.hmac_key),
+        manifest_path,
+        freshness,
+        cosign_trust=cosign_trust,
+        require_pq=args.require_pq,
+    )
 
     if args.json:
         print(json.dumps(report.to_dict(), indent=2))
@@ -423,6 +452,48 @@ def _scan_target(target: Path) -> tuple[list[str], dict[str, list[Finding]]]:
     return listing.files + listing.symlinks, findings
 
 
+NOT_CHECKED_MESSAGE = (
+    "not checked: too big to download (--max-download) and not a format that can be read in parts. "
+    "Do not load it without checking; leave it out with --include, or raise --max-download"
+)
+LOGIN_HINT = "accept its terms on the Hub and set HF_TOKEN (or run `hf auth login`)"
+LOCKED_MESSAGE = (
+    f"not checked: the Hub refused it (the repository is private or gated). Do not load it without checking; {LOGIN_HINT}"
+)
+
+
+def _files(n: int) -> str:
+    return f"{n} file{'' if n == 1 else 's'}"
+
+
+def _include_example(paths: list[str], unchecked: list[str]) -> str:
+    """' (for example --include "*.safetensors")': patterns that keep the checked files and leave out the others."""
+    left_out = {Path(name).suffix.lower() for name in unchecked}
+    kept = sorted({Path(name).suffix.lower() for name in paths if name not in unchecked} - left_out - {""})
+    if not kept:
+        return ""
+    return " (for example " + " ".join(f'--include "*{suffix}"' for suffix in kept[:6]) + ")"
+
+
+def _with_unchecked(outcome: Outcome, unchecked: list[str], locked: list[str] | None = None) -> Outcome:
+    """The outcome plus one finding per file that was not checked. Added after the exceptions: nothing was
+    read from these files, so no exception can accept them."""
+    if not unchecked:
+        return outcome
+    findings = dict(outcome.findings)
+    for name in unchecked:
+        message = LOCKED_MESSAGE if name in (locked or ()) else NOT_CHECKED_MESSAGE
+        findings[name] = [*findings.get(name, []), Finding(WARNING, message)]
+    return replace(outcome, findings=findings)
+
+
+def _locked_note(locked: list[str]) -> str:
+    """Why files the Hub refused were not checked, for the verdict; empty when there are none."""
+    if not locked:
+        return ""
+    return f"The Hub refused {_files(len(locked))}: the repository is private or gated; {LOGIN_HINT}."
+
+
 def _scan_any(args: argparse.Namespace) -> tuple[str, list[str], dict[str, list[Finding]], list[str] | None]:
     """(label, paths, findings, source lines) for a local path, hf://org/name, or --hf-cache.
 
@@ -457,14 +528,21 @@ def _scan_any(args: argparse.Namespace) -> tuple[str, list[str], dict[str, list[
         ]
         if repo.skipped:
             lines.append(f"Left out by --include: {repo.skipped} file(s).")
+        args.locked = [name for name, _ in repo.locked]
+        args.unchecked = [name for name, _ in repo.not_checked] + args.locked
         if repo.not_checked:
-            shown = ", ".join(f"{name} ({hf.human(size)})" for name, size in repo.not_checked[:6])
-            more = f" and {len(repo.not_checked) - 6} more" if len(repo.not_checked) > 6 else ""
+            shown = ", ".join(f"{name} ({hf.human(size)})" for name, size in repo.not_checked)
             lines.append(
-                f"NOT CHECKED: {shown}{more}. Too big to download (--max-download) and not a format that can be read "
-                "in parts. Do not load them without checking, or use --include to pick only the files you load."
+                f"NOT CHECKED: {shown}. Too big to download (--max-download) and not a format that can be read "
+                "in parts, so this run fails. Do not load them without checking: check only the files you load "
+                f"with --include{_include_example(repo.paths, args.unchecked)}, or raise --max-download."
             )
-        args.unchecked = [name for name, _ in repo.not_checked]
+        if repo.locked:
+            shown = ", ".join(name for name, _ in repo.locked)
+            lines.append(
+                f"NOT CHECKED: {shown}. The Hub refused them: the repository is private or gated, so this run "
+                f"fails. Do not load them without checking; {LOGIN_HINT}."
+            )
         args.sha256_of = repo.sha256.get
         return args.path, [p for p in repo.paths if p not in args.unchecked], repo.findings, lines
     target = Path(args.path)
@@ -799,8 +877,9 @@ def cmd_sandbox_build(args: argparse.Namespace) -> int:
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
+    args.unchecked, args.locked = [], []
     label, paths, scanned, source = _scan_any(args)
-    outcome = _with_exceptions(args, label, scanned)
+    outcome = _with_unchecked(_with_exceptions(args, label, scanned), args.unchecked, args.locked)
     _write_sarif(args, label, outcome)
     findings = {k: [f.to_dict() for f in v] for k, v in outcome.findings.items() if v}
 
@@ -825,7 +904,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
         for note in outcome.notes:
             print(f"  exception : {note}")
     dangerous = any(f.severity == DANGEROUS for items in outcome.findings.values() for f in items)
-    return EXIT_INTEGRITY if dangerous else EXIT_OK
+    return EXIT_INTEGRITY if dangerous or args.unchecked else EXIT_OK
 
 
 # --------------------------------------------------------------------------
@@ -850,7 +929,8 @@ def _check_seal(target: Path, args: argparse.Namespace) -> dict[str, Any]:
             "status": "absent",
             "lines": [
                 "No seal here, so there is no way to tell whether these are the files someone approved.",
-                f"Whoever publishes them can add one with: modeloath seal {target}",
+                "Whoever publishes them can add one, with a key from modeloath keygen:",
+                f"modeloath seal {target} --key keys/modeloath.key",
             ],
         }
     if not _has_trust(args):
@@ -1019,12 +1099,12 @@ def cmd_compare(args: argparse.Namespace) -> int:
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    args.unchecked = []
+    args.unchecked, args.locked = [], []
     label, paths, scanned, source = _scan_any(args)
     outcome = _with_exceptions(args, label, scanned)
-    _write_sarif(args, label, outcome)
-    scanned = outcome.findings
     unchecked = args.unchecked
+    _write_sarif(args, label, _with_unchecked(outcome, unchecked, args.locked))
+    scanned = outcome.findings
     danger = {p: [f.message for f in fs if f.severity == DANGEROUS] for p, fs in scanned.items()}
     careful = {p: [f.message for f in fs if f.severity == WARNING] for p, fs in scanned.items()}
     danger = {p: m for p, m in danger.items() if m}
@@ -1044,15 +1124,21 @@ def cmd_check(args: argparse.Namespace) -> int:
     elif careful:
         verdict, headline = (
             "look-first",
-            "LOOK FIRST: nothing proven harmful, but read the CAREFUL items before you use or share these files.",
+            ("FAIL (--strict): " if args.strict else "FAIL: " if unchecked else "LOOK FIRST: ")
+            + "nothing proven harmful, but read the CAREFUL items before you use or share these files.",
         )
     elif unchecked:
         verdict, headline = (
             "partly-checked",
-            f"NO KNOWN PROBLEMS in the {len(paths)} files checked, but {len(unchecked)} were NOT checked (see SOURCE).",
+            f"FAIL: {_files(len(unchecked))} NOT checked (see SOURCE). No known problems in the "
+            f"{_files(len(paths))} checked, but do not load the others without checking."
+            + (f" {_locked_note(args.locked)}" if args.locked else ""),
         )
     else:
         verdict, headline = "no-known-problems", "NO KNOWN PROBLEMS found in these files."
+    if not paths and not unchecked and verdict == "no-known-problems":
+        # An empty folder, a wrong path or an --include that matches nothing is not an all-clear.
+        verdict, headline = "no-files", "NO FILES FOUND, so nothing was checked. Is the path right?"
 
     if args.json:
         print(
@@ -1097,14 +1183,21 @@ def cmd_check(args: argparse.Namespace) -> int:
         _print_block(seal_label, seal["lines"][0], seal["lines"][1:])
         print()
         notes = [headline]
-        if seal["status"] in ("absent", "unchecked") and verdict != "do-not-use":
+        if unchecked and verdict != "partly-checked":
+            notes.append(
+                f"The run fails: {_files(len(unchecked))} NOT checked (see SOURCE)."
+                + (f" {_locked_note(args.locked)}" if args.locked else "")
+            )
+        if seal["status"] in ("absent", "unchecked") and verdict not in ("do-not-use", "no-files"):
             notes.append("Without a checked seal, this says nothing about who made these files or whether they were swapped.")
         notes.append(_DISCLAIMER)
         _print_block("VERDICT", notes[0], notes[1:])
 
+    if verdict == "no-files":
+        return EXIT_USAGE
     if seal_failed and not seal.get("authentic", True):
         return EXIT_AUTHENTICITY
-    if danger or seal_failed or ((careful or unchecked) and args.strict):
+    if danger or seal_failed or unchecked or (careful and args.strict):
         return EXIT_INTEGRITY
     return EXIT_OK
 
@@ -1313,6 +1406,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("keygen", help="create an Ed25519 signing key pair")
     p.add_argument("--out-dir", default="keys")
     p.add_argument("--name", default="modeloath")
+    p.add_argument(
+        "--hybrid",
+        action="store_true",
+        help="post-quantum hybrid key: Ed25519 + ML-DSA-65, both must verify (needs modeloath[pq])",
+    )
     p.set_defaults(func=cmd_keygen)
 
     p = sub.add_parser("hmac-keygen", help="create a secret HMAC key for sensitive files")
@@ -1321,7 +1419,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("seal", help="hash, scan and sign every file in a directory")
     p.add_argument("directory")
-    p.add_argument("--key", help="Ed25519 private key (PEM) that signs the manifest")
+    p.add_argument("--key", help="Ed25519 or hybrid private key (PEM) that signs the manifest")
+    p.add_argument(
+        "--cosign-key",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="also co-sign with this key, e.g. a hybrid post-quantum key next to --sigstore (repeatable)",
+    )
     p.add_argument(
         "--sigstore",
         action="store_true",
@@ -1380,6 +1485,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("verify", help="check a directory against its signed manifest")
     add_verify_args(p)
+    p.add_argument(
+        "--cosign-pubkey",
+        metavar="PATH",
+        help="also require a valid co-signature by this public key, e.g. a hybrid key next to Sigstore",
+    )
+    p.add_argument(
+        "--require-pq",
+        action="store_true",
+        help="fail unless a trusted signature is post-quantum (a hybrid --pubkey or --cosign-pubkey)",
+    )
     p.add_argument("--json", action="store_true", help="machine-readable report")
     p.add_argument("--summary-file", metavar="PATH", help="also append a markdown summary to PATH (e.g. $GITHUB_STEP_SUMMARY)")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -1421,7 +1536,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="is it safe, and is it what was approved? one plain answer for any file or folder",
         description="Look inside files you did not make (downloads, models, datasets, archives, "
         "documents) for known tricks, without opening or running them, and check their seal "
-        "if there is one. Exit code: 0 no known problems, 1 dangerous or changed, 2 bad signature.",
+        "if there is one. Exit code: 0 no known problems, 1 dangerous, changed or not checked, 2 bad signature.",
     )
     p.add_argument("path", nargs="?", help="a file, a folder, or hf://org/name[@revision] on the Hugging Face Hub")
     add_source_args(p)

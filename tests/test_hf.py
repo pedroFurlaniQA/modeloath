@@ -86,7 +86,7 @@ class FakeHub:
                 host = self.headers.get("Host", "")
                 hub.requests.append((host, self.path, self.headers.get("Authorization"), self.headers.get("Range")))
                 path = urlsplit(self.path).path
-                if path.startswith("/api/models/org/model/revision/"):
+                if path.startswith("/api/models/org/model/revision/") and not path.endswith("/missing-branch"):
                     listing = {
                         "sha": COMMIT,
                         "siblings": [
@@ -99,6 +99,12 @@ class FakeHub:
                         ],
                     }
                     return self._send(200, json.dumps(listing).encode())
+                if path.startswith("/api/models/org/model/revision/"):
+                    return self._send(404, b"{}", {"X-Error-Code": "RevisionNotFound"})
+                if path.startswith("/api/models/"):
+                    # Like the real Hub: without a token a missing repo looks like a private one.
+                    status = 404 if self.headers.get("Authorization") else 401
+                    return self._send(status, b"{}", {"X-Error-Code": "RepoNotFound"})
                 prefix = f"/org/model/resolve/{COMMIT}/"
                 if path.startswith(prefix) and hub.gated:
                     return self._send(403, b"{}")
@@ -127,8 +133,10 @@ class FakeHub:
                 self.end_headers()
                 self.wfile.write(body)
 
-            def _send(self, status, body):
+            def _send(self, status, body, headers=None):
                 self.send_response(status)
+                for key, value in (headers or {}).items():
+                    self.send_header(key, value)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -289,16 +297,151 @@ def test_a_missing_repo_explains_itself(hub, monkeypatch):
         hf.scan_repo("hf://org/model")
 
 
+def test_a_missing_repo_without_a_token_is_not_called_only_private(hub):
+    # The Hub answers 401 RepoNotFound for a missing repo and for a private one alike (issue #9).
+    hub({})
+    with pytest.raises(hf.HubError) as info:
+        hf.scan_repo("hf://org/does-not-exist")
+    message = str(info.value)
+    assert message.startswith("hf://org/does-not-exist: not found, or private: check the name")
+    assert "HF_TOKEN" in message and "gated" not in message
+    assert "/api/" not in message  # the name the user typed, not the API URL
+
+
+def test_a_missing_repo_with_a_token_points_at_the_name_or_the_token(hub, monkeypatch):
+    hub({})
+    monkeypatch.setenv("HF_TOKEN", "hf_test")
+    with pytest.raises(hf.HubError, match=r"^hf://org/does-not-exist: not found, or your token cannot read it"):
+        hf.scan_repo("hf://org/does-not-exist")
+
+
+def test_a_missing_revision_says_so_and_keeps_the_revision_in_the_name(hub):
+    hub({})
+    with pytest.raises(hf.HubError, match=r"^hf://org/model@missing-branch: revision not found"):
+        hf.scan_repo("hf://org/model@missing-branch")
+
+
+class _Answer:
+    def __init__(self, status, code=None):
+        self.status, self.code = status, code
+
+    def getheader(self, name, default=None):
+        return self.code if name == "X-Error-Code" and self.code else default
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "token", "hint", "locked"),
+    [
+        (401, "RepoNotFound", False, "not found, or private: check the name; if it is private, set HF_TOKEN", True),
+        (401, None, False, "not found, or private", True),
+        (404, "RepoNotFound", True, "not found, or your token cannot read it", False),
+        (401, "GatedRepo", False, "it is gated: accept its terms on the Hub and set HF_TOKEN", True),
+        (403, "GatedRepo", True, "it is gated: accept its terms on the Hub with the account of your token", True),
+        (403, None, False, "it is private or gated", True),
+        (404, "RevisionNotFound", False, "revision not found", False),
+        (404, "EntryNotFound", False, "not found on the Hub", False),
+        (404, None, False, "not found: check the name and the revision", False),
+        (500, None, False, "the Hub answered HTTP 500", False),
+    ],
+)
+def test_hub_errors_follow_the_x_error_code_header(status, code, token, hint, locked):
+    with pytest.raises(hf.HubError) as info:
+        hf._raise_for_status(_Answer(status, code), "hf://org/model", token=token)
+    assert str(info.value).startswith(f"hf://org/model: {hint}")
+    assert info.value.locked is locked
+
+
+def test_a_good_answer_raises_nothing():
+    hf._raise_for_status(_Answer(200), "hf://org/model")
+
+
 # ----------------------------------------------------------------- CLI
 
 
-def test_check_says_which_commit_to_load_and_what_was_not_checked(hub, capsys):
+def test_check_says_which_commit_to_load_and_fails_on_what_was_not_checked(hub, capsys):
     hub({"model.onnx": bytes(5000), "config.json": b"{}"})
-    assert main(["check", "hf://org/model", "--max-download", "0.001"]) == 0
+    # A file nothing was read from fails the run by default, not only with --strict.
+    assert main(["check", "hf://org/model", "--max-download", "0.001"]) == 1
     out = capsys.readouterr().out
     assert COMMIT in out and "NOT CHECKED: model.onnx" in out
-    assert "were NOT checked" in out
+    assert "FAIL: 1 file NOT checked" in out and "NO KNOWN PROBLEMS" not in out
+    assert '--include "*.json"' in out
     assert main(["check", "hf://org/model", "--max-download", "0.001", "--strict"]) == 1
+    capsys.readouterr()
+    assert main(["check", "hf://org/model", "--max-download", "0.001", "--json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["verdict"] == "partly-checked" and report["not_checked"] == ["model.onnx"]
+
+
+def test_check_passes_once_include_leaves_out_what_cannot_be_checked(hub, capsys):
+    hub({"model.onnx": bytes(5000), "config.json": b"{}"})
+    assert main(["check", "hf://org/model", "--max-download", "0.001", "--include", "*.json"]) == 0
+    assert "NO KNOWN PROBLEMS found" in capsys.readouterr().out
+
+
+def test_every_file_not_checked_is_named(hub, capsys):
+    hub({**{f"m{i}.onnx": bytes(5000) for i in range(9)}, "config.json": b"{}"})
+    assert main(["check", "hf://org/model", "--max-download", "0.001"]) == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert all(f"m{i}.onnx" in out for i in range(9)) and " more" not in out
+    assert "FAIL: 9 files NOT checked" in out and "in the 1 file checked" in out
+
+
+def test_strict_says_the_run_failed(hub, capsys):
+    hub({"config.json": json.dumps({"auto_map": {"AutoModel": "x.Model"}}).encode()})
+    assert main(["check", "hf://org/model"]) == 0
+    assert "LOOK FIRST" in capsys.readouterr().out
+    assert main(["check", "hf://org/model", "--strict"]) == 1
+    assert "FAIL (--strict)" in capsys.readouterr().out
+
+
+def test_files_not_checked_are_named_even_when_something_else_was_found(hub, capsys):
+    hub({"model.onnx": bytes(5000), "config.json": json.dumps({"auto_map": {"AutoModel": "x.Model"}}).encode()})
+    assert main(["check", "hf://org/model", "--max-download", "0.001"]) == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert "FAIL: nothing proven harmful" in out and "The run fails: 1 file NOT checked" in out
+
+
+def test_scan_reports_and_fails_on_what_was_not_checked(hub, tmp_path, capsys):
+    hub({"model.onnx": bytes(5000), "config.json": b"{}"})
+    sarif = tmp_path / "scan.sarif"
+    assert main(["scan", "hf://org/model", "--max-download", "0.001", "--json", f"--sarif={sarif}"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert [f["severity"] for f in report["model.onnx"]] == [WARNING]
+    assert report["model.onnx"][0]["message"].startswith("not checked")
+    results = json.loads(sarif.read_text())["runs"][0]["results"]
+    assert [(r["ruleId"], r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]) for r in results] == [
+        ("not-checked", "hf://org/model/model.onnx")
+    ]
+    assert main(["scan", "hf://org/model", "--max-download", "0.001"]) == 1
+    assert "model.onnx: not checked" in capsys.readouterr().out
+    assert main(["scan", "hf://org/model", "--max-download", "0.001", "--include", "*.json"]) == 0
+
+
+def test_check_sarif_names_what_was_not_checked(hub, tmp_path, capsys):
+    hub({"model.onnx": bytes(5000), "config.json": b"{}"})
+    sarif = tmp_path / "check.sarif"
+    assert main(["check", "hf://org/model", "--max-download", "0.001", "--json", f"--sarif={sarif}"]) == 1
+    capsys.readouterr()
+    results = json.loads(sarif.read_text())["runs"][0]["results"]
+    assert [r["ruleId"] for r in results] == ["not-checked"]
+
+
+def test_an_exception_cannot_accept_a_file_nothing_was_read_from(hub, tmp_path, capsys):
+    from datetime import date, timedelta
+
+    hub({"model.onnx": bytes(5000), "config.json": b"{}"})
+    until = (date.today() + timedelta(days=30)).isoformat()
+    rules = tmp_path / "accepted.txt"
+    rules.write_text(f"hf://org/model/*.onnx | not checked | {until} | too big\n")
+    for command in ("check", "scan"):
+        args = [command, "hf://org/model", "--max-download", "0.001", "--json", "--exceptions", str(rules)]
+        assert main(args) == 1
+        report = json.loads(capsys.readouterr().out)
+        if command == "check":
+            assert report["accepted"] == {} and report["not_checked"] == ["model.onnx"]
+        else:
+            assert report["model.onnx"] == [{"severity": WARNING, "message": report["model.onnx"][0]["message"]}]
 
 
 def test_check_json_and_exit_code_for_a_dangerous_repo(hub, capsys):
@@ -386,12 +529,57 @@ def test_a_stale_hf_home_falls_back_to_the_default_cache(tmp_path, monkeypatch):
     assert hf.scan_cache().repos == ["org/model"]
 
 
-def test_a_gated_repo_is_reported_once_and_not_asked_for_every_file(hub):
+def test_check_reports_a_missing_repo_by_its_name(hub, capsys):
+    hub({})
+    assert main(["check", "hf://org/does-not-exist"]) != 0
+    err = capsys.readouterr().err
+    assert "hf://org/does-not-exist: not found, or private" in err and "/api/" not in err
+
+
+def test_a_gated_repo_is_listed_as_locked_and_not_asked_for_every_file(hub):
     fake = hub({f"file{i}.json": b"{}" for i in range(6)}, gated=True)
     result = hf.scan_repo("hf://org/model")
-    messages = [f.message for items in result.findings.values() for f in items]
-    assert len(messages) == 1 and "6 file(s) could not be checked" in messages[0] and "gated" in messages[0]
+    assert result.locked == [(f"file{i}.json", 2) for i in range(6)] and result.findings == {}
     assert sum("/resolve/" in path for _, path, _, _ in fake.requests) == 1
+
+
+def test_check_fails_on_a_gated_repo_and_says_why(hub, capsys):
+    hub({"config.json": b"{}", "model.safetensors": b"x" * 10}, gated=True)
+    assert main(["check", "hf://org/model"]) == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert "FAIL: 2 files NOT checked" in out and "The Hub refused 2 files" in out
+    assert "private or gated" in out and "HF_TOKEN" in out and "NO KNOWN PROBLEMS" not in out
+    assert "NOT CHECKED: config.json, model.safetensors. The Hub refused them" in out
+    assert main(["check", "hf://org/model", "--json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["verdict"] == "partly-checked" and report["careful"] == {}
+    assert report["not_checked"] == ["config.json", "model.safetensors"]
+
+
+def test_scan_fails_on_a_gated_repo_and_reports_every_file(hub, tmp_path, capsys):
+    hub({"config.json": b"{}", "model.safetensors": b"x" * 10}, gated=True)
+    sarif = tmp_path / "scan.sarif"
+    assert main(["scan", "hf://org/model", "--json", f"--sarif={sarif}"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert sorted(report) == ["config.json", "model.safetensors"]
+    assert all(f["message"].startswith("not checked: the Hub refused it") for items in report.values() for f in items)
+    results = json.loads(sarif.read_text())["runs"][0]["results"]
+    assert sorted(r["ruleId"] for r in results) == ["not-checked", "not-checked"]
+
+
+def test_an_exception_cannot_accept_files_the_hub_refused(hub, tmp_path, capsys):
+    from datetime import date, timedelta
+
+    hub({"config.json": b"{}"}, gated=True)
+    until = (date.today() + timedelta(days=30)).isoformat()
+    rules = tmp_path / "accepted.txt"
+    rules.write_text(f"hf://org/model/* | private or gated | {until} | we have no token\n")
+    assert main(["check", "hf://org/model", "--json", "--exceptions", str(rules)]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["accepted"] == {} and report["not_checked"] == ["config.json"]
+    assert main(["scan", "hf://org/model", "--json", "--exceptions", str(rules)]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert [set(f) for f in report["config.json"]] == [{"severity", "message"}]
 
 
 # ------------------------------------------------------------------ proxies

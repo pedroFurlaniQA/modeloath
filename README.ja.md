@@ -97,6 +97,7 @@
 ```bash
 pip install modeloath                # core: Ed25519 keys, scanning, pytest plugin
 pip install "modeloath[sigstore]"    # + keyless signing with Sigstore
+pip install "modeloath[pq]"          # + post-quantum hybrid keys (Ed25519 + ML-DSA-65)
 ```
 
 Linux、macOS、Windows 上の Python 3.10 以降に対応します。必須の依存関係は `cryptography` のみです。
@@ -121,7 +122,8 @@ modeloath check downloads  (4 files)
 
   SEAL     No seal here, so there is no way to tell whether these are the files
              someone approved.
-           Whoever publishes them can add one with: modeloath seal downloads
+           Whoever publishes them can add one, with a key from modeloath keygen:
+           modeloath seal downloads --key keys/modeloath.key
 
   VERDICT  DO NOT USE: do not open, load, run or extract these files.
            modeloath looks for known tricks without opening or running anything. It
@@ -196,7 +198,7 @@ modeloath check hf://mcpotato/42-eicar-street  (4 files)
              is not an antivirus.
 ```
 
-重みは一切ダウンロードしません。小さなファイル（設定、トークナイザー、コード、テンプレート）は一時フォルダーに置き、終わったら削除します。大きな safetensors、PyTorch、旧形式 pickle、GGUF ファイルは小さなバイト範囲で読みます。読むのはヘッダー、pickle、メタデータだけで、チェック内容はローカルのスキャンとまったく同じです。GPT-2 の 548 MB の重みファイル 2 つで約 700 KB しか読みません。最初にリポジトリを 1 つのコミットに固定し、レポートはそのコミットを正確に読み込む方法を示すので、読み込むファイルはチェックしたファイルそのものになります。部分的には判断できない大きなファイル（ONNX、TFLite、Keras）は NOT CHECKED として一覧に出し、安全とは扱いません。`--include` で読み込むファイルだけをチェックするか、`--max-download`（MB 単位、既定 64）を上げてください。
+重みは一切ダウンロードしません。小さなファイル（設定、トークナイザー、コード、テンプレート）は一時フォルダーに置き、終わったら削除します。大きな safetensors、PyTorch、旧形式 pickle、GGUF ファイルは小さなバイト範囲で読みます。読むのはヘッダー、pickle、メタデータだけで、チェック内容はローカルのスキャンとまったく同じです。GPT-2 の 548 MB の重みファイル 2 つで約 700 KB しか読みません。最初にリポジトリを 1 つのコミットに固定し、レポートはそのコミットを正確に読み込む方法を示すので、読み込むファイルはチェックしたファイルそのものになります。部分的には判断できない大きなファイル（ONNX、TFLite、Keras）は NOT CHECKED として一覧に出し、安全とは扱いません。その場合、実行は失敗します（終了コード 1）。`--include` で読み込むファイルだけをチェックするか、`--max-download`（MB 単位、既定 64）を上げてください。
 
 ```bash
 modeloath check hf://org/model@v1.0
@@ -204,7 +206,7 @@ modeloath check hf://openai-community/gpt2 --include "*.safetensors" --include "
 modeloath check --hf-cache
 ```
 
-`--hf-cache` は、ローカルの Hugging Face キャッシュ（`HF_HUB_CACHE`、`HF_HOME` または `~/.cache/huggingface`）にあるすべてのモデル、データセット、カーネルを、リポジトリとコミットの名前付きでチェックします。すでに読み込んだものが危険だったかどうかを確かめる方法です。プライベートやアクセス制限付きのリポジトリには `HF_TOKEN` か `hf auth login` で保存したログインを使います。トークンは Hub にだけ送られ、リダイレクト先のストレージホストには送られません。
+`--hf-cache` は、ローカルの Hugging Face キャッシュ（`HF_HUB_CACHE`、`HF_HOME` または `~/.cache/huggingface`）にあるすべてのモデル、データセット、カーネルを、リポジトリとコミットの名前付きでチェックします。すでに読み込んだものが危険だったかどうかを確かめる方法です。プライベートやアクセス制限付きのリポジトリには `HF_TOKEN` か `hf auth login` で保存したログインを使います。トークンは Hub にだけ送られ、リダイレクト先のストレージホストには送られません。読み取れるトークンがない場合、そのファイルは NOT CHECKED となり、`check` と `scan` は失敗します（終了コード 1）。
 
 ## すべての読み込みを守る
 
@@ -508,6 +510,28 @@ modeloath verify ./release \
 
 > **プライバシー：** 署名者の ID（個人の場合はメールアドレス）は**公開**ログに書き込まれます。これが問題になる場合は、CI ワークフローかチーム用アカウントから署名してください。
 
+## 耐量子署名（ハイブリッド）
+
+Ed25519 も Sigstore の ECDSA も、十分に大きな量子コンピュータで破られる可能性があり、そうなれば承認を偽造できます。ハイブリッド鍵は Ed25519 と ML-DSA-65（NIST FIPS 204）を組み合わせます。署名は両方の半分が検証できたときだけ有効なので、どちらかのアルゴリズムが安全である限り持ちこたえます。`cryptography` 48 以降が必要で、`pq` エクストラがインストールします。
+
+```bash
+pip install "modeloath[pq]"
+
+# ハイブリッド鍵：Ed25519 + ML-DSA-65 を 1 つのファイルに
+modeloath keygen --hybrid --out-dir keys --name release
+modeloath seal ./release --key keys/release.key
+modeloath verify ./release --pubkey keys/release.pub --require-pq
+
+# Sigstore の ID と公開ログはそのままに、ハイブリッド鍵を連署として追加
+modeloath seal ./release --sigstore --cosign-key keys/release.key
+modeloath verify ./release \
+  --cert-identity https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main \
+  --cert-oidc-issuer https://token.actions.githubusercontent.com \
+  --cosign-pubkey keys/release.pub --require-pq
+```
+
+信頼された署名に耐量子のものがなければ、`--require-pq` は失敗します。ハイブリッド公開鍵は Ed25519 だけの署名を決して受け入れず、ハイブリッド署名の片方だけを再利用することもできません。Sigstore 自体はまだ耐量子ではありません。連署はマニフェストファイルの署名の隣に保存され、ID と公開ログを手放さずにその保護を加えます。古い modeloath はこれを無視し、Sigstore の署名をこれまでどおり検証します。`watch`、`ledger verify`、pytest プラグインもハイブリッドの `--pubkey` を受け付けます。
+
 ## 長時間の実行を監視する
 
 `verify` が確認できるのは、ある一瞬の状態だけです。学習は何時間も続くため、途中でデータセットが差し替えられて元に戻された場合、実行前後のチェックはどちらも通ってしまいます。`watch` は検証を行ったあと、コマンドの実行中も監視を続けます。
@@ -533,10 +557,10 @@ RESULT: FAIL (1 file(s) deviated during the run: data/train-00003.parquet)
 
 | コード | 意味 |
 |---|---|
-| `0` | 署名が有効で、すべてのファイルが一致している（`check`：既知の問題なし、または `--strict` なしで CAREFUL の項目のみ） |
-| `1` | ファイルが変更、追加、または削除された（`scan`、`check`：危険なコンテンツが見つかった） |
+| `0` | 署名が有効で、すべてのファイルが一致している（`check`：すべてのファイルをチェックして既知の問題なし、または `--strict` なしで CAREFUL の項目のみ） |
+| `1` | ファイルが変更、追加、または削除された（`scan`、`check`：危険なコンテンツが見つかった、または NOT CHECKED のファイルがある。たとえば Hub から読むには大きすぎるファイル） |
 | `2` | 署名が無効、または信頼されていない鍵で署名されている。または `--max-age` や `--no-rollback` の使用時に、マニフェストが古すぎるか、受け入れ済みのものより古い |
-| `3` | 使用方法のエラー（鍵がない、マニフェストが不正、封印が拒否された） |
+| `3` | 使用方法のエラー（鍵がない、マニフェストが不正、封印が拒否された、`check` がファイルを見つけられなかった） |
 
 `--json` は機械可読なレポートを出力します。`--summary-file PATH` は Markdown 形式のサマリーも追記します（例：`$GITHUB_STEP_SUMMARY`）。
 

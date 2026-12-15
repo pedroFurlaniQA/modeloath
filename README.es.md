@@ -97,6 +97,7 @@
 ```bash
 pip install modeloath                # core: Ed25519 keys, scanning, pytest plugin
 pip install "modeloath[sigstore]"    # + keyless signing with Sigstore
+pip install "modeloath[pq]"          # + post-quantum hybrid keys (Ed25519 + ML-DSA-65)
 ```
 
 Python 3.10+ en Linux, macOS y Windows. La única dependencia obligatoria es `cryptography`.
@@ -121,7 +122,8 @@ modeloath check downloads  (4 files)
 
   SEAL     No seal here, so there is no way to tell whether these are the files
              someone approved.
-           Whoever publishes them can add one with: modeloath seal downloads
+           Whoever publishes them can add one, with a key from modeloath keygen:
+           modeloath seal downloads --key keys/modeloath.key
 
   VERDICT  DO NOT USE: do not open, load, run or extract these files.
            modeloath looks for known tricks without opening or running anything. It
@@ -196,7 +198,7 @@ modeloath check hf://mcpotato/42-eicar-street  (4 files)
              is not an antivirus.
 ```
 
-Los pesos nunca se descargan. Los archivos pequeños (configs, tokenizers, código, plantillas) van a una carpeta temporal que se borra al final. Los archivos grandes de safetensors, PyTorch, pickle heredado y GGUF se leen en pequeños rangos de bytes: solo la cabecera, el pickle y los metadatos, con exactamente las comprobaciones de un escaneo local. Los dos archivos de pesos de 548 MB de GPT-2 cuestan unos 700 KB. Primero el repositorio se fija a un commit, y el informe dice cómo cargar exactamente ese commit, para que los archivos que cargas sean los que se revisaron. Un archivo grande que no se puede juzgar por partes (ONNX, TFLite, Keras) aparece como NOT CHECKED, nunca como seguro: usa `--include` para revisar solo los archivos que vas a cargar, o sube `--max-download` (en MB, 64 por defecto).
+Los pesos nunca se descargan. Los archivos pequeños (configs, tokenizers, código, plantillas) van a una carpeta temporal que se borra al final. Los archivos grandes de safetensors, PyTorch, pickle heredado y GGUF se leen en pequeños rangos de bytes: solo la cabecera, el pickle y los metadatos, con exactamente las comprobaciones de un escaneo local. Los dos archivos de pesos de 548 MB de GPT-2 cuestan unos 700 KB. Primero el repositorio se fija a un commit, y el informe dice cómo cargar exactamente ese commit, para que los archivos que cargas sean los que se revisaron. Un archivo grande que no se puede juzgar por partes (ONNX, TFLite, Keras) aparece como NOT CHECKED, nunca como seguro, y la ejecución falla (código de salida 1): usa `--include` para revisar solo los archivos que vas a cargar, o sube `--max-download` (en MB, 64 por defecto).
 
 ```bash
 modeloath check hf://org/model@v1.0
@@ -204,7 +206,7 @@ modeloath check hf://openai-community/gpt2 --include "*.safetensors" --include "
 modeloath check --hf-cache
 ```
 
-`--hf-cache` revisa todos los modelos, datasets y kernels que ya están en la caché local de Hugging Face (`HF_HUB_CACHE`, `HF_HOME` o `~/.cache/huggingface`), identificados por repositorio y commit: una forma de saber si algo que ya cargaste era peligroso. Los repositorios privados y restringidos usan `HF_TOKEN` o el inicio de sesión guardado por `hf auth login`; el token va solo al Hub, nunca a los servidores de almacenamiento a los que redirige.
+`--hf-cache` revisa todos los modelos, datasets y kernels que ya están en la caché local de Hugging Face (`HF_HUB_CACHE`, `HF_HOME` o `~/.cache/huggingface`), identificados por repositorio y commit: una forma de saber si algo que ya cargaste era peligroso. Los repositorios privados y restringidos usan `HF_TOKEN` o el inicio de sesión guardado por `hf auth login`; el token va solo al Hub, nunca a los servidores de almacenamiento a los que redirige. Sin un token que pueda leerlos, sus archivos quedan como NOT CHECKED y `check` y `scan` fallan (código de salida 1).
 
 ## Protege cada carga
 
@@ -508,6 +510,28 @@ Así, "¿quién aprobó este modelo?" pasa a ser "el workflow de release en `mai
 
 > **Privacidad:** la identidad del firmante (una dirección de correo, en el caso de una persona) se escribe en un log **público**. Firma desde un workflow de CI o una cuenta de equipo si esto te importa.
 
+## Firmas poscuánticas (híbridas)
+
+Ed25519 y el ECDSA de Sigstore pueden ser rotos por un ordenador cuántico lo bastante grande, que podría entonces falsificar una aprobación. Una clave híbrida une Ed25519 con ML-DSA-65 (NIST FIPS 204): una firma solo es válida cuando las dos mitades se verifican, así que resiste mientras resista cualquiera de los dos algoritmos. Requiere `cryptography` 48 o posterior, que instala el extra `pq`.
+
+```bash
+pip install "modeloath[pq]"
+
+# Una clave híbrida: Ed25519 + ML-DSA-65 en un solo archivo
+modeloath keygen --hybrid --out-dir keys --name release
+modeloath seal ./release --key keys/release.key
+modeloath verify ./release --pubkey keys/release.pub --require-pq
+
+# Conserve la identidad y el registro público de Sigstore, y añada la clave híbrida como cofirma
+modeloath seal ./release --sigstore --cosign-key keys/release.key
+modeloath verify ./release \
+  --cert-identity https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main \
+  --cert-oidc-issuer https://token.actions.githubusercontent.com \
+  --cosign-pubkey keys/release.pub --require-pq
+```
+
+`--require-pq` falla si ninguna firma de confianza es poscuántica. Una clave pública híbrida nunca acepta una firma solo con Ed25519, y ninguna mitad de una firma híbrida puede reutilizarse por separado. Sigstore todavía no es poscuántico: la cofirma, guardada junto a la firma en el archivo del manifiesto, añade esa protección sin renunciar a la identidad ni al registro público. Las versiones anteriores de modeloath la ignoran y siguen comprobando la firma de Sigstore. `watch`, `ledger verify` y el plugin de pytest también aceptan un `--pubkey` híbrido.
+
 ## Vigila las ejecuciones largas
 
 `verify` revisa un instante. Un entrenamiento dura horas, y un dataset reemplazado a mitad de camino y devuelto a su lugar pasaría una revisión previa y posterior. `watch` verifica y luego sigue vigilando mientras se ejecuta un comando:
@@ -533,10 +557,10 @@ Consulta el tamaño y la fecha de modificación periódicamente y vuelve a calcu
 
 | Código | Significado |
 |---|---|
-| `0` | Firma válida y todos los archivos coinciden (`check`: ningún problema conocido, o solo elementos CAREFUL sin `--strict`) |
-| `1` | Archivos modificados, añadidos o eliminados (`scan`, `check`: se encontró contenido peligroso) |
+| `0` | Firma válida y todos los archivos coinciden (`check`: todos los archivos revisados y ningún problema conocido, o solo elementos CAREFUL sin `--strict`) |
+| `1` | Archivos modificados, añadidos o eliminados (`scan`, `check`: se encontró contenido peligroso, o un archivo NOT CHECKED, por ejemplo demasiado grande para leerlo del Hub) |
 | `2` | Firma inválida o firmada por una clave no confiable; o, con `--max-age` o `--no-rollback`, un manifiesto demasiado antiguo o más antiguo que uno ya aceptado |
-| `3` | Error de uso (falta una clave, manifiesto mal formado, sellado rechazado) |
+| `3` | Error de uso (falta una clave, manifiesto mal formado, sellado rechazado; `check` no encontró archivos) |
 
 `--json` produce un informe legible por máquinas; `--summary-file PATH` además agrega un resumen en markdown (por ejemplo, a `$GITHUB_STEP_SUMMARY`).
 

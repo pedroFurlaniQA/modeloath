@@ -95,6 +95,7 @@ Why both halves? Because **the same file can be the dangerous one**. A checksum 
 ```bash
 pip install modeloath                # core: Ed25519 keys, scanning, pytest plugin
 pip install "modeloath[sigstore]"    # + keyless signing with Sigstore
+pip install "modeloath[pq]"          # + post-quantum hybrid keys (Ed25519 + ML-DSA-65)
 ```
 
 Python 3.10+ on Linux, macOS and Windows. The only required dependency is `cryptography`.
@@ -119,7 +120,8 @@ modeloath check downloads  (4 files)
 
   SEAL     No seal here, so there is no way to tell whether these are the files
              someone approved.
-           Whoever publishes them can add one with: modeloath seal downloads
+           Whoever publishes them can add one, with a key from modeloath keygen:
+           modeloath seal downloads --key keys/modeloath.key
 
   VERDICT  DO NOT USE: do not open, load, run or extract these files.
            modeloath looks for known tricks without opening or running anything. It
@@ -194,7 +196,7 @@ modeloath check hf://mcpotato/42-eicar-street  (4 files)
              is not an antivirus.
 ```
 
-The weights are never downloaded. Small files (configs, tokenizers, code, templates) go to a temporary folder that is deleted afterwards. Large safetensors, PyTorch, legacy pickle and GGUF files are read in small byte ranges: only the header, the pickle and the metadata, with exactly the checks a local scan runs. GPT-2's two 548 MB weight files take about 700 KB. The repository is pinned to one commit first, and the report says how to load that exact commit, so the files you load are the files that were checked. A large file that cannot be judged in parts (ONNX, TFLite, Keras) is listed as NOT CHECKED, never as safe: use `--include` to check only the files you will load, or raise `--max-download` (in MB, default 64).
+The weights are never downloaded. Small files (configs, tokenizers, code, templates) go to a temporary folder that is deleted afterwards. Large safetensors, PyTorch, legacy pickle and GGUF files are read in small byte ranges: only the header, the pickle and the metadata, with exactly the checks a local scan runs. GPT-2's two 548 MB weight files take about 700 KB. The repository is pinned to one commit first, and the report says how to load that exact commit, so the files you load are the files that were checked. A large file that cannot be judged in parts (ONNX, TFLite, Keras) is listed as NOT CHECKED, never as safe, and the run fails (exit code 1): use `--include` to check only the files you will load, or raise `--max-download` (in MB, default 64).
 
 ```bash
 modeloath check hf://org/model@v1.0
@@ -202,7 +204,7 @@ modeloath check hf://openai-community/gpt2 --include "*.safetensors" --include "
 modeloath check --hf-cache
 ```
 
-`--hf-cache` checks every model, dataset and kernel already in the local Hugging Face cache (`HF_HUB_CACHE`, `HF_HOME` or `~/.cache/huggingface`), named by repository and commit: a way to find out whether something you already loaded was dangerous. Private and gated repositories use `HF_TOKEN` or the login saved by `hf auth login`; the token goes only to the Hub, never to the storage hosts it redirects to.
+`--hf-cache` checks every model, dataset and kernel already in the local Hugging Face cache (`HF_HUB_CACHE`, `HF_HOME` or `~/.cache/huggingface`), named by repository and commit: a way to find out whether something you already loaded was dangerous. Private and gated repositories use `HF_TOKEN` or the login saved by `hf auth login`; the token goes only to the Hub, never to the storage hosts it redirects to. Without a token that may read them, their files are NOT CHECKED and `check` and `scan` fail (exit code 1).
 
 ## Guard every load
 
@@ -506,6 +508,28 @@ So "who approved this model?" becomes "the release workflow on `main` of `acme/m
 
 > **Privacy:** the signer's identity (an email address, for a person) is written to a **public** log. Sign from a CI workflow or a team account if that matters.
 
+## Post-quantum signatures (hybrid)
+
+Ed25519 and Sigstore's ECDSA can both be broken by a large enough quantum computer, which could then forge an approval. A hybrid key pairs Ed25519 with ML-DSA-65 (NIST FIPS 204): a signature is valid only when both halves verify, so it holds as long as either algorithm does. It needs `cryptography` 48 or newer, which the `pq` extra installs.
+
+```bash
+pip install "modeloath[pq]"
+
+# A hybrid key: Ed25519 + ML-DSA-65 in one file
+modeloath keygen --hybrid --out-dir keys --name release
+modeloath seal ./release --key keys/release.key
+modeloath verify ./release --pubkey keys/release.pub --require-pq
+
+# Keep Sigstore's identity and public log, and add the hybrid key as a co-signature
+modeloath seal ./release --sigstore --cosign-key keys/release.key
+modeloath verify ./release \
+  --cert-identity https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main \
+  --cert-oidc-issuer https://token.actions.githubusercontent.com \
+  --cosign-pubkey keys/release.pub --require-pq
+```
+
+`--require-pq` fails unless a trusted signature is post-quantum. A hybrid public key never accepts an Ed25519-only signature, and neither half of a hybrid signature can be reused on its own. Sigstore itself is not post-quantum yet: the co-signature, stored next to the signature in the manifest file, adds that protection without giving up the identity and the public log. Older modeloath versions ignore it and still check the Sigstore signature. `watch`, `ledger verify` and the pytest plugin accept a hybrid `--pubkey` too.
+
 ## Watch long runs
 
 `verify` checks one moment. A training run lasts hours, and a dataset swapped halfway and put back would pass a check before and after. `watch` verifies, then keeps watching while a command runs:
@@ -531,10 +555,10 @@ It polls size and modification time and re-hashes only what was touched: no extr
 
 | Code | Meaning |
 |---|---|
-| `0` | Signature valid and every file matches (`check`: no known problems, or only CAREFUL items without `--strict`) |
-| `1` | Files modified, added or removed (`scan`, `check`: dangerous content found) |
+| `0` | Signature valid and every file matches (`check`: every file checked and no known problems, or only CAREFUL items without `--strict`) |
+| `1` | Files modified, added or removed (`scan`, `check`: dangerous content found, or a file NOT CHECKED, e.g. too big to read from the Hub) |
 | `2` | Signature invalid, or signed by an untrusted key; or, with `--max-age` or `--no-rollback`, a manifest too old or older than one already accepted |
-| `3` | Usage error (missing key, malformed manifest, sealing refused) |
+| `3` | Usage error (missing key, malformed manifest, sealing refused; `check` found no files) |
 
 `--json` gives a machine-readable report; `--summary-file PATH` also appends a markdown summary (e.g. to `$GITHUB_STEP_SUMMARY`).
 

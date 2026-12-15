@@ -214,21 +214,41 @@ class _Http:
                     raise HubError(f"could not reach {host}: {exc}{advice}") from exc
         raise AssertionError("unreachable")
 
-    def get_json(self, url: str) -> object:
+    def get_json(self, url: str, what: str | None = None) -> object:
+        """GET url as JSON; errors name `what` (hf://org/name) instead of the API URL when given."""
         _, response = self.open(url, {"Accept": "application/json"})
         body = response.read()
-        _raise_for_status(response, url)
+        _raise_for_status(response, what or url, token=bool(self.token))
         try:
             return json.loads(body)
         except ValueError as exc:
-            raise HubError(f"{url} did not return JSON") from exc
+            raise HubError(f"{what or url} did not return JSON") from exc
 
 
-def _raise_for_status(response: http.client.HTTPResponse, what: str) -> None:
+_LOG_IN = "set HF_TOKEN (or run `hf auth login`)"
+
+
+def _raise_for_status(response: http.client.HTTPResponse, what: str, token: bool = False) -> None:
     if response.status < 400:
         return
-    if response.status in (401, 403):
-        hint = "it is private or gated: accept its terms on the Hub and set HF_TOKEN (or run `hf auth login`)"
+    # The Hub says why in X-Error-Code, as huggingface_hub reads it. Without a token it answers
+    # 401 RepoNotFound both for a repo that does not exist and for a private one: it does not
+    # tell them apart, so neither can we.
+    code = response.getheader("X-Error-Code") or ""
+    if code == "GatedRepo":
+        hint = "it is gated: accept its terms on the Hub"
+        hint += " with the account of your token" if token else f" and {_LOG_IN}"
+    elif code == "RevisionNotFound":
+        hint = "revision not found: check the branch, tag or commit after @"
+    elif code == "EntryNotFound":
+        hint = "not found on the Hub"
+    elif code == "RepoNotFound" or response.status == 401:
+        if token:
+            hint = "not found, or your token cannot read it: check the name"
+        else:
+            hint = f"not found, or private: check the name; if it is private, {_LOG_IN}"
+    elif response.status == 403:
+        hint = f"it is private or gated: accept its terms on the Hub and {_LOG_IN}"
     elif response.status == 404:
         hint = "not found: check the name and the revision"
     else:
@@ -372,6 +392,8 @@ class RepoScan:
     downloaded_bytes: int = 0
     remote_bytes_read: int = 0
     not_checked: list[tuple[str, int | None]] = field(default_factory=list)
+    # Files the Hub refused (401/403): a private or gated repository and no token that may read it.
+    locked: list[tuple[str, int | None]] = field(default_factory=list)
     skipped: int = 0
     sha256: dict[str, str] = field(default_factory=dict)  # from the Hub's LFS listing, or hashed on download
 
@@ -389,6 +411,11 @@ def _safe_name(name: str) -> bool:
 
 def _api_url(ref: RepoRef, hub: str) -> str:
     return f"{hub}/api/{ref.kind}/{ref.repo}/revision/{quote(ref.revision, safe='')}?blobs=true"
+
+
+def _label(ref: RepoRef) -> str:
+    """The target as the user typed it, for error messages."""
+    return f"hf://{ref.display}" + ("" if ref.revision == "main" else f"@{ref.revision}")
 
 
 def _file_url(ref: RepoRef, hub: str, commit: str, name: str) -> str:
@@ -433,7 +460,7 @@ def scan_repo(target: str, max_download: int = DEFAULT_MAX_DOWNLOAD, include: Se
     token = find_token()
     http = _Http(token, hub)
     try:
-        info = http.get_json(_api_url(ref, hub))
+        info = http.get_json(_api_url(ref, hub), _label(ref))
         if not isinstance(info, dict) or not isinstance(info.get("sha"), str):
             raise HubError(f"{ref.display}: the Hub returned an unexpected listing")
         commit = info["sha"]
@@ -489,7 +516,7 @@ def open_repo(target: str):
     hub = endpoint()
     http = _Http(find_token(), hub)
     try:
-        info = http.get_json(_api_url(ref, hub))
+        info = http.get_json(_api_url(ref, hub), _label(ref))
         if not isinstance(info, dict) or not isinstance(info.get("sha"), str):
             raise HubError(f"{ref.display}: the Hub returned an unexpected listing")
         commit = info["sha"]
@@ -514,7 +541,7 @@ def fetch(target: str, wanted, into: Path, max_bytes: int) -> tuple[str, list[st
     hub = endpoint()
     http = _Http(find_token(), hub)
     try:
-        info = http.get_json(_api_url(ref, hub))
+        info = http.get_json(_api_url(ref, hub), _label(ref))
         if not isinstance(info, dict) or not isinstance(info.get("sha"), str):
             raise HubError(f"{ref.display}: the Hub returned an unexpected listing")
         commit = info["sha"]
@@ -618,14 +645,8 @@ def _check_all(
         finally:
             for conn in opened:
                 conn.close()
-    if locked:
-        result.findings[locked[0]] = [
-            Finding(
-                WARNING,
-                f"{len(locked)} file(s) could not be checked: the repository is private or gated: "
-                "accept its terms on the Hub and set HF_TOKEN (or run `hf auth login`)",
-            )
-        ]
+    sizes = dict(todo)
+    result.locked = [(name, sizes.get(name)) for name in sorted(locked)]
 
 
 def _check_one(

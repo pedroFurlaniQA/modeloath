@@ -97,6 +97,7 @@
 ```bash
 pip install modeloath                # core: Ed25519 keys, scanning, pytest plugin
 pip install "modeloath[sigstore]"    # + keyless signing with Sigstore
+pip install "modeloath[pq]"          # + post-quantum hybrid keys (Ed25519 + ML-DSA-65)
 ```
 
 支持 Linux、macOS 和 Windows 上的 Python 3.10+。唯一的必需依赖是 `cryptography`。
@@ -121,7 +122,8 @@ modeloath check downloads  (4 files)
 
   SEAL     No seal here, so there is no way to tell whether these are the files
              someone approved.
-           Whoever publishes them can add one with: modeloath seal downloads
+           Whoever publishes them can add one, with a key from modeloath keygen:
+           modeloath seal downloads --key keys/modeloath.key
 
   VERDICT  DO NOT USE: do not open, load, run or extract these files.
            modeloath looks for known tricks without opening or running anything. It
@@ -196,7 +198,7 @@ modeloath check hf://mcpotato/42-eicar-street  (4 files)
              is not an antivirus.
 ```
 
-权重永远不会被下载。小文件（配置、tokenizer、代码、模板）下载到一个临时文件夹，结束后删除。大的 safetensors、PyTorch、旧版 pickle 和 GGUF 文件按小段字节范围读取：只读头部、pickle 和元数据，检查项与本地扫描完全相同。GPT-2 的两个 548 MB 权重文件只需读取约 700 KB。仓库会先固定到一个 commit，报告会告诉你如何加载这个确切的 commit，确保你加载的正是被检查过的文件。无法分段判断的大文件（ONNX、TFLite、Keras）会列为 NOT CHECKED，绝不会算作安全：用 `--include` 只检查你要加载的文件，或调高 `--max-download`（单位 MB，默认 64）。
+权重永远不会被下载。小文件（配置、tokenizer、代码、模板）下载到一个临时文件夹，结束后删除。大的 safetensors、PyTorch、旧版 pickle 和 GGUF 文件按小段字节范围读取：只读头部、pickle 和元数据，检查项与本地扫描完全相同。GPT-2 的两个 548 MB 权重文件只需读取约 700 KB。仓库会先固定到一个 commit，报告会告诉你如何加载这个确切的 commit，确保你加载的正是被检查过的文件。无法分段判断的大文件（ONNX、TFLite、Keras）会列为 NOT CHECKED，绝不会算作安全，并且本次运行失败（退出码 1）：用 `--include` 只检查你要加载的文件，或调高 `--max-download`（单位 MB，默认 64）。
 
 ```bash
 modeloath check hf://org/model@v1.0
@@ -204,7 +206,7 @@ modeloath check hf://openai-community/gpt2 --include "*.safetensors" --include "
 modeloath check --hf-cache
 ```
 
-`--hf-cache` 会检查本地 Hugging Face 缓存（`HF_HUB_CACHE`、`HF_HOME` 或 `~/.cache/huggingface`）里已有的每个模型、数据集和 kernel，按仓库和 commit 标明：用来查明你已经加载过的东西是否危险。私有和受限仓库使用 `HF_TOKEN` 或 `hf auth login` 保存的登录；token 只发给 Hub，绝不会发给它重定向到的存储主机。
+`--hf-cache` 会检查本地 Hugging Face 缓存（`HF_HUB_CACHE`、`HF_HOME` 或 `~/.cache/huggingface`）里已有的每个模型、数据集和 kernel，按仓库和 commit 标明：用来查明你已经加载过的东西是否危险。私有和受限仓库使用 `HF_TOKEN` 或 `hf auth login` 保存的登录；token 只发给 Hub，绝不会发给它重定向到的存储主机。没有能读取它们的 token 时，其文件为 NOT CHECKED，`check` 和 `scan` 会失败（退出码 1）。
 
 ## 为每一次加载把关
 
@@ -508,6 +510,28 @@ modeloath verify ./release \
 
 > **隐私提示：** 签名者的身份（对个人而言就是电子邮件地址）会被写入**公开**日志。如果你在意这一点，请通过 CI 工作流或团队账号来签名。
 
+## 后量子签名（混合）
+
+Ed25519 和 Sigstore 的 ECDSA 都可能被足够大的量子计算机破解，攻击者随后就能伪造批准。混合密钥把 Ed25519 与 ML-DSA-65（NIST FIPS 204）配对：只有两半都验证通过，签名才有效，因此只要其中任一算法仍然安全，签名就仍然可靠。需要 `cryptography` 48 或更高版本，`pq` 扩展会安装它。
+
+```bash
+pip install "modeloath[pq]"
+
+# 混合密钥：Ed25519 + ML-DSA-65，放在同一个文件里
+modeloath keygen --hybrid --out-dir keys --name release
+modeloath seal ./release --key keys/release.key
+modeloath verify ./release --pubkey keys/release.pub --require-pq
+
+# 保留 Sigstore 的身份和公开日志，再把混合密钥作为联合签名加上
+modeloath seal ./release --sigstore --cosign-key keys/release.key
+modeloath verify ./release \
+  --cert-identity https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main \
+  --cert-oidc-issuer https://token.actions.githubusercontent.com \
+  --cosign-pubkey keys/release.pub --require-pq
+```
+
+如果没有任何受信任的签名是后量子的，`--require-pq` 就会失败。混合公钥绝不接受只有 Ed25519 的签名，混合签名的任何一半也不能单独复用。Sigstore 本身还不是后量子的：联合签名与签名一起保存在清单文件中，在不放弃身份和公开日志的前提下补上这层保护。旧版 modeloath 会忽略它，照常检查 Sigstore 签名。`watch`、`ledger verify` 和 pytest 插件同样接受混合 `--pubkey`。
+
 ## 监控长时间运行
 
 `verify` 只检查某一个时刻。而一次训练可能持续数小时，如果数据集在中途被换掉又换回来，运行前后的检查都会通过。`watch` 会先做验证，然后在命令运行期间持续监控：
@@ -533,10 +557,10 @@ RESULT: FAIL (1 file(s) deviated during the run: data/train-00003.parquet)
 
 | 退出码 | 含义 |
 |---|---|
-| `0` | 签名有效，且所有文件都匹配（`check`：未发现已知问题，或在未使用 `--strict` 时只有 CAREFUL 项） |
-| `1` | 文件被修改、新增或删除（`scan`、`check`：发现危险内容） |
+| `0` | 签名有效，且所有文件都匹配（`check`：所有文件都已检查且未发现已知问题，或在未使用 `--strict` 时只有 CAREFUL 项） |
+| `1` | 文件被修改、新增或删除（`scan`、`check`：发现危险内容，或有文件为 NOT CHECKED，例如太大而无法从 Hub 读取） |
 | `2` | 签名无效，或由不受信任的密钥签名；或者在使用 `--max-age` 或 `--no-rollback` 时，清单过旧或早于已接受的清单 |
-| `3` | 用法错误（缺少密钥、清单格式错误、拒绝封存） |
+| `3` | 用法错误（缺少密钥、清单格式错误、拒绝封存、`check` 未找到任何文件） |
 
 `--json` 会输出机器可读的报告；`--summary-file PATH` 还会追加一份 Markdown 摘要（例如追加到 `$GITHUB_STEP_SUMMARY`）。
 

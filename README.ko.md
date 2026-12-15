@@ -97,6 +97,7 @@
 ```bash
 pip install modeloath                # core: Ed25519 keys, scanning, pytest plugin
 pip install "modeloath[sigstore]"    # + keyless signing with Sigstore
+pip install "modeloath[pq]"          # + post-quantum hybrid keys (Ed25519 + ML-DSA-65)
 ```
 
 Linux, macOS, Windows에서 Python 3.10 이상이 필요합니다. 필수 의존성은 `cryptography` 하나뿐입니다.
@@ -121,7 +122,8 @@ modeloath check downloads  (4 files)
 
   SEAL     No seal here, so there is no way to tell whether these are the files
              someone approved.
-           Whoever publishes them can add one with: modeloath seal downloads
+           Whoever publishes them can add one, with a key from modeloath keygen:
+           modeloath seal downloads --key keys/modeloath.key
 
   VERDICT  DO NOT USE: do not open, load, run or extract these files.
            modeloath looks for known tricks without opening or running anything. It
@@ -196,7 +198,7 @@ modeloath check hf://mcpotato/42-eicar-street  (4 files)
              is not an antivirus.
 ```
 
-가중치는 절대 내려받지 않습니다. 작은 파일(설정, 토크나이저, 코드, 템플릿)은 임시 폴더에 받았다가 끝나면 지웁니다. 큰 safetensors, PyTorch, 구형 pickle, GGUF 파일은 작은 바이트 범위로 읽습니다. 헤더, pickle, 메타데이터만 읽으며, 검사 내용은 로컬 스캔과 똑같습니다. GPT-2의 548 MB 가중치 파일 두 개를 검사하는 데 약 700 KB만 읽습니다. 먼저 저장소를 하나의 커밋에 고정하고, 보고서는 바로 그 커밋을 로드하는 방법을 알려 주므로 로드하는 파일이 곧 검사한 파일입니다. 부분만 보고는 판단할 수 없는 큰 파일(ONNX, TFLite, Keras)은 NOT CHECKED로 표시하며 절대 안전하다고 하지 않습니다. `--include`로 로드할 파일만 검사하거나 `--max-download`(MB 단위, 기본 64)를 올리세요.
+가중치는 절대 내려받지 않습니다. 작은 파일(설정, 토크나이저, 코드, 템플릿)은 임시 폴더에 받았다가 끝나면 지웁니다. 큰 safetensors, PyTorch, 구형 pickle, GGUF 파일은 작은 바이트 범위로 읽습니다. 헤더, pickle, 메타데이터만 읽으며, 검사 내용은 로컬 스캔과 똑같습니다. GPT-2의 548 MB 가중치 파일 두 개를 검사하는 데 약 700 KB만 읽습니다. 먼저 저장소를 하나의 커밋에 고정하고, 보고서는 바로 그 커밋을 로드하는 방법을 알려 주므로 로드하는 파일이 곧 검사한 파일입니다. 부분만 보고는 판단할 수 없는 큰 파일(ONNX, TFLite, Keras)은 NOT CHECKED로 표시하며 절대 안전하다고 하지 않습니다. 이때 실행은 실패합니다(종료 코드 1). `--include`로 로드할 파일만 검사하거나 `--max-download`(MB 단위, 기본 64)를 올리세요.
 
 ```bash
 modeloath check hf://org/model@v1.0
@@ -204,7 +206,7 @@ modeloath check hf://openai-community/gpt2 --include "*.safetensors" --include "
 modeloath check --hf-cache
 ```
 
-`--hf-cache`는 로컬 Hugging Face 캐시(`HF_HUB_CACHE`, `HF_HOME` 또는 `~/.cache/huggingface`)에 이미 있는 모든 모델, 데이터셋, 커널을 저장소와 커밋 이름으로 검사합니다. 이미 로드한 것이 위험했는지 확인하는 방법입니다. 비공개 및 접근 제한 저장소는 `HF_TOKEN`이나 `hf auth login`으로 저장한 로그인을 사용합니다. 토큰은 Hub로만 가고, Hub가 리디렉션하는 스토리지 호스트로는 절대 가지 않습니다.
+`--hf-cache`는 로컬 Hugging Face 캐시(`HF_HUB_CACHE`, `HF_HOME` 또는 `~/.cache/huggingface`)에 이미 있는 모든 모델, 데이터셋, 커널을 저장소와 커밋 이름으로 검사합니다. 이미 로드한 것이 위험했는지 확인하는 방법입니다. 비공개 및 접근 제한 저장소는 `HF_TOKEN`이나 `hf auth login`으로 저장한 로그인을 사용합니다. 토큰은 Hub로만 가고, Hub가 리디렉션하는 스토리지 호스트로는 절대 가지 않습니다. 읽을 수 있는 토큰이 없으면 그 파일은 NOT CHECKED가 되고 `check`와 `scan`은 실패합니다(종료 코드 1).
 
 ## 모든 로드를 지키기
 
@@ -508,6 +510,28 @@ modeloath verify ./release \
 
 > **개인정보 안내:** 서명자의 신원(개인의 경우 이메일 주소)은 **공개** 로그에 기록됩니다. 이것이 문제가 된다면 CI 워크플로나 팀 계정으로 서명하세요.
 
+## 양자 내성 서명 (하이브리드)
+
+Ed25519와 Sigstore의 ECDSA는 충분히 큰 양자 컴퓨터로 깨질 수 있고, 그러면 승인을 위조할 수 있습니다. 하이브리드 키는 Ed25519와 ML-DSA-65(NIST FIPS 204)를 결합합니다. 두 절반이 모두 검증될 때만 서명이 유효하므로, 두 알고리즘 중 하나라도 안전하면 버팁니다. `cryptography` 48 이상이 필요하며, `pq` extra가 이를 설치합니다.
+
+```bash
+pip install "modeloath[pq]"
+
+# 하이브리드 키: Ed25519 + ML-DSA-65를 한 파일에
+modeloath keygen --hybrid --out-dir keys --name release
+modeloath seal ./release --key keys/release.key
+modeloath verify ./release --pubkey keys/release.pub --require-pq
+
+# Sigstore의 신원과 공개 로그는 유지하고, 하이브리드 키를 공동 서명으로 추가
+modeloath seal ./release --sigstore --cosign-key keys/release.key
+modeloath verify ./release \
+  --cert-identity https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main \
+  --cert-oidc-issuer https://token.actions.githubusercontent.com \
+  --cosign-pubkey keys/release.pub --require-pq
+```
+
+신뢰하는 서명 중 양자 내성 서명이 없으면 `--require-pq`는 실패합니다. 하이브리드 공개 키는 Ed25519만 있는 서명을 절대 받아들이지 않으며, 하이브리드 서명의 어느 절반도 따로 재사용할 수 없습니다. Sigstore 자체는 아직 양자 내성이 아닙니다. 공동 서명은 매니페스트 파일에서 서명 옆에 저장되어, 신원과 공개 로그를 포기하지 않고 그 보호를 더합니다. 이전 버전의 modeloath는 이를 무시하고 Sigstore 서명을 그대로 검사합니다. `watch`, `ledger verify`, pytest 플러그인도 하이브리드 `--pubkey`를 받습니다.
+
 ## 장시간 실행 감시
 
 `verify`는 한 시점만 확인합니다. 학습은 몇 시간씩 이어지고, 중간에 데이터셋을 바꿨다가 되돌려 놓으면 실행 전후 검사는 둘 다 통과해 버립니다. `watch`는 먼저 검증한 다음, 명령이 실행되는 동안 계속 감시합니다.
@@ -533,10 +557,10 @@ RESULT: FAIL (1 file(s) deviated during the run: data/train-00003.parquet)
 
 | 코드 | 의미 |
 |---|---|
-| `0` | 서명이 유효하고 모든 파일이 일치 (`check`: 알려진 문제 없음, 또는 `--strict` 없이 CAREFUL 항목만 있음) |
-| `1` | 파일이 수정, 추가 또는 삭제됨 (`scan`, `check`: 위험한 내용 발견) |
+| `0` | 서명이 유효하고 모든 파일이 일치 (`check`: 모든 파일을 검사했고 알려진 문제 없음, 또는 `--strict` 없이 CAREFUL 항목만 있음) |
+| `1` | 파일이 수정, 추가 또는 삭제됨 (`scan`, `check`: 위험한 내용 발견, 또는 NOT CHECKED 파일이 있음. 예: Hub에서 읽기에 너무 큰 파일) |
 | `2` | 서명이 유효하지 않거나 신뢰할 수 없는 키로 서명됨. 또는 `--max-age`나 `--no-rollback` 사용 시 매니페스트가 너무 오래되었거나 이미 받아들인 것보다 오래됨 |
-| `3` | 사용 오류 (키 누락, 잘못된 매니페스트, 봉인 거부) |
+| `3` | 사용 오류 (키 누락, 잘못된 매니페스트, 봉인 거부, `check`가 파일을 찾지 못함) |
 
 `--json`은 기계가 읽을 수 있는 보고서를 출력하며, `--summary-file PATH`는 마크다운 요약도 함께 덧붙입니다(예: `$GITHUB_STEP_SUMMARY`).
 
