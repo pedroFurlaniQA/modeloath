@@ -15,6 +15,12 @@ same version, and the report says which commit to load.
 Only the standard library is used. A token (HF_TOKEN, or the file written by
 ``hf auth login``) is sent to the Hub itself and never to the storage hosts
 it redirects to: those get signed links that need no token.
+
+HTTPS goes through the proxy in HTTPS_PROXY (or the system's proxy settings)
+unless NO_PROXY names the host, as curl and pip do. The proxy only sees a
+CONNECT tunnel: the token travels inside TLS. A plain-HTTP HF_ENDPOINT (a
+local mirror) is always reached directly, so the token is never sent to a
+proxy in clear text.
 """
 
 from __future__ import annotations
@@ -26,12 +32,14 @@ import json
 import os
 import tempfile
 import threading
+import urllib.request
+from base64 import b64encode
 from collections import OrderedDict
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import SplitResult, quote, unquote, urljoin, urlsplit
 
 from . import __version__, scancache
 from .errors import ModelOathError
@@ -111,6 +119,28 @@ class HubError(ModelOathError):
     locked = False  # the Hub refused access (401/403): private or gated
 
 
+def _proxy(scheme: str, host: str) -> SplitResult | None:
+    """The proxy to reach host through, from HTTPS_PROXY / NO_PROXY or the system's settings; None to go direct."""
+    if scheme != "https":
+        return None  # plain HTTP through a proxy would show it the token
+    url = urllib.request.getproxies().get("https")
+    if not url or urllib.request.proxy_bypass(urlsplit(f"//{host}").hostname or host):
+        return None
+    proxy: SplitResult | None = urlsplit(url if "://" in url else f"http://{url}")
+    try:
+        proxy.port  # noqa: B018 - raises on a port that is not a number
+    except ValueError:
+        proxy = None
+    if proxy is None or proxy.scheme != "http" or not proxy.hostname:
+        raise HubError("the proxy in HTTPS_PROXY is not supported: give it as http://host:port")
+    return proxy
+
+
+def _shown(proxy: SplitResult) -> str:
+    """The proxy's address without its password."""
+    return f"http://{proxy.hostname}:{proxy.port or 80}"
+
+
 class _Http:
     """Keep-alive HTTPS with manual redirects, so the token never leaves the Hub."""
 
@@ -125,8 +155,20 @@ class _Http:
     def _conn(self, scheme: str, host: str) -> http.client.HTTPConnection:
         key = (scheme, host)
         if key not in self._conns:
-            cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
-            self._conns[key] = cls(host, timeout=TIMEOUT)
+            proxy = _proxy(scheme, host)
+            if proxy is None:
+                cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
+                self._conns[key] = cls(host, timeout=TIMEOUT)
+            else:
+                # TLS to the Hub inside a CONNECT tunnel: the proxy sees the host name, not the request.
+                conn = http.client.HTTPSConnection(proxy.hostname, proxy.port or 80, timeout=TIMEOUT)
+                headers = {}
+                if proxy.username:
+                    login = f"{unquote(proxy.username)}:{unquote(proxy.password or '')}"
+                    headers["Proxy-Authorization"] = "Basic " + b64encode(login.encode()).decode("ascii")
+                target = urlsplit(f"https://{host}")
+                conn.set_tunnel(target.hostname, target.port or 443, headers=headers)
+                self._conns[key] = conn
         return self._conns[key]
 
     def close(self) -> None:
@@ -165,7 +207,11 @@ class _Http:
                 conn.close()
                 self._conns.pop((scheme, host), None)
                 if attempt == 2:
-                    raise HubError(f"could not reach {host}: {exc}") from exc
+                    proxy = _proxy(scheme, host)
+                    if proxy is not None:
+                        raise HubError(f"could not reach {host} through the proxy {_shown(proxy)}: {exc}") from exc
+                    advice = " (if this network needs a proxy, set HTTPS_PROXY)" if scheme == "https" else ""
+                    raise HubError(f"could not reach {host}: {exc}{advice}") from exc
         raise AssertionError("unreachable")
 
     def get_json(self, url: str, what: str | None = None) -> object:

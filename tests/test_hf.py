@@ -12,9 +12,11 @@ reading it from disk.
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import os
+import socketserver
 import struct
 import threading
 import zipfile
@@ -578,6 +580,93 @@ def test_an_exception_cannot_accept_files_the_hub_refused(hub, tmp_path, capsys)
     assert main(["scan", "hf://org/model", "--json", "--exceptions", str(rules)]) == 1
     report = json.loads(capsys.readouterr().out)
     assert [set(f) for f in report["config.json"]] == [{"severity", "message"}]
+
+
+# ------------------------------------------------------------------ proxies
+
+
+class ConnectProxy:
+    """Records CONNECT requests and refuses them, so no test needs the network."""
+
+    def __init__(self) -> None:
+        self.seen: list[tuple[str, str | None]] = []  # request line, Proxy-Authorization
+        proxy = self
+
+        class Handler(socketserver.StreamRequestHandler):
+            def handle(self):
+                line = self.rfile.readline().decode().strip()
+                auth = None
+                while (header := self.rfile.readline().decode().strip()) != "":
+                    name, _, value = header.partition(":")
+                    if name.lower() == "proxy-authorization":
+                        auth = value.strip()
+                proxy.seen.append((line, auth))
+                self.wfile.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+
+        self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def proxy(monkeypatch, tmp_path):
+    for name in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "all_proxy", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf-home"))
+    fake = ConnectProxy()
+    yield fake
+    fake.close()
+
+
+def test_https_goes_through_the_proxy_in_a_tunnel(proxy, monkeypatch):
+    monkeypatch.setenv("HF_ENDPOINT", "https://hub.invalid")
+    monkeypatch.setenv("HTTPS_PROXY", f"http://someone:p%40ss@127.0.0.1:{proxy.port}")
+    with pytest.raises(hf.HubError) as info:
+        hf.scan_repo("hf://org/model")
+    assert f"through the proxy http://127.0.0.1:{proxy.port}" in str(info.value)
+    assert "p%40ss" not in str(info.value) and "p@ss" not in str(info.value)
+    line, auth = proxy.seen[0]
+    assert line == "CONNECT hub.invalid:443 HTTP/1.0" or line == "CONNECT hub.invalid:443 HTTP/1.1"
+    assert auth == "Basic " + base64.b64encode(b"someone:p@ss").decode()
+
+
+def test_no_proxy_goes_direct(proxy, monkeypatch):
+    monkeypatch.setenv("HF_ENDPOINT", "https://hub.invalid")
+    monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{proxy.port}")
+    monkeypatch.setenv("NO_PROXY", "hub.invalid")
+    with pytest.raises(hf.HubError, match="could not reach hub.invalid"):
+        hf.scan_repo("hf://org/model")
+    assert proxy.seen == []
+
+
+def test_without_a_proxy_the_error_says_how_to_set_one(proxy, monkeypatch):
+    monkeypatch.setattr(hf.urllib.request, "getproxies", dict)
+    monkeypatch.setenv("HF_ENDPOINT", "https://hub.invalid")
+    with pytest.raises(hf.HubError, match="if this network needs a proxy, set HTTPS_PROXY"):
+        hf.scan_repo("hf://org/model")
+
+
+def test_a_plain_http_mirror_never_sends_the_token_through_a_proxy(proxy, hub, monkeypatch):
+    fake = hub({"config.json": b"{}"})
+    for name in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"):
+        monkeypatch.setenv(name, f"http://127.0.0.1:{proxy.port}")
+    monkeypatch.setenv("HF_TOKEN", "hf_test")
+    assert hf.scan_repo("hf://org/model").paths == ["config.json"]
+    assert proxy.seen == [] and fake.requests
+
+
+@pytest.mark.parametrize("url", ["socks5://127.0.0.1:1080", "https://127.0.0.1:3128", "http://127.0.0.1:port"])
+def test_a_proxy_that_cannot_be_used_is_an_error_not_a_direct_connection(proxy, monkeypatch, url):
+    monkeypatch.setenv("HF_ENDPOINT", "https://hub.invalid")
+    monkeypatch.setenv("HTTPS_PROXY", url)
+    with pytest.raises(hf.HubError, match="the proxy in HTTPS_PROXY is not supported"):
+        hf.scan_repo("hf://org/model")
 
 
 # ------------------------------------------------------------------ speed: GGUF vocabularies, many files
