@@ -69,10 +69,12 @@ class FakeHub:
         gated: bool = False,
         lfs: dict[str, str] | None = None,  # name: the SHA-256 the listing gives
         sizes: dict[str, int] | None = None,  # name: a size the listing gives instead of the real one
+        fail: dict[str, str] | None = None,  # name: how storage fails to send it ("503", "404", "hang", "cut")
     ) -> None:
         self.files, self.honour_ranges, self.storage_host, self.gated = files, honour_ranges, storage_host, gated
-        self.lfs, self.sizes = lfs or {}, sizes or {}
+        self.lfs, self.sizes, self.fail = lfs or {}, sizes or {}, fail or {}
         self.requests: list[tuple[str, str, str | None, str | None]] = []  # host, path, auth, range
+        self.released = threading.Event()  # lets a "hang" answer go
         self.full_downloads: list[str] = []
         hub = self
 
@@ -119,6 +121,24 @@ class FakeHub:
 
             def _serve(self, name):
                 data = hub.files[name]
+                how = hub.fail.get(name)
+                if how in ("503", "404"):
+                    return self._send(int(how), b"{}", {"X-Error-Code": "EntryNotFound"} if how == "404" else None)
+                if how == "hang":  # headers, then a body that never comes: the client times out
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.flush()
+                    hub.released.wait(10)
+                    return None
+                if how == "cut":  # half the body, then the connection drops
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data[: len(data) // 2])
+                    self.wfile.flush()
+                    self.close_connection = True
+                    return None
                 wanted = self.headers.get("Range")
                 if wanted and hub.honour_ranges:
                     start, end = (int(x) for x in wanted.split("=")[1].split("-"))
@@ -146,6 +166,7 @@ class FakeHub:
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def close(self) -> None:
+        self.released.set()
         self.server.shutdown()
         self.server.server_close()
 
@@ -267,8 +288,9 @@ def test_include_picks_only_the_files_asked_for(hub):
 def test_a_server_that_ignores_ranges_is_not_downloaded_whole(hub):
     hub({"model.safetensors": safetensors({"w": (0, 500_000)}, 500_000)}, honour_ranges=False)
     result = hf.scan_repo("hf://org/model", max_download=0)
-    (finding,) = result.findings["model.safetensors"]
-    assert finding.severity == WARNING and "ignored the byte range" in finding.message
+    # Nothing was read from it, so it is not checked (and fails the run), never a CAREFUL finding.
+    assert result.findings == {} and [name for name, _ in result.failed] == ["model.safetensors"]
+    assert "ignored the byte range" in result.failed[0][1]
 
 
 def test_token_goes_to_the_hub_and_never_to_storage(hub, monkeypatch):
@@ -534,6 +556,92 @@ def test_check_reports_a_missing_repo_by_its_name(hub, capsys):
     assert main(["check", "hf://org/does-not-exist"]) != 0
     err = capsys.readouterr().err
     assert "hf://org/does-not-exist: not found, or private" in err and "/api/" not in err
+
+
+# A file the Hub lists but fails to send was never read: it is NOT CHECKED and fails the run, like a file too big
+# to read, never a CAREFUL finding that passes without --strict or that an exceptions file could accept.
+FAILURES = {
+    "503": "the Hub answered HTTP 503",
+    "404": "not found on the Hub",
+    "hang": "the connection broke while it was sent",
+    "cut": "the Hub sent fewer bytes than the listing said",  # a body cut short reads as a short body
+    "more": "the Hub sent more bytes than the listing said",
+    "fewer": "the Hub sent fewer bytes than the listing said",
+}
+
+
+def _failing_hub(hub, monkeypatch, how: str, name: str = "model.pkl", data: bytes = PAYLOAD):
+    monkeypatch.setattr(hf, "TIMEOUT", 0.5)
+    sizes = {"more": {name: len(data) - 4}, "fewer": {name: len(data) + 4}}.get(how)
+    return hub({"config.json": b"{}", name: data}, fail={name: how}, sizes=sizes)
+
+
+@pytest.mark.parametrize("how", sorted(FAILURES))
+def test_a_file_the_hub_fails_to_send_is_not_checked(hub, monkeypatch, how):
+    _failing_hub(hub, monkeypatch, how)
+    result = hf.scan_repo("hf://org/model")
+    assert result.findings == {} and result.paths == ["config.json", "model.pkl"]
+    assert [name for name, _ in result.failed] == ["model.pkl"]
+    assert FAILURES[how] in result.failed[0][1]
+
+
+@pytest.mark.parametrize("how", ["503", "cut"])
+def test_a_large_file_the_hub_fails_to_send_in_parts_is_not_checked(hub, monkeypatch, how):
+    _failing_hub(hub, monkeypatch, how, "pytorch_model.bin", zip_checkpoint(PAYLOAD))
+    result = hf.scan_repo("hf://org/model", max_download=16)
+    assert result.findings == {} and [name for name, _ in result.failed] == ["pytorch_model.bin"]
+
+
+@pytest.mark.parametrize("how", sorted(FAILURES))
+def test_check_and_scan_fail_on_a_file_the_hub_failed_to_send(hub, monkeypatch, tmp_path, capsys, how):
+    _failing_hub(hub, monkeypatch, how)
+    assert main(["check", "hf://org/model"]) == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert "FAIL: 1 file NOT checked" in out and "The Hub failed to send 1 file" in out
+    assert f"NOT CHECKED: model.pkl ({FAILURES[how]}" in out and "NO KNOWN PROBLEMS" not in out
+    assert main(["check", "hf://org/model", "--json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["verdict"] == "partly-checked" and report["careful"] == {} and report["not_checked"] == ["model.pkl"]
+    sarif = tmp_path / "scan.sarif"
+    assert main(["scan", "hf://org/model", "--json", f"--sarif={sarif}"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert list(report) == ["model.pkl"] and len(report["model.pkl"]) == 1
+    assert report["model.pkl"][0]["severity"] == WARNING
+    assert report["model.pkl"][0]["message"].startswith(f"not checked: the Hub failed to send it ({FAILURES[how]}")
+    results = json.loads(sarif.read_text())["runs"][0]["results"]
+    assert [r["ruleId"] for r in results] == ["not-checked"]
+
+
+def test_an_exception_cannot_accept_a_file_the_hub_failed_to_send(hub, monkeypatch, tmp_path, capsys):
+    from datetime import date, timedelta
+
+    _failing_hub(hub, monkeypatch, "503")
+    until = (date.today() + timedelta(days=30)).isoformat()
+    rules = tmp_path / "accepted.txt"
+    rules.write_text(
+        f"hf://org/model/* | could not be checked | {until} | flaky mirror\n"
+        f"hf://org/model/* | not checked | {until} | flaky mirror\n"
+        f"hf://org/model/* | failed to send | {until} | flaky mirror\n"
+    )
+    for strict in ([], ["--strict"]):
+        assert main(["check", "hf://org/model", "--json", "--exceptions", str(rules), *strict]) == 1
+        report = json.loads(capsys.readouterr().out)
+        assert report["accepted"] == {} and report["not_checked"] == ["model.pkl"]
+        assert report["verdict"] == "partly-checked"
+    assert main(["scan", "hf://org/model", "--json", "--exceptions", str(rules)]) == 1  # scan has no --strict
+    report = json.loads(capsys.readouterr().out)
+    (finding,) = report["model.pkl"]
+    assert finding == {"severity": WARNING, "message": finding["message"]}  # no "reason": nothing accepted it
+    assert finding["message"].startswith("not checked: the Hub failed to send it")
+
+
+def test_a_failed_file_next_to_a_dangerous_one_still_says_both(hub, monkeypatch, capsys):
+    monkeypatch.setattr(hf, "TIMEOUT", 0.5)
+    hub({"evil.pkl": PAYLOAD, "model.pkl": PAYLOAD}, fail={"model.pkl": "503"})
+    assert main(["check", "hf://org/model", "--json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["verdict"] == "do-not-use" and list(report["danger"]) == ["evil.pkl"]
+    assert report["not_checked"] == ["model.pkl"]
 
 
 def test_a_gated_repo_is_listed_as_locked_and_not_asked_for_every_file(hub):

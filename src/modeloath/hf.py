@@ -43,7 +43,7 @@ from urllib.parse import SplitResult, quote, unquote, urljoin, urlsplit
 
 from . import __version__, scancache
 from .errors import ModelOathError
-from .findings import DANGEROUS, WARNING, Finding
+from .findings import DANGEROUS, Finding
 from .hashing import sha256_file
 
 DEFAULT_ENDPOINT = "https://huggingface.co"
@@ -297,7 +297,7 @@ class RemoteFile:
                 raise HubError(f"{self.name}: the server ignored the byte range; not downloading the whole file")
             _raise_for_status(response, self.name)
             raise HubError(f"{self.name}: unexpected HTTP {response.status}")
-        data = response.read()
+        data = _read_body(response, self.name)
         if len(data) != end - start + 1:
             raise HubError(f"{self.name}: short read from the Hub")
         self.bytes_read += len(data)
@@ -394,6 +394,9 @@ class RepoScan:
     not_checked: list[tuple[str, int | None]] = field(default_factory=list)
     # Files the Hub refused (401/403): a private or gated repository and no token that may read it.
     locked: list[tuple[str, int | None]] = field(default_factory=list)
+    # Files the Hub failed to send (an HTTP error, a timeout, a broken connection, more or fewer bytes
+    # than listed): (name, why). Nothing was judged from them, so they are not checked, never "careful".
+    failed: list[tuple[str, str]] = field(default_factory=list)
     skipped: int = 0
     sha256: dict[str, str] = field(default_factory=dict)  # from the Hub's LFS listing, or hashed on download
 
@@ -431,12 +434,24 @@ def _download(http: _Http, url: str, dest: Path, expected: int) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     written = 0
     with open(dest, "wb") as out:
-        while chunk := response.read(1024 * 1024):
+        while chunk := _read_body(response, dest.name, 1024 * 1024):
             written += len(chunk)
             if written > expected:
                 response.close()
                 raise HubError(f"{dest.name}: the Hub sent more bytes than the listing said")
             out.write(chunk)
+    if written != expected:
+        raise HubError(f"{dest.name}: the Hub sent fewer bytes than the listing said")
+
+
+def _read_body(response: http.client.HTTPResponse, name: str, amount: int | None = None) -> bytes:
+    """response.read(amount), with a timeout or a connection that breaks mid-body as a HubError: the file
+    was not received, which is never a property of the file."""
+    try:
+        return response.read(amount)
+    except (OSError, http.client.HTTPException) as exc:
+        response.close()
+        raise HubError(f"{name}: the connection broke while it was sent ({type(exc).__name__}: {exc})") from exc
 
 
 def _included(name: str, patterns: Sequence[str]) -> bool:
@@ -610,6 +625,7 @@ def _check_all(
         result.downloaded_bytes += part.downloaded_bytes
         result.remote_bytes_read += part.remote_bytes_read
         result.not_checked += part.not_checked
+        result.failed += part.failed
         result.sha256.update(part.sha256)
         if found:
             result.findings[name] = found
@@ -677,7 +693,10 @@ def _check_one(
     except HubError as exc:
         if exc.locked:
             raise
-        return [Finding(WARNING, f"could not be checked: {exc}")]
+        # Not a finding: nothing was read, so nothing can be judged or accepted. The caller fails the run.
+        why = str(exc)
+        result.failed.append((name, why[len(name) + 2 :] if why.startswith(f"{name}: ") else why))
+        return None
 
 
 def human(size: int | None) -> str:

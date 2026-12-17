@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Security
+
+- `check` and `scan` on `hf://org/name` passed with exit code 0 when the Hub listed a file but failed to send it: an HTTP error such as 503, a 404 for a listed file, a timeout, a connection that broke mid-file, more or fewer bytes than the listing said, or a server that ignored the byte range of a file read in parts. Nothing was read from such a file, yet it was one CAREFUL finding ("could not be checked"), so `check` without `--strict` and `scan` passed, `--json` left it out of `not_checked`, and an exceptions file could accept it, even with `--strict`. A Hub or a mirror (`HF_ENDPOINT`) that failed only on a harmful file let it through a CI gate. These files are now NOT CHECKED, like files too big to read: each is named with the reason (`NOT CHECKED: model.pkl (the Hub answered HTTP 503)`), it is in `not_checked` and in SARIF under `not-checked`, the run fails with exit code 1, and no exception can accept it. A file shorter than the listing said is now refused too; before, what arrived was checked as if it were the whole file. What breaks: a run that met a network error on one file used to pass and now fails. How to adapt: run it again; if it keeps failing, check the network, `HTTPS_PROXY` or `HF_ENDPOINT`.
+
 ## [0.16.0] - 2026-12-15
 
 ### Added
