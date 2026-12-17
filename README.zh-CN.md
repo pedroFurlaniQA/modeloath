@@ -560,7 +560,7 @@ RESULT: FAIL (1 file(s) deviated during the run: data/train-00003.parquet)
 | `0` | 签名有效，且所有文件都匹配（`check`：所有文件都已检查且未发现已知问题，或在未使用 `--strict` 时只有 CAREFUL 项） |
 | `1` | 文件被修改、新增或删除（`scan`、`check`：发现危险内容，或有文件为 NOT CHECKED，例如太大而无法从 Hub 读取） |
 | `2` | 签名无效，或由不受信任的密钥签名；或者在使用 `--max-age` 或 `--no-rollback` 时，清单过旧或早于已接受的清单 |
-| `3` | 用法错误（缺少密钥、清单格式错误、拒绝封存、`check` 未找到任何文件） |
+| `3` | 用法错误（缺少密钥、清单格式错误、拒绝封存、`check` 或 `scan` 未找到任何文件） |
 
 `--json` 会输出机器可读的报告；`--summary-file PATH` 还会追加一份 Markdown 摘要（例如追加到 `$GITHUB_STEP_SUMMARY`）。
 

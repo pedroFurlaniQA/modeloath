@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- `scan` on an empty folder, or on `hf://org/name` with an `--include` that matches nothing, printed no findings (`{}` with `--json`) and exited 0, so a wrong path in a CI gate looked like an all-clear. `check` stopped doing this in 0.16.0; `scan` now does the same: it says "NO FILES FOUND" (on stderr with `--json`, whose output stays `{}`) and exits 3, the code a path that does not exist already gets.
+
 ## [0.16.0] - 2026-12-15
 
 ### Added

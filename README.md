@@ -558,7 +558,7 @@ It polls size and modification time and re-hashes only what was touched: no extr
 | `0` | Signature valid and every file matches (`check`: every file checked and no known problems, or only CAREFUL items without `--strict`) |
 | `1` | Files modified, added or removed (`scan`, `check`: dangerous content found, or a file NOT CHECKED, e.g. too big to read from the Hub) |
 | `2` | Signature invalid, or signed by an untrusted key; or, with `--max-age` or `--no-rollback`, a manifest too old or older than one already accepted |
-| `3` | Usage error (missing key, malformed manifest, sealing refused; `check` found no files) |
+| `3` | Usage error (missing key, malformed manifest, sealing refused; `check` or `scan` found no files) |
 
 `--json` gives a machine-readable report; `--summary-file PATH` also appends a markdown summary (e.g. to `$GITHUB_STEP_SUMMARY`).
 

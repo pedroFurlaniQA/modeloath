@@ -560,7 +560,7 @@ Il interroge la taille et la date de modification, et ne re-hache que ce qui a �
 | `0` | Signature valide et tous les fichiers correspondent (`check` : tous les fichiers vérifiés et aucun problème connu, ou seulement des éléments CAREFUL sans `--strict`) |
 | `1` | Fichiers modifiés, ajoutés ou supprimés (`scan`, `check` : contenu dangereux trouvé, ou un fichier NOT CHECKED, par exemple trop gros pour être lu depuis le Hub) |
 | `2` | Signature invalide, ou signée par une clé non approuvée ; ou, avec `--max-age` ou `--no-rollback`, un manifeste trop ancien ou plus ancien qu'un manifeste déjà accepté |
-| `3` | Erreur d'utilisation (clé manquante, manifeste mal formé, scellement refusé ; `check` n'a trouvé aucun fichier) |
+| `3` | Erreur d'utilisation (clé manquante, manifeste mal formé, scellement refusé ; `check` ou `scan` n'a trouvé aucun fichier) |
 
 `--json` produit un rapport lisible par machine ; `--summary-file PATH` ajoute en plus un résumé markdown (par exemple à `$GITHUB_STEP_SUMMARY`).
 

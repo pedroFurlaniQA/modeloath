@@ -467,6 +467,9 @@ LOCKED_MESSAGE = (
 )
 
 
+NO_FILES_MESSAGE = "NO FILES FOUND, so nothing was checked. Is the path right?"
+
+
 def _files(n: int) -> str:
     return f"{n} file{'' if n == 1 else 's'}"
 
@@ -887,6 +890,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
     outcome = _with_unchecked(_with_exceptions(args, label, scanned), args.unchecked, args.locked)
     _write_sarif(args, label, outcome)
     findings = {k: [f.to_dict() for f in v] for k, v in outcome.findings.items() if v}
+    # An empty folder, a wrong path or an --include that matches nothing is not an all-clear (as in check).
+    no_files = not paths and not args.unchecked and not outcome.findings
 
     if args.json:
         if outcome.accepted or outcome.notes:
@@ -896,6 +901,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
         print(json.dumps(findings, indent=2))
         for note in outcome.notes:
             print(f"modeloath: {note}", file=sys.stderr)
+        if no_files:
+            print(f"modeloath: {NO_FILES_MESSAGE}", file=sys.stderr)
     else:
         print(f"scan {printable(label)} ({len(paths)} files)")
         for line in source or []:
@@ -908,6 +915,10 @@ def cmd_scan(args: argparse.Namespace) -> int:
                 print(f"    [accepted until {a.rule.until}] {path}: {a.finding.message} ({a.rule.reason})")
         for note in outcome.notes:
             print(f"  exception : {note}")
+        if no_files:
+            print(f"  result    : {NO_FILES_MESSAGE}")
+    if no_files:
+        return EXIT_USAGE
     dangerous = any(f.severity == DANGEROUS for items in outcome.findings.values() for f in items)
     return EXIT_INTEGRITY if dangerous or args.unchecked else EXIT_OK
 
@@ -1143,7 +1154,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         verdict, headline = "no-known-problems", "NO KNOWN PROBLEMS found in these files."
     if not paths and not unchecked and verdict == "no-known-problems":
         # An empty folder, a wrong path or an --include that matches nothing is not an all-clear.
-        verdict, headline = "no-files", "NO FILES FOUND, so nothing was checked. Is the path right?"
+        verdict, headline = "no-files", NO_FILES_MESSAGE
 
     if args.json:
         print(

@@ -536,6 +536,13 @@ def test_check_reports_a_missing_repo_by_its_name(hub, capsys):
     assert "hf://org/does-not-exist: not found, or private" in err and "/api/" not in err
 
 
+def test_an_include_that_matches_nothing_fails_check_and_scan(hub, capsys):
+    hub({"config.json": b"{}", "model.safetensors": b"x" * 10})
+    for command in ("check", "scan"):
+        assert main([command, "hf://org/model", "--include", "*.onnx"]) == 3
+        assert "NO FILES FOUND" in capsys.readouterr().out
+
+
 def test_a_gated_repo_is_listed_as_locked_and_not_asked_for_every_file(hub):
     fake = hub({f"file{i}.json": b"{}" for i in range(6)}, gated=True)
     result = hf.scan_repo("hf://org/model")

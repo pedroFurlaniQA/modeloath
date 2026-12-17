@@ -560,7 +560,7 @@ Es fragt Größe und Änderungszeit per Polling ab und hasht nur neu, was berüh
 | `0` | Signatur gültig und jede Datei stimmt überein (`check`: alle Dateien geprüft und keine bekannten Probleme, oder nur CAREFUL-Einträge ohne `--strict`) |
 | `1` | Dateien geändert, hinzugefügt oder entfernt (`scan`, `check`: gefährlicher Inhalt gefunden, oder eine Datei NOT CHECKED, z. B. zu groß, um sie vom Hub zu lesen) |
 | `2` | Signatur ungültig oder von einem nicht vertrauenswürdigen Schlüssel signiert; oder, mit `--max-age` oder `--no-rollback`, ein Manifest, das zu alt oder älter als ein bereits akzeptiertes ist |
-| `3` | Bedienfehler (fehlender Schlüssel, fehlerhaftes Manifest, Versiegeln verweigert; `check` hat keine Dateien gefunden) |
+| `3` | Bedienfehler (fehlender Schlüssel, fehlerhaftes Manifest, Versiegeln verweigert; `check` oder `scan` hat keine Dateien gefunden) |
 
 `--json` liefert einen maschinenlesbaren Bericht; `--summary-file PATH` hängt zusätzlich eine Markdown-Zusammenfassung an (z. B. an `$GITHUB_STEP_SUMMARY`).
 
