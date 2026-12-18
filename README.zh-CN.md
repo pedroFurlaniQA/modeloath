@@ -208,6 +208,8 @@ modeloath check --hf-cache
 
 `--hf-cache` 会检查本地 Hugging Face 缓存（`HF_HUB_CACHE`、`HF_HOME` 或 `~/.cache/huggingface`）里已有的每个模型、数据集和 kernel，按仓库和 commit 标明：用来查明你已经加载过的东西是否危险。私有和受限仓库使用 `HF_TOKEN` 或 `hf auth login` 保存的登录；token 只发给 Hub，绝不会发给它重定向到的存储主机。没有能读取它们的 token 时，其文件为 NOT CHECKED，`check` 和 `scan` 会失败（退出码 1）。
 
+在 HTTPS 只能经由代理出网的网络中，`hf://` 会像 curl 和 pip 一样使用 `HTTPS_PROXY`（或系统代理设置），除非 `NO_PROXY` 列出了该主机。代理须写成 `http://host:port`；代理只能看到主机名，看不到令牌和文件。
+
 ## 为每一次加载把关
 
 `check` 在你想起来问的时候回答。`guard` 每次都会问：开启后，每个模型文件都会在库加载它之前被检查，会执行代码的文件不会被加载，而是抛出 `ModelOathBlocked`。
@@ -561,6 +563,7 @@ RESULT: FAIL (1 file(s) deviated during the run: data/train-00003.parquet)
 | `1` | 文件被修改、新增或删除（`scan`、`check`：发现危险内容，或有文件为 NOT CHECKED，例如太大而无法从 Hub 读取） |
 | `2` | 签名无效，或由不受信任的密钥签名；或者在使用 `--max-age` 或 `--no-rollback` 时，清单过旧或早于已接受的清单 |
 | `3` | 用法错误（缺少密钥、清单格式错误、拒绝封存、`check` 未找到任何文件） |
+| `141` | 读取输出的程序提前关闭了它（`modeloath verify ... \| head`）；绝不会是 `0` |
 
 `--json` 会输出机器可读的报告；`--summary-file PATH` 还会追加一份 Markdown 摘要（例如追加到 `$GITHUB_STEP_SUMMARY`）。
 

@@ -206,6 +206,8 @@ modeloath check --hf-cache
 
 `--hf-cache` checks every model, dataset and kernel already in the local Hugging Face cache (`HF_HUB_CACHE`, `HF_HOME` or `~/.cache/huggingface`), named by repository and commit: a way to find out whether something you already loaded was dangerous. Private and gated repositories use `HF_TOKEN` or the login saved by `hf auth login`; the token goes only to the Hub, never to the storage hosts it redirects to. Without a token that may read them, their files are NOT CHECKED and `check` and `scan` fail (exit code 1).
 
+On a network where HTTPS only goes out through a proxy, `hf://` uses `HTTPS_PROXY` (or the system's proxy settings) unless `NO_PROXY` names the host, as curl and pip do. The proxy must be given as `http://host:port`; it only sees the host name, never the token or the files.
+
 ## Guard every load
 
 `check` answers when you remember to ask. `guard` asks every time: once it is on, each model file is checked right before a library loads it, and a file that would run code raises `ModelOathBlocked` instead of loading.
@@ -559,6 +561,7 @@ It polls size and modification time and re-hashes only what was touched: no extr
 | `1` | Files modified, added or removed (`scan`, `check`: dangerous content found, or a file NOT CHECKED, e.g. too big to read from the Hub) |
 | `2` | Signature invalid, or signed by an untrusted key; or, with `--max-age` or `--no-rollback`, a manifest too old or older than one already accepted |
 | `3` | Usage error (missing key, malformed manifest, sealing refused; `check` found no files) |
+| `141` | The program reading the output closed it early (`modeloath verify ... \| head`); never `0` |
 
 `--json` gives a machine-readable report; `--summary-file PATH` also appends a markdown summary (e.g. to `$GITHUB_STEP_SUMMARY`).
 

@@ -208,6 +208,8 @@ modeloath check --hf-cache
 
 `--hf-cache` vérifie chaque modèle, jeu de données et kernel déjà présent dans le cache local de Hugging Face (`HF_HUB_CACHE`, `HF_HOME` ou `~/.cache/huggingface`), nommé par dépôt et par commit : un moyen de savoir si quelque chose que vous avez déjà chargé était dangereux. Les dépôts privés et restreints utilisent `HF_TOKEN` ou la connexion enregistrée par `hf auth login` ; le token ne va qu'au Hub, jamais aux serveurs de stockage vers lesquels il redirige. Sans token qui puisse les lire, leurs fichiers restent NOT CHECKED et `check` et `scan` échouent (code de sortie 1).
 
+Sur un réseau où HTTPS ne sort que par un proxy, `hf://` utilise `HTTPS_PROXY` (ou les réglages de proxy du système), sauf si `NO_PROXY` nomme l'hôte, comme curl et pip. Le proxy doit être donné sous la forme `http://hôte:port` ; il ne voit que le nom de l'hôte, jamais le jeton ni les fichiers.
+
 ## Protéger chaque chargement
 
 `check` répond quand vous pensez à demander. `guard` demande à chaque fois : une fois activé, chaque fichier de modèle est vérifié juste avant qu'une bibliothèque le charge, et un fichier qui exécuterait du code lève `ModelOathBlocked` au lieu d'être chargé.
@@ -561,6 +563,7 @@ Il interroge la taille et la date de modification, et ne re-hache que ce qui a �
 | `1` | Fichiers modifiés, ajoutés ou supprimés (`scan`, `check` : contenu dangereux trouvé, ou un fichier NOT CHECKED, par exemple trop gros pour être lu depuis le Hub) |
 | `2` | Signature invalide, ou signée par une clé non approuvée ; ou, avec `--max-age` ou `--no-rollback`, un manifeste trop ancien ou plus ancien qu'un manifeste déjà accepté |
 | `3` | Erreur d'utilisation (clé manquante, manifeste mal formé, scellement refusé ; `check` n'a trouvé aucun fichier) |
+| `141` | Le programme qui lisait la sortie l'a fermée avant la fin (`modeloath verify ... \| head`) ; jamais `0` |
 
 `--json` produit un rapport lisible par machine ; `--summary-file PATH` ajoute en plus un résumé markdown (par exemple à `$GITHUB_STEP_SUMMARY`).
 

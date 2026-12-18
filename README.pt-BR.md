@@ -208,6 +208,8 @@ modeloath check --hf-cache
 
 `--hf-cache` verifica todos os modelos, datasets e kernels que já estão no cache local do Hugging Face (`HF_HUB_CACHE`, `HF_HOME` ou `~/.cache/huggingface`), identificados por repositório e commit: um jeito de descobrir se algo que você já carregou era perigoso. Repositórios privados e restritos usam `HF_TOKEN` ou o login salvo por `hf auth login`; o token vai só para o Hub, nunca para os servidores de armazenamento para onde ele redireciona. Sem um token que possa lê-los, os arquivos ficam como NOT CHECKED e `check` e `scan` falham (código de saída 1).
 
+Numa rede em que o HTTPS só sai por um proxy, o `hf://` usa o `HTTPS_PROXY` (ou o proxy configurado no sistema), a menos que o `NO_PROXY` cite o host, como fazem o curl e o pip. O proxy deve ser dado como `http://host:porta`; ele só vê o nome do host, nunca o token nem os arquivos.
+
 ## Proteja todo carregamento
 
 O `check` responde quando você lembra de perguntar. O `guard` pergunta sempre: depois de ligado, cada arquivo de modelo é verificado logo antes de uma biblioteca carregá-lo, e um arquivo que executaria código levanta `ModelOathBlocked` em vez de carregar.
@@ -561,6 +563,7 @@ Ele consulta tamanho e data de modificação e recalcula o hash apenas do que fo
 | `1` | Arquivos modificados, adicionados ou removidos (`scan`, `check`: conteúdo perigoso encontrado, ou um arquivo NOT CHECKED, por exemplo grande demais para ler do Hub) |
 | `2` | Assinatura inválida, ou assinada por uma chave não confiável; ou, com `--max-age` ou `--no-rollback`, um manifesto antigo demais ou mais antigo que um já aceito |
 | `3` | Erro de uso (chave ausente, manifesto malformado, selagem recusada; `check` não encontrou arquivos) |
+| `141` | O programa que lia a saída a fechou antes do fim (`modeloath verify ... \| head`); nunca `0` |
 
 `--json` gera um relatório legível por máquina; `--summary-file PATH` também acrescenta um resumo em markdown (por exemplo, a `$GITHUB_STEP_SUMMARY`).
 

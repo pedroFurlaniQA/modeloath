@@ -1408,7 +1408,7 @@ def build_parser() -> argparse.ArgumentParser:
         add_sigstore_instance(trust)
         trust.add_argument("--offline", action="store_true", help="Sigstore keyless: use the cached trust root, no network")
 
-    p = sub.add_parser("keygen", help="create an Ed25519 signing key pair")
+    p = sub.add_parser("keygen", help="create a signing key pair: Ed25519, or Ed25519 + ML-DSA-65 with --hybrid")
     p.add_argument("--out-dir", default="keys", help="folder for the key files, created if missing (default: keys)")
     p.add_argument(
         "--name",
@@ -1743,7 +1743,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--script", action="append", default=[], metavar="PATH", help="training script or config (repeatable)")
     p.add_argument("--command", dest="command_line", metavar="TEXT", help="the command that trained it, recorded as given")
     p.add_argument("--out", metavar="FILE", help="where to write it (default: MODEL/modeloath.training.json)")
-    p.add_argument("--key", help="Ed25519 private key (PEM) that signs it")
+    p.add_argument("--key", help="Ed25519 or hybrid private key (PEM) that signs it")
     p.add_argument("--sigstore", action="store_true", help="sign keylessly with Sigstore (in CI: the workflow's identity)")
     p.add_argument(
         "--no-browser",

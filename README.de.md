@@ -208,6 +208,8 @@ modeloath check --hf-cache
 
 `--hf-cache` prüft jedes Modell, jeden Datensatz und jeden Kernel, der schon im lokalen Hugging-Face-Cache liegt (`HF_HUB_CACHE`, `HF_HOME` oder `~/.cache/huggingface`), benannt nach Repository und Commit: So finden Sie heraus, ob etwas, das Sie bereits geladen haben, gefährlich war. Private und zugangsbeschränkte Repositories nutzen `HF_TOKEN` oder die von `hf auth login` gespeicherte Anmeldung; das Token geht nur an den Hub, nie an die Speicher-Hosts, auf die er umleitet. Ohne ein Token, das sie lesen darf, bleiben ihre Dateien NOT CHECKED, und `check` und `scan` schlagen fehl (Exit-Code 1).
 
+In einem Netz, in dem HTTPS nur über einen Proxy hinausgeht, nutzt `hf://` `HTTPS_PROXY` (oder die Proxy-Einstellungen des Systems), außer `NO_PROXY` nennt den Host, wie curl und pip. Der Proxy muss als `http://host:port` angegeben werden; er sieht nur den Hostnamen, nie das Token oder die Dateien.
+
 ## Jedes Laden absichern
 
 `check` antwortet, wenn Sie daran denken zu fragen. `guard` fragt jedes Mal: Einmal aktiviert, wird jede Modelldatei geprüft, kurz bevor eine Bibliothek sie lädt, und eine Datei, die Code ausführen würde, löst `ModelOathBlocked` aus, statt geladen zu werden.
@@ -561,6 +563,7 @@ Es fragt Größe und Änderungszeit per Polling ab und hasht nur neu, was berüh
 | `1` | Dateien geändert, hinzugefügt oder entfernt (`scan`, `check`: gefährlicher Inhalt gefunden, oder eine Datei NOT CHECKED, z. B. zu groß, um sie vom Hub zu lesen) |
 | `2` | Signatur ungültig oder von einem nicht vertrauenswürdigen Schlüssel signiert; oder, mit `--max-age` oder `--no-rollback`, ein Manifest, das zu alt oder älter als ein bereits akzeptiertes ist |
 | `3` | Bedienfehler (fehlender Schlüssel, fehlerhaftes Manifest, Versiegeln verweigert; `check` hat keine Dateien gefunden) |
+| `141` | Das Programm, das die Ausgabe liest, hat sie vorzeitig geschlossen (`modeloath verify ... \| head`); nie `0` |
 
 `--json` liefert einen maschinenlesbaren Bericht; `--summary-file PATH` hängt zusätzlich eine Markdown-Zusammenfassung an (z. B. an `$GITHUB_STEP_SUMMARY`).
 

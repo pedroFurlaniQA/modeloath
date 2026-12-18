@@ -208,6 +208,8 @@ modeloath check --hf-cache
 
 `--hf-cache`는 로컬 Hugging Face 캐시(`HF_HUB_CACHE`, `HF_HOME` 또는 `~/.cache/huggingface`)에 이미 있는 모든 모델, 데이터셋, 커널을 저장소와 커밋 이름으로 검사합니다. 이미 로드한 것이 위험했는지 확인하는 방법입니다. 비공개 및 접근 제한 저장소는 `HF_TOKEN`이나 `hf auth login`으로 저장한 로그인을 사용합니다. 토큰은 Hub로만 가고, Hub가 리디렉션하는 스토리지 호스트로는 절대 가지 않습니다. 읽을 수 있는 토큰이 없으면 그 파일은 NOT CHECKED가 되고 `check`와 `scan`은 실패합니다(종료 코드 1).
 
+HTTPS가 프록시를 거쳐야만 나가는 네트워크에서는, `hf://`가 curl과 pip처럼 `NO_PROXY`에 호스트가 없으면 `HTTPS_PROXY`(또는 시스템 프록시 설정)를 사용합니다. 프록시는 `http://host:port` 형식으로 지정해야 하며, 프록시는 호스트 이름만 보고 토큰이나 파일은 보지 못합니다.
+
 ## 모든 로드를 지키기
 
 `check`는 물어보는 것을 기억할 때 답합니다. `guard`는 매번 묻습니다. 켜 두면 라이브러리가 모델 파일을 로드하기 직전에 매번 검사하고, 코드를 실행할 파일은 로드하는 대신 `ModelOathBlocked`를 발생시킵니다.
@@ -561,6 +563,7 @@ RESULT: FAIL (1 file(s) deviated during the run: data/train-00003.parquet)
 | `1` | 파일이 수정, 추가 또는 삭제됨 (`scan`, `check`: 위험한 내용 발견, 또는 NOT CHECKED 파일이 있음. 예: Hub에서 읽기에 너무 큰 파일) |
 | `2` | 서명이 유효하지 않거나 신뢰할 수 없는 키로 서명됨. 또는 `--max-age`나 `--no-rollback` 사용 시 매니페스트가 너무 오래되었거나 이미 받아들인 것보다 오래됨 |
 | `3` | 사용 오류 (키 누락, 잘못된 매니페스트, 봉인 거부, `check`가 파일을 찾지 못함) |
+| `141` | 출력을 읽던 프로그램이 도중에 닫음 (`modeloath verify ... \| head`); `0`이 되는 일은 없음 |
 
 `--json`은 기계가 읽을 수 있는 보고서를 출력하며, `--summary-file PATH`는 마크다운 요약도 함께 덧붙입니다(예: `$GITHUB_STEP_SUMMARY`).
 
