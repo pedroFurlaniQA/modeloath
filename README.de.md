@@ -157,6 +157,16 @@ Wonach es sucht:
 
 > **Kein Virenscanner.** modeloath erkennt bekannte Tricks in Dateiformaten; es erkennt Malware weder anhand von Signaturen noch anhand ihres Verhaltens. „Keine bekannten Probleme“ ist kein Beweis für Sicherheit, und eine versiegelte Datei ist nur so vertrauenswürdig wie derjenige, der sie freigegeben hat. Siehe das [Bedrohungsmodell](docs/THREAT_MODEL.md).
 
+### Auch das Antivirenprogramm fragen
+
+Ein Programm mit ehrlichem Namen ist für modeloath nur CAREFUL: Es sagt, dass die Datei ein Programm ist, nicht, ob sie schädlich ist. `--antivirus` fragt auch das Antivirenprogramm, das schon auf dem Computer ist, Microsoft Defender unter Windows oder ClamAV (`clamscan`) unter Linux und macOS:
+
+```bash
+modeloath check setup.exe --antivirus
+```
+
+Was es erkennt, ist DANGER. Fehlt das Antivirenprogramm, scheitert es, braucht es länger als eine Stunde oder überspringt es eine Datei, wird das als nicht geprüft gemeldet und der Lauf schlägt fehl (Exit-Code 1). „Found nothing it knows“ (nichts gefunden, was es kennt) entfernt keine Warnung und beweist nichts: Ein Programm, das letzte Woche geschrieben wurde, um Sie zu bestehlen, kennt kein Antivirenprogramm. Die Option funktioniert in `check`, `scan` und `hook`, mit Dateien auf dem eigenen Computer (nicht mit `hf://`), und löscht nichts. modeloath sendet nichts, aber das Antivirenprogramm kann Proben an seinen Hersteller senden, wie es Defender standardmäßig tut.
+
 ### Erneutes Prüfen geht schnell
 
 modeloath merkt sich, was es in jeder Datei gefunden hat, anhand des SHA-256 der Datei, sodass ein bereits geprüfter Ordner in Sekunden erneut geprüft ist: Unveränderte Dateien werden nur gehasht, was 6- bis über 200-mal schneller ist, als sie zu prüfen (ein 1-GB-Ordner mit Checkpoints: 19,6 s beim ersten Mal, 1,4 s beim nächsten). Ein Ergebnis wird nur für dieselben Bytes, denselben Dateinamen und denselben modeloath-Code wiederverwendet: Jede Änderung an einer Datei oder ein Update von modeloath führt zu einer neuen Prüfung. Die Ergebnisse sind mit einem Schlüssel signiert, der getrennt vom Cache liegt, sodass ein von anderswo kopierter Cache-Ordner keine schädliche Datei als sauber markieren kann. `--no-cache` (oder `MODELOATH_NO_CACHE=1`) prüft jede Datei neu; `modeloath cache` zeigt, wo die Ergebnisse liegen, und `modeloath cache clear` löscht sie.

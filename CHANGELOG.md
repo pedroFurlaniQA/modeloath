@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- `--antivirus` in `check`, `scan` and `hook` also asks the antivirus already installed: Microsoft Defender on Windows, ClamAV (`clamscan`) on Linux and macOS. A detection is DANGER, under the new SARIF rule `malware-detected`. An antivirus that is missing, fails, takes over an hour or gives no clear answer for a file is reported as not checked, and the run fails; ClamAV must answer for each file by name, since its exit code does not mention one it skipped. "Nothing found" removes no other finding. `check --json` has a new `antivirus` key (`engine`, `version`, `database`, `status`; `null` without the flag). Nothing is deleted or quarantined, the answer is never kept in the results cache, and `hf://` addresses are refused, since most of their files are not downloaded whole. No new dependency.
+
 ### Security
 
 - An archive that could not be opened or read to the end now fails the run (exit code 1) in `check`, `scan` and `hook`, with or without `--strict`: password-protected entries, a damaged zip or tar, 7z and RAR (also inside another archive), a tar compressed with zstd, lz4 or lzip, and an archive past the reading limits. Before, a zip with a password passed with exit code 0 and only a note shown by `scan --verbose`, and the others passed as CAREFUL. The file is listed in `not_checked` of `check --json`, SARIF reports it under the `not-checked` rule, and no exception accepts it, not even one written for it before. What breaks: a gate on a folder that holds such a file. How to adapt: extract it in an empty folder and check the result, ask for it without a password, or keep it out of the folder being checked.

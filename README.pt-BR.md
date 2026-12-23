@@ -157,6 +157,16 @@ O `check` também lê datasets de treino em busca da marca que um backdoor trein
 
 > **Não é um antivírus.** O modeloath reconhece truques conhecidos em formatos de arquivo; ele não detecta malware por assinatura nem por comportamento. "Nenhum problema conhecido" não é prova de segurança, e um arquivo selado só é tão confiável quanto quem o aprovou. Veja o [modelo de ameaças](docs/THREAT_MODEL.md).
 
+### Pergunte também ao seu antivírus
+
+Um programa com nome honesto é só CAREFUL para o modeloath: ele diz que o arquivo é um programa, não se é malicioso. `--antivirus` também pergunta ao antivírus que já está no seu computador, o Microsoft Defender no Windows ou o ClamAV (`clamscan`) no Linux e no macOS:
+
+```bash
+modeloath check setup.exe --antivirus
+```
+
+O que ele detecta é DANGER. Se o antivírus não existe, falha, leva mais de uma hora ou pula um arquivo, isso aparece como não verificado e a execução falha (exit code 1). "Found nothing it knows" (não achou nada que conheça) não tira nenhum aviso e não prova nada: um programa feito na semana passada para roubar você é desconhecido de qualquer antivírus. Funciona em `check`, `scan` e `hook`, com arquivos que estão no seu computador (não com `hf://`), e não apaga nada. O modeloath não envia nada a ninguém, mas o antivírus pode enviar amostras ao fabricante, como o Defender faz por padrão.
+
 ### Verificar de novo é rápido
 
 O modeloath lembra o que encontrou em cada arquivo, pelo SHA-256 do arquivo, então uma pasta já verificada é verificada de novo em segundos: arquivos que não mudaram só têm o hash calculado, o que é de 6 a mais de 200 vezes mais rápido que verificá-los (uma pasta de 1 GB de checkpoints: 19,6 s na primeira vez, 1,4 s na seguinte). Um resultado só é reaproveitado para os mesmos bytes, o mesmo nome de arquivo e o mesmo código do modeloath: qualquer mudança no arquivo, ou uma atualização do modeloath, faz ele ser verificado de novo. Os resultados são assinados com uma chave guardada fora do cache, então uma pasta de cache copiada de outro lugar não consegue marcar um arquivo perigoso como limpo. `--no-cache` (ou `MODELOATH_NO_CACHE=1`) verifica todos os arquivos de novo; `modeloath cache` mostra onde os resultados ficam, e `modeloath cache clear` apaga todos.

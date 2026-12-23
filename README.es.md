@@ -157,6 +157,16 @@ Qué busca:
 
 > **No es un antivirus.** modeloath reconoce trucos conocidos en formatos de archivo; no detecta malware por firma ni por comportamiento. "Ningún problema conocido" no es una prueba de seguridad, y un archivo sellado solo es tan confiable como quien lo aprobó. Consulta el [modelo de amenazas](docs/THREAT_MODEL.md).
 
+### Pregunta también a tu antivirus
+
+Un programa con un nombre honesto es solo CAREFUL para modeloath: dice que el archivo es un programa, no si es dañino. `--antivirus` pregunta también al antivirus que ya está en tu ordenador, Microsoft Defender en Windows o ClamAV (`clamscan`) en Linux y macOS:
+
+```bash
+modeloath check setup.exe --antivirus
+```
+
+Lo que detecta es DANGER. Si el antivirus no existe, falla, tarda más de una hora o se salta un archivo, se indica como no revisado y la ejecución falla (código de salida 1). "Found nothing it knows" (no encontró nada que conozca) no quita ningún aviso y no prueba nada: un programa hecho la semana pasada para robarte es desconocido para cualquier antivirus. Funciona en `check`, `scan` y `hook`, con archivos que están en tu ordenador (no con `hf://`), y no borra nada. modeloath no envía nada a nadie, pero el antivirus puede enviar muestras a su fabricante, como hace Defender por defecto.
+
 ### Volver a revisar es rápido
 
 modeloath recuerda lo que encontró en cada archivo, por el SHA-256 del archivo, así que una carpeta ya revisada se vuelve a revisar en segundos: a los archivos que no cambiaron solo se les calcula el hash, lo que es de 6 a más de 200 veces más rápido que revisarlos (una carpeta de 1 GB de checkpoints: 19,6 s la primera vez, 1,4 s la siguiente). Un resultado solo se reutiliza para los mismos bytes, el mismo nombre de archivo y el mismo código de modeloath: cualquier cambio en el archivo, o una actualización de modeloath, hace que se revise de nuevo. Los resultados se firman con una clave guardada fuera de la caché, así que una carpeta de caché copiada de otro lugar no puede marcar como limpio un archivo dañino. `--no-cache` (o `MODELOATH_NO_CACHE=1`) revisa todos los archivos de nuevo; `modeloath cache` muestra dónde se guardan los resultados y `modeloath cache clear` los borra.

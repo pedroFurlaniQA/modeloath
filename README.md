@@ -155,6 +155,16 @@ What it looks for:
 
 > **Not an antivirus.** modeloath recognizes known tricks in file formats; it does not detect malware by signature or behavior. "No known problems" is not a proof of safety, and a sealed file is only as trustworthy as whoever approved it. See the [threat model](docs/THREAT_MODEL.md).
 
+### Ask your antivirus too
+
+A program with an honest name is only CAREFUL to modeloath: it says that the file is a program, not whether it is harmful. `--antivirus` also asks the antivirus already on your computer, Microsoft Defender on Windows or ClamAV (`clamscan`) on Linux and macOS:
+
+```bash
+modeloath check setup.exe --antivirus
+```
+
+What it detects is DANGER. An antivirus that is missing, fails, takes over an hour or skips a file is reported as not checked, and the run fails (exit code 1). "Found nothing it knows" removes no warning and proves nothing: a program made last week to steal from you is unknown to every antivirus. It works in `check`, `scan` and `hook`, on files on your computer (not `hf://`), and deletes nothing. modeloath sends nothing anywhere, but the antivirus may send samples to its maker, as Defender does by default.
+
 ### Checking again is fast
 
 modeloath remembers what it found in each file, by the file's SHA-256, so a folder checked before is checked again in seconds: files that have not changed are only hashed, which is 6 to over 200 times faster than checking them (a 1 GB folder of checkpoints: 19.6 s the first time, 1.4 s the next). A result is reused only for the same bytes, the same file name and the same modeloath code: any change to a file, or an update to modeloath, means it is checked again. Results are signed with a key kept apart from the cache, so a cache folder copied from elsewhere cannot mark a harmful file as clean. `--no-cache` (or `MODELOATH_NO_CACHE=1`) checks every file again; `modeloath cache` shows where results are kept, and `modeloath cache clear` deletes them.

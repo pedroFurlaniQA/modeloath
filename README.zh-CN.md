@@ -157,6 +157,16 @@ modeloath check downloads  (4 files)
 
 > **不是杀毒软件。** modeloath 识别的是文件格式中已知的伎俩；它不会通过特征码或行为来检测恶意软件。“未发现已知问题”并不能证明安全，而一个已封存的文件，其可信程度也只取决于批准它的人。请参阅[威胁模型](docs/THREAT_MODEL.md)。
 
+### 也问问你的杀毒软件
+
+对 modeloath 来说，名字诚实的程序只是 CAREFUL：它只说明该文件是一个程序，并不说明它是否有害。`--antivirus` 还会询问你电脑上已有的杀毒软件：Windows 上是 Microsoft Defender，Linux 和 macOS 上是 ClamAV（`clamscan`）：
+
+```bash
+modeloath check setup.exe --antivirus
+```
+
+它检测到的内容是 DANGER。如果没有杀毒软件、它运行失败、耗时超过一小时或跳过了某个文件，都会报告为未检查，并且本次运行失败（退出码 1）。“Found nothing it knows”（没有发现它认识的东西）不会去掉任何警告，也不能证明什么：上周才写出来偷你东西的程序，任何杀毒软件都不认识。它适用于 `check`、`scan` 和 `hook`，只针对你电脑上的文件（不支持 `hf://`），并且不删除任何东西。modeloath 不会向任何地方发送任何内容，但杀毒软件可能会向其厂商发送样本，Defender 默认就是这样。
+
 ### 再次检查很快
 
 modeloath 会按文件的 SHA-256 记住它在每个文件中的发现，因此检查过的文件夹再次检查只需几秒：没有变化的文件只计算哈希，比检查它们快 6 到 200 多倍（一个 1 GB 的 checkpoint 文件夹：第一次 19.6 秒，之后 1.4 秒）。只有字节相同、文件名相同、modeloath 代码相同时才会复用结果：文件的任何改动或 modeloath 的更新都会让它重新检查。结果用一个与缓存分开存放的密钥签名，因此从别处复制来的缓存文件夹无法把有害文件标记为干净。`--no-cache`（或 `MODELOATH_NO_CACHE=1`）会重新检查所有文件；`modeloath cache` 显示结果存放的位置，`modeloath cache clear` 删除它们。
