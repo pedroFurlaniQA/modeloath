@@ -23,6 +23,7 @@ This page lists what is promised and what is not. It also lists the one exceptio
   | `1` | Integrity: files changed, dangerous content found, or a file that could not be checked |
   | `2` | Authenticity: a signature is missing, invalid or untrusted, or the manifest is too old or rolled back |
   | `3` | Usage error |
+  | `141` | The program reading the output closed it early (as a shell reports a program stopped by `SIGPIPE`) |
 
   A command never moves an outcome to a code that lets more through. A result that returned `1` or `2` never comes back as `0` because of a change in the program. Changes in detection are covered below.
   `watch` with a command returns that command's own exit code. This is unchanged.

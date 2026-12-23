@@ -137,7 +137,8 @@ What it looks for:
 | Code hidden in model files | Pickle, PyTorch, joblib (also compressed) and legacy checkpoints that import `os.system`, `eval`, `subprocess`...; NumPy object arrays; Keras `Lambda` layers | DANGER |
 | Programs disguised as something else | `invoice.pdf.exe`, right-to-left override characters in names, a `.jpg` or `.csv` that is really a Windows, Linux or macOS program, a pickle named `.txt` | DANGER |
 | Dangerous archives | Zip or tar entries that escape the folder when extracted (zip slip), links outside it, programs inside | DANGER |
-| Archives that break tools | Zip bombs, duplicate entry names, password-protected entries | CAREFUL |
+| Archives that break tools | Zip bombs, duplicate entry names | CAREFUL |
+| Archives that cannot be checked | Password-protected, damaged, 7z or RAR, or nested too deep | CAREFUL, and the run fails |
 | Active documents | Office macros (VBA), PDF JavaScript; PDF launch actions | CAREFUL; DANGER |
 | Models that read other files | ONNX external data pointing outside the model folder | DANGER |
 | Templates and configs that run code | Jinja chat templates (GGUF, `tokenizer_config.json`, `.jinja`) that reach Python internals; Keras configs that call unsafe modules (`safe_mode` bypasses) | DANGER |
@@ -206,6 +207,8 @@ modeloath check --hf-cache
 
 `--hf-cache` checks every model, dataset and kernel already in the local Hugging Face cache (`HF_HUB_CACHE`, `HF_HOME` or `~/.cache/huggingface`), named by repository and commit: a way to find out whether something you already loaded was dangerous. Private and gated repositories use `HF_TOKEN` or the login saved by `hf auth login`; the token goes only to the Hub, never to the storage hosts it redirects to. Without a token that may read them, their files are NOT CHECKED and `check` and `scan` fail (exit code 1).
 
+On a network where HTTPS only goes out through a proxy, `hf://` uses `HTTPS_PROXY` (or the system's proxy settings) unless `NO_PROXY` names the host, as curl and pip do. The proxy must be given as `http://host:port`; it only sees the host name, never the token or the files.
+
 ## Guard every load
 
 `check` answers when you remember to ask. `guard` asks every time: once it is on, each model file is checked right before a library loads it, and a file that would run code raises `ModelOathBlocked` instead of loading.
@@ -268,7 +271,7 @@ repos:
         args: [--exceptions, .modeloath/accepted.txt]
 ```
 
-The `modeloath` hook checks model and data files (`.pt`, `.safetensors`, `.gguf`, `.pkl`, `.npy`, `.onnx` and more) and stops the commit on DANGER; `modeloath-all` checks every file, which also catches a pickle renamed to `.txt`. Add `--strict` to stop on warnings too. Outside pre-commit, `modeloath hook FILE...` does the same.
+The `modeloath` hook checks model and data files (`.pt`, `.safetensors`, `.gguf`, `.pkl`, `.npy`, `.onnx` and more) and stops the commit on DANGER or on an archive it cannot check; `modeloath-all` checks every file, which also catches a pickle renamed to `.txt`. Add `--strict` to stop on warnings too. Outside pre-commit, `modeloath hook FILE...` does the same.
 
 ```yaml
 # .github/workflows/modeloath.yml
@@ -558,7 +561,8 @@ It polls size and modification time and re-hashes only what was touched: no extr
 | `0` | Signature valid and every file matches (`check`: every file checked and no known problems, or only CAREFUL items without `--strict`) |
 | `1` | Files modified, added or removed (`scan`, `check`: dangerous content found, or a file NOT CHECKED, e.g. too big to read from the Hub) |
 | `2` | Signature invalid, or signed by an untrusted key; or, with `--max-age` or `--no-rollback`, a manifest too old or older than one already accepted |
-| `3` | Usage error (missing key, malformed manifest, sealing refused; `check` found no files) |
+| `3` | Usage error (missing key, malformed manifest, sealing refused; `check` or `scan` found no files) |
+| `141` | The program reading the output closed it early (`modeloath verify ... \| head`); never `0` |
 
 `--json` gives a machine-readable report; `--summary-file PATH` also appends a markdown summary (e.g. to `$GITHUB_STEP_SUMMARY`).
 

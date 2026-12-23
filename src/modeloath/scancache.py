@@ -177,7 +177,10 @@ def _worth_keeping(findings: list[Finding]) -> bool:
     """A check that ended early may have hit a passing failure (memory, disk): check it again next time.
 
     Unless it already found DANGER: remembering that can only ever warn, never let a file through.
+    What an entry holds does not say that part of the file was not checked, so such a result is never kept.
     """
+    if any(f.unchecked for f in findings):
+        return False
     if any(f.severity == DANGEROUS for f in findings):
         return True
     return not any(word in f.message for f in findings for word in _INCOMPLETE)
@@ -223,7 +226,7 @@ def scan_file(path: str | Path, name: str | None = None) -> list[Finding]:
 
 def cached(path: Path, name: str, kind: str, check: Callable[[], list[Finding]]) -> list[Finding]:
     """check(), or its earlier result for the same bytes of path, name, kind of check and modeloath code."""
-    if not enabled() or path.is_symlink() or not path.is_file():
+    if not enabled() or os.path.islink(path) or not os.path.isfile(path):
         return check()
     try:
         before = file_sha256(path)

@@ -139,7 +139,8 @@ Ce qu'il recherche :
 | Code caché dans des fichiers de modèle | Pickle, PyTorch, joblib (y compris compressés) et anciens checkpoints qui importent `os.system`, `eval`, `subprocess`... ; tableaux d'objets NumPy ; couches `Lambda` de Keras | DANGER |
 | Programmes déguisés en autre chose | `invoice.pdf.exe`, caractères d'inversion droite-à-gauche dans les noms, un `.jpg` ou un `.csv` qui est en réalité un programme Windows, Linux ou macOS, un pickle nommé `.txt` | DANGER |
 | Archives dangereuses | Entrées zip ou tar qui sortent du dossier à l'extraction (zip slip), liens vers l'extérieur, programmes à l'intérieur | DANGER |
-| Archives qui font planter les outils | Bombes zip, noms d'entrées en double, entrées protégées par mot de passe | CAREFUL |
+| Archives qui font planter les outils | Bombes zip, noms d'entrées en double | CAREFUL |
+| Archives impossibles à vérifier | Protégées par mot de passe, endommagées, 7z ou RAR, ou imbriquées trop profondément | CAREFUL, et l'exécution échoue |
 | Documents actifs | Macros Office (VBA), JavaScript dans les PDF ; actions de lancement dans les PDF | CAREFUL ; DANGER |
 | Modèles qui lisent d'autres fichiers | Données externes ONNX pointant hors du dossier du modèle | DANGER |
 | Modèles de texte et configurations qui exécutent du code | Chat templates Jinja (GGUF, `tokenizer_config.json`, `.jinja`) qui atteignent les entrailles de Python ; configurations Keras qui appellent des modules dangereux (contournements de `safe_mode`) | DANGER |
@@ -208,6 +209,8 @@ modeloath check --hf-cache
 
 `--hf-cache` vérifie chaque modèle, jeu de données et kernel déjà présent dans le cache local de Hugging Face (`HF_HUB_CACHE`, `HF_HOME` ou `~/.cache/huggingface`), nommé par dépôt et par commit : un moyen de savoir si quelque chose que vous avez déjà chargé était dangereux. Les dépôts privés et restreints utilisent `HF_TOKEN` ou la connexion enregistrée par `hf auth login` ; le token ne va qu'au Hub, jamais aux serveurs de stockage vers lesquels il redirige. Sans token qui puisse les lire, leurs fichiers restent NOT CHECKED et `check` et `scan` échouent (code de sortie 1).
 
+Sur un réseau où HTTPS ne sort que par un proxy, `hf://` utilise `HTTPS_PROXY` (ou les réglages de proxy du système), sauf si `NO_PROXY` nomme l'hôte, comme curl et pip. Le proxy doit être donné sous la forme `http://hôte:port` ; il ne voit que le nom de l'hôte, jamais le jeton ni les fichiers.
+
 ## Protéger chaque chargement
 
 `check` répond quand vous pensez à demander. `guard` demande à chaque fois : une fois activé, chaque fichier de modèle est vérifié juste avant qu'une bibliothèque le charge, et un fichier qui exécuterait du code lève `ModelOathBlocked` au lieu d'être chargé.
@@ -270,7 +273,7 @@ repos:
         args: [--exceptions, .modeloath/accepted.txt]
 ```
 
-Le hook `modeloath` vérifie les fichiers de modèle et de données (`.pt`, `.safetensors`, `.gguf`, `.pkl`, `.npy`, `.onnx` et d'autres) et bloque le commit en cas de DANGER ; `modeloath-all` vérifie tous les fichiers, ce qui attrape aussi un pickle renommé en `.txt`. Ajoutez `--strict` pour bloquer aussi sur les avertissements. Hors de pre-commit, `modeloath hook FICHIER...` fait la même chose.
+Le hook `modeloath` vérifie les fichiers de modèle et de données (`.pt`, `.safetensors`, `.gguf`, `.pkl`, `.npy`, `.onnx` et d'autres) et bloque le commit en cas de DANGER ou d'archive impossible à vérifier ; `modeloath-all` vérifie tous les fichiers, ce qui attrape aussi un pickle renommé en `.txt`. Ajoutez `--strict` pour bloquer aussi sur les avertissements. Hors de pre-commit, `modeloath hook FICHIER...` fait la même chose.
 
 ```yaml
 # .github/workflows/modeloath.yml
@@ -560,7 +563,8 @@ Il interroge la taille et la date de modification, et ne re-hache que ce qui a �
 | `0` | Signature valide et tous les fichiers correspondent (`check` : tous les fichiers vérifiés et aucun problème connu, ou seulement des éléments CAREFUL sans `--strict`) |
 | `1` | Fichiers modifiés, ajoutés ou supprimés (`scan`, `check` : contenu dangereux trouvé, ou un fichier NOT CHECKED, par exemple trop gros pour être lu depuis le Hub) |
 | `2` | Signature invalide, ou signée par une clé non approuvée ; ou, avec `--max-age` ou `--no-rollback`, un manifeste trop ancien ou plus ancien qu'un manifeste déjà accepté |
-| `3` | Erreur d'utilisation (clé manquante, manifeste mal formé, scellement refusé ; `check` n'a trouvé aucun fichier) |
+| `3` | Erreur d'utilisation (clé manquante, manifeste mal formé, scellement refusé ; `check` ou `scan` n'a trouvé aucun fichier) |
+| `141` | Le programme qui lisait la sortie l'a fermée avant la fin (`modeloath verify ... \| head`) ; jamais `0` |
 
 `--json` produit un rapport lisible par machine ; `--summary-file PATH` ajoute en plus un résumé markdown (par exemple à `$GITHUB_STEP_SUMMARY`).
 

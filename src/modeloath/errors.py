@@ -10,6 +10,13 @@ class ManifestError(ModelOathError):
     """A manifest file is malformed or cannot be produced."""
 
 
+class UnreadableError(ManifestError):
+    """The system refused to list a folder or read a file, so nothing can be said about what is in it."""
+
+    def __init__(self, path: object, exc: OSError, what: str = "file") -> None:
+        super().__init__(f"cannot read the {what} {path} ({type(exc).__name__}), so what is in it is not known")
+
+
 class DangerousContentError(ModelOathError):
     """Sealing was refused because a file can execute code when loaded."""
 

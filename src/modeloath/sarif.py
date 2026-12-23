@@ -93,6 +93,9 @@ FALLBACK = {
 
 
 def rule_for(finding: Finding) -> tuple[str, str, str]:
+    if finding.unchecked and finding.severity != DANGEROUS:
+        # Not by its text: it can hold the name of an archive entry, which the archive's author chose.
+        return next((rule_id, short, help_text) for rule_id, short, help_text, _ in RULES if rule_id == "not-checked")
     for rule_id, short, help_text, pattern in RULES:
         if pattern.search(finding.message):
             return rule_id, short, help_text
@@ -104,7 +107,7 @@ def _uri(label: str, path: str, base: Path | None) -> str:
     if "://" in label:
         return f"{label.rstrip('/')}/{path}"
     target = Path(label)
-    file = target / path if target.is_dir() else target
+    file = target / path if os.path.isdir(target) else target
     if base is not None:
         try:
             return Path(os.path.relpath(file.resolve(), base.resolve())).as_posix()  # / even on Windows

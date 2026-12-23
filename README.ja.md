@@ -139,7 +139,8 @@ modeloath check downloads  (4 files)
 | モデルファイルに隠されたコード | `os.system`、`eval`、`subprocess` などをインポートする pickle、PyTorch、joblib（圧縮されたものも含む）、レガシーなチェックポイント。NumPy のオブジェクト配列。Keras の `Lambda` レイヤー | DANGER |
 | 別物に偽装したプログラム | `invoice.pdf.exe`、名前に含まれる右から左への上書き文字、実は Windows、Linux、macOS のプログラムである `.jpg` や `.csv`、`.txt` という名前の pickle | DANGER |
 | 危険なアーカイブ | 展開するとフォルダーの外に出る zip や tar のエントリ（zip slip）、フォルダー外を指すリンク、内部のプログラム | DANGER |
-| ツールを壊すアーカイブ | zip 爆弾、重複したエントリ名、パスワード保護されたエントリ | CAREFUL |
+| ツールを壊すアーカイブ | zip 爆弾、重複したエントリ名 | CAREFUL |
+| チェックできないアーカイブ | パスワード付き、破損、7z や RAR、入れ子が深すぎるもの | CAREFUL（実行は失敗する） |
 | アクティブな文書 | Office マクロ（VBA）、PDF の JavaScript。PDF の起動アクション | CAREFUL、DANGER |
 | 他のファイルを読み込むモデル | モデルフォルダーの外を指す ONNX の外部データ | DANGER |
 | コードを実行するテンプレートと設定 | Python の内部に到達する Jinja チャットテンプレート（GGUF、`tokenizer_config.json`、`.jinja`）、安全でないモジュールを呼び出す Keras 設定（`safe_mode` の回避） | DANGER |
@@ -208,6 +209,8 @@ modeloath check --hf-cache
 
 `--hf-cache` は、ローカルの Hugging Face キャッシュ（`HF_HUB_CACHE`、`HF_HOME` または `~/.cache/huggingface`）にあるすべてのモデル、データセット、カーネルを、リポジトリとコミットの名前付きでチェックします。すでに読み込んだものが危険だったかどうかを確かめる方法です。プライベートやアクセス制限付きのリポジトリには `HF_TOKEN` か `hf auth login` で保存したログインを使います。トークンは Hub にだけ送られ、リダイレクト先のストレージホストには送られません。読み取れるトークンがない場合、そのファイルは NOT CHECKED となり、`check` と `scan` は失敗します（終了コード 1）。
 
+HTTPS がプロキシ経由でしか外に出られないネットワークでは、`hf://` は curl や pip と同じく、`NO_PROXY` にホストがない限り `HTTPS_PROXY`（またはシステムのプロキシ設定）を使います。プロキシは `http://host:port` の形で指定します。プロキシに見えるのはホスト名だけで、トークンやファイルは見えません。
+
 ## すべての読み込みを守る
 
 `check` は、聞くのを思い出したときに答えます。`guard` は毎回確認します。有効にすると、ライブラリがモデルファイルを読み込む直前に毎回チェックし、コードを実行するファイルは読み込まずに `ModelOathBlocked` を送出します。
@@ -270,7 +273,7 @@ repos:
         args: [--exceptions, .modeloath/accepted.txt]
 ```
 
-`modeloath` フックはモデルとデータのファイル（`.pt`、`.safetensors`、`.gguf`、`.pkl`、`.npy`、`.onnx` など）をチェックし、DANGER があればコミットを止めます。`modeloath-all` はすべてのファイルをチェックするので、`.txt` に名前を変えた pickle も見つけます。`--strict` を付けると警告でも止めます。pre-commit の外では `modeloath hook ファイル...` が同じことをします。
+`modeloath` フックはモデルとデータのファイル（`.pt`、`.safetensors`、`.gguf`、`.pkl`、`.npy`、`.onnx` など）をチェックし、DANGER か、チェックできないアーカイブがあればコミットを止めます。`modeloath-all` はすべてのファイルをチェックするので、`.txt` に名前を変えた pickle も見つけます。`--strict` を付けると警告でも止めます。pre-commit の外では `modeloath hook ファイル...` が同じことをします。
 
 ```yaml
 # .github/workflows/modeloath.yml
@@ -560,7 +563,8 @@ RESULT: FAIL (1 file(s) deviated during the run: data/train-00003.parquet)
 | `0` | 署名が有効で、すべてのファイルが一致している（`check`：すべてのファイルをチェックして既知の問題なし、または `--strict` なしで CAREFUL の項目のみ） |
 | `1` | ファイルが変更、追加、または削除された（`scan`、`check`：危険なコンテンツが見つかった、または NOT CHECKED のファイルがある。たとえば Hub から読むには大きすぎるファイル） |
 | `2` | 署名が無効、または信頼されていない鍵で署名されている。または `--max-age` や `--no-rollback` の使用時に、マニフェストが古すぎるか、受け入れ済みのものより古い |
-| `3` | 使用方法のエラー（鍵がない、マニフェストが不正、封印が拒否された、`check` がファイルを見つけられなかった） |
+| `3` | 使用方法のエラー（鍵がない、マニフェストが不正、封印が拒否された、`check` または `scan` がファイルを見つけられなかった） |
+| `141` | 出力を読んでいたプログラムが途中で閉じた（`modeloath verify ... \| head`）。`0` になることはない |
 
 `--json` は機械可読なレポートを出力します。`--summary-file PATH` は Markdown 形式のサマリーも追記します（例：`$GITHUB_STEP_SUMMARY`）。
 

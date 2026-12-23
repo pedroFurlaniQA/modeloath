@@ -139,7 +139,8 @@ modeloath check downloads  (4 files)
 | 藏在模型文件里的代码 | 导入 `os.system`、`eval`、`subprocess`... 的 pickle、PyTorch、joblib（包括压缩过的）和旧式检查点；NumPy 对象数组；Keras `Lambda` 层 | DANGER |
 | 伪装成其他东西的程序 | `invoice.pdf.exe`、文件名中的从右到左覆盖字符、实际上是 Windows、Linux 或 macOS 程序的 `.jpg` 或 `.csv`、命名为 `.txt` 的 pickle | DANGER |
 | 危险的归档文件 | 解压时会逃出目标文件夹的 zip 或 tar 条目（zip slip）、指向文件夹外部的链接、内含的程序 | DANGER |
-| 会让工具出错的归档文件 | zip 炸弹、重复的条目名、受密码保护的条目 | CAREFUL |
+| 会让工具出错的归档文件 | zip 炸弹、重复的条目名 | CAREFUL |
+| 无法检查的归档文件 | 受密码保护、已损坏、7z 或 RAR，或嵌套过深 | CAREFUL，且运行失败 |
 | 活动文档 | Office 宏（VBA）、PDF JavaScript；PDF 启动动作 | CAREFUL；DANGER |
 | 读取其他文件的模型 | 指向模型文件夹之外的 ONNX 外部数据 | DANGER |
 | 会执行代码的模板和配置 | 能触及 Python 内部的 Jinja 聊天模板（GGUF、`tokenizer_config.json`、`.jinja`）；调用不安全模块的 Keras 配置（绕过 `safe_mode`） | DANGER |
@@ -208,6 +209,8 @@ modeloath check --hf-cache
 
 `--hf-cache` 会检查本地 Hugging Face 缓存（`HF_HUB_CACHE`、`HF_HOME` 或 `~/.cache/huggingface`）里已有的每个模型、数据集和 kernel，按仓库和 commit 标明：用来查明你已经加载过的东西是否危险。私有和受限仓库使用 `HF_TOKEN` 或 `hf auth login` 保存的登录；token 只发给 Hub，绝不会发给它重定向到的存储主机。没有能读取它们的 token 时，其文件为 NOT CHECKED，`check` 和 `scan` 会失败（退出码 1）。
 
+在 HTTPS 只能经由代理出网的网络中，`hf://` 会像 curl 和 pip 一样使用 `HTTPS_PROXY`（或系统代理设置），除非 `NO_PROXY` 列出了该主机。代理须写成 `http://host:port`；代理只能看到主机名，看不到令牌和文件。
+
 ## 为每一次加载把关
 
 `check` 在你想起来问的时候回答。`guard` 每次都会问：开启后，每个模型文件都会在库加载它之前被检查，会执行代码的文件不会被加载，而是抛出 `ModelOathBlocked`。
@@ -270,7 +273,7 @@ repos:
         args: [--exceptions, .modeloath/accepted.txt]
 ```
 
-`modeloath` 钩子检查模型和数据文件（`.pt`、`.safetensors`、`.gguf`、`.pkl`、`.npy`、`.onnx` 等），遇到 DANGER 时阻止提交；`modeloath-all` 检查所有文件，也能发现改名为 `.txt` 的 pickle。加上 `--strict` 后，警告也会阻止提交。在 pre-commit 之外，`modeloath hook 文件...` 的作用相同。
+`modeloath` 钩子检查模型和数据文件（`.pt`、`.safetensors`、`.gguf`、`.pkl`、`.npy`、`.onnx` 等），遇到 DANGER 或无法检查的归档文件时阻止提交；`modeloath-all` 检查所有文件，也能发现改名为 `.txt` 的 pickle。加上 `--strict` 后，警告也会阻止提交。在 pre-commit 之外，`modeloath hook 文件...` 的作用相同。
 
 ```yaml
 # .github/workflows/modeloath.yml
@@ -560,7 +563,8 @@ RESULT: FAIL (1 file(s) deviated during the run: data/train-00003.parquet)
 | `0` | 签名有效，且所有文件都匹配（`check`：所有文件都已检查且未发现已知问题，或在未使用 `--strict` 时只有 CAREFUL 项） |
 | `1` | 文件被修改、新增或删除（`scan`、`check`：发现危险内容，或有文件为 NOT CHECKED，例如太大而无法从 Hub 读取） |
 | `2` | 签名无效，或由不受信任的密钥签名；或者在使用 `--max-age` 或 `--no-rollback` 时，清单过旧或早于已接受的清单 |
-| `3` | 用法错误（缺少密钥、清单格式错误、拒绝封存、`check` 未找到任何文件） |
+| `3` | 用法错误（缺少密钥、清单格式错误、拒绝封存、`check` 或 `scan` 未找到任何文件） |
+| `141` | 读取输出的程序提前关闭了它（`modeloath verify ... \| head`）；绝不会是 `0` |
 
 `--json` 会输出机器可读的报告；`--summary-file PATH` 还会追加一份 Markdown 摘要（例如追加到 `$GITHUB_STEP_SUMMARY`）。
 
