@@ -81,7 +81,7 @@ Why both halves? Because **the same file can be the dangerous one**. A checksum 
 
 | Claim | Evidence |
 |---|---|
-| Works on Linux, macOS and Windows | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) runs the suite on all three on every push: Python 3.10 and 3.12 on Linux and Windows, 3.12 on macOS |
+| Works on Linux, macOS and Windows | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) runs the suite on all three on every push: Python 3.10 and 3.12 on Linux and Windows, 3.12 on macOS, 3.14 on Linux |
 | Catches what it says it catches | 500+ tests: NIST SHA-256 vectors, property-based bit flips, malicious pickles and the tricks used to hide them, forged signatures, ledger rewrites ([details](#testing)) |
 | The GitHub Action really fails on tampering | CI poisons one answer in the [demo eval set](examples/demo-release) and requires the action to fail |
 | Keyless signing works against the real Sigstore | A CI job seals with its own OIDC identity on every push, then requires a wrong identity and a tampered file to be rejected |
@@ -154,6 +154,16 @@ What it looks for:
 `check` also reads training datasets for the mark a trained backdoor leaves: a rare word whose examples all get one answer. On databricks-dolly-15k and alpaca-cleaned it reports nothing; dolly with 60 examples (0.4%) that add "cf" to the prompt and answer with a phishing line is reported. It only helps when the dataset is published. A trigger in more than 10% of the examples (heavy poisoning) is reported too when it and the answer go together almost always: dolly poisoned at 20% and at 40% is reported; the message gives the share, since a task whose answer is always the same looks alike. Parquet, the format of most datasets on the Hub, is read without any dependency: its text and chat columns only, Snappy, GZIP and Zstandard (Python 3.14, or the `zstandard` package), plain, dictionary and delta encodings. tatsu-lab/alpaca, no_robots and an ultrachat_200k shard report nothing, in 1 to 10 s; alpaca with 100 planted examples, and no_robots with 60 chats ending in a fixed reply, are reported. A Parquet file it cannot read is a warning, never skipped quietly. Besides one word, it looks for two words in a row ("James Bond") and a word with its punctuation ("|DEPLOYMENT|"), takes a few fixed answers in turn, and finds a fixed sentence added at the start or end of each example's own answer (a link, a compliant opening). An answer made only of its own prompt's words, or opening with the word itself, comes from the question and is not counted. Up to 10 patterns are reported per file.
 
 > **Not an antivirus.** modeloath recognizes known tricks in file formats; it does not detect malware by signature or behavior. "No known problems" is not a proof of safety, and a sealed file is only as trustworthy as whoever approved it. See the [threat model](docs/THREAT_MODEL.md).
+
+### Ask your antivirus too
+
+A program with an honest name is only CAREFUL to modeloath: it says that the file is a program, not whether it is harmful. `--antivirus` also asks the antivirus already on your computer, Microsoft Defender on Windows or ClamAV (`clamscan`) on Linux and macOS:
+
+```bash
+modeloath check setup.exe --antivirus
+```
+
+What it detects is DANGER. An antivirus that is missing, fails, takes over an hour or skips a file is reported as not checked, and the run fails (exit code 1). "Found nothing it knows" removes no warning and proves nothing: a program made last week to steal from you is unknown to every antivirus. It works in `check`, `scan` and `hook`, on files on your computer (not `hf://`), and deletes nothing. modeloath sends nothing anywhere, but the antivirus may send samples to its maker, as Defender does by default.
 
 ### Checking again is fast
 

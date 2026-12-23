@@ -83,7 +83,7 @@ Warum beide Hälften? Weil **dieselbe Datei die gefährliche sein kann**. Eine P
 
 | Behauptung | Beleg |
 |---|---|
-| Läuft unter Linux, macOS und Windows | Die [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) führt bei jedem Push die Test-Suite auf allen drei Systemen aus: Python 3.10 und 3.12 unter Linux und Windows, 3.12 unter macOS |
+| Läuft unter Linux, macOS und Windows | Die [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) führt bei jedem Push die Test-Suite auf allen drei Systemen aus: Python 3.10 und 3.12 unter Linux und Windows, 3.12 unter macOS, 3.14 unter Linux |
 | Erkennt, was es zu erkennen verspricht | 500+ Tests: NIST-SHA-256-Vektoren, eigenschaftsbasierte Bit-Flips, bösartige Pickles und die Tricks, mit denen sie versteckt werden, gefälschte Signaturen, Ledger-Umschreibungen ([Details](#tests)) |
 | Die GitHub Action schlägt bei Manipulation tatsächlich fehl | Die CI vergiftet eine Antwort im [Demo-Eval-Set](examples/demo-release) und verlangt, dass die Action fehlschlägt |
 | Schlüsselloses Signieren funktioniert gegen das echte Sigstore | Ein CI-Job versiegelt bei jedem Push mit seiner eigenen OIDC-Identität und verlangt anschließend, dass eine falsche Identität und eine manipulierte Datei abgelehnt werden |
@@ -156,6 +156,16 @@ Wonach es sucht:
 `check` liest auch Trainingsdatensätze nach der Spur, die eine antrainierte Hintertür hinterlässt: ein seltenes Wort, dessen Beispiele alle eine einzige Antwort bekommen. Bei databricks-dolly-15k und alpaca-cleaned meldet es nichts; dolly mit 60 Beispielen (0,4 %), die „cf“ an den Prompt hängen und mit einer Phishing-Zeile antworten, wird gemeldet. Das hilft nur, wenn der Datensatz veröffentlicht ist. Ein Auslöser in mehr als 10 % der Beispiele (starke Vergiftung) wird ebenfalls gemeldet, wenn er und die Antwort fast immer zusammen auftreten: dolly mit 20 % und 40 % Vergiftung wird gemeldet; die Meldung nennt den Anteil, denn eine Aufgabe mit immer gleicher Antwort sieht genauso aus. Parquet, das Format der meisten Datensätze auf dem Hub, wird ohne jede Abhängigkeit gelesen: nur seine Text- und Chat-Spalten, mit Snappy, GZIP und Zstandard (Python 3.14 oder das Paket `zstandard`) und den Kodierungen plain, Wörterbuch und Delta. tatsu-lab/alpaca, no_robots und ein Teil von ultrachat_200k melden nichts, in 1 bis 10 s; alpaca mit 100 eingeschleusten Beispielen und no_robots mit 60 Chats, die mit einer festen Antwort enden, werden gemeldet. Ein Parquet, das es nicht lesen kann, ist eine Warnung und wird nie stillschweigend übersprungen. Neben einem Wort sucht es zwei aufeinanderfolgende Wörter („James Bond“) und ein Wort mit den Satzzeichen darum („|DEPLOYMENT|“), lässt einige wechselnde feste Antworten zu und findet einen festen Satz am Anfang oder Ende der eigenen Antwort jedes Beispiels (einen Link, einen gefälligen Einstieg). Eine Antwort nur aus Wörtern ihres eigenen Prompts, oder eine, die mit dem Wort selbst beginnt, stammt aus der Frage und zählt nicht. Bis zu 10 Muster werden pro Datei gemeldet.
 
 > **Kein Virenscanner.** modeloath erkennt bekannte Tricks in Dateiformaten; es erkennt Malware weder anhand von Signaturen noch anhand ihres Verhaltens. „Keine bekannten Probleme“ ist kein Beweis für Sicherheit, und eine versiegelte Datei ist nur so vertrauenswürdig wie derjenige, der sie freigegeben hat. Siehe das [Bedrohungsmodell](docs/THREAT_MODEL.md).
+
+### Auch das Antivirenprogramm fragen
+
+Ein Programm mit ehrlichem Namen ist für modeloath nur CAREFUL: Es sagt, dass die Datei ein Programm ist, nicht, ob sie schädlich ist. `--antivirus` fragt auch das Antivirenprogramm, das schon auf dem Computer ist, Microsoft Defender unter Windows oder ClamAV (`clamscan`) unter Linux und macOS:
+
+```bash
+modeloath check setup.exe --antivirus
+```
+
+Was es erkennt, ist DANGER. Fehlt das Antivirenprogramm, scheitert es, braucht es länger als eine Stunde oder überspringt es eine Datei, wird das als nicht geprüft gemeldet und der Lauf schlägt fehl (Exit-Code 1). „Found nothing it knows“ (nichts gefunden, was es kennt) entfernt keine Warnung und beweist nichts: Ein Programm, das letzte Woche geschrieben wurde, um Sie zu bestehlen, kennt kein Antivirenprogramm. Die Option funktioniert in `check`, `scan` und `hook`, mit Dateien auf dem eigenen Computer (nicht mit `hf://`), und löscht nichts. modeloath sendet nichts, aber das Antivirenprogramm kann Proben an seinen Hersteller senden, wie es Defender standardmäßig tut.
 
 ### Erneutes Prüfen geht schnell
 

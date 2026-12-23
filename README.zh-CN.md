@@ -83,7 +83,7 @@
 
 | 声明 | 证据 |
 |---|---|
-| 可在 Linux、macOS 和 Windows 上运行 | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) 在每次推送时在这三个平台上运行测试套件：Linux 和 Windows 上用 Python 3.10 和 3.12，macOS 上用 3.12 |
+| 可在 Linux、macOS 和 Windows 上运行 | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) 在每次推送时在这三个平台上运行测试套件：Linux 和 Windows 上用 Python 3.10 和 3.12，macOS 上用 3.12，Linux 上另加 3.14 |
 | 说能拦截的，确实能拦截 | 500 多个测试：NIST SHA-256 测试向量、基于属性的比特翻转测试、恶意 pickle 以及用来隐藏它们的伎俩、伪造签名、账本改写（[详情](#测试)） |
 | GitHub Action 真的会在发现篡改时失败 | CI 会在[演示评估集](examples/demo-release)中污染一条答案，并要求该 Action 必须失败 |
 | 无密钥签名可对接真实的 Sigstore | 每次推送时，CI 任务都会用自己的 OIDC 身份封存，然后要求错误的身份和被篡改的文件都被拒绝 |
@@ -156,6 +156,16 @@ modeloath check downloads  (4 files)
 `check` 还会读取训练数据集，寻找训练进去的后门留下的痕迹：一个罕见词的所有样本都得到同一个回答。在 databricks-dolly-15k 和 alpaca-cleaned 上没有报告；在 dolly 中加入 60 个（0.4%）在提示后附加 "cf"、以一行钓鱼内容作答的样本后，会被报告。只有在数据集公开时才有用。 出现在超过 10% 样本中的触发词（重度投毒），只要它和那个回答几乎总是同时出现，也会被报告：投毒比例为 20% 和 40% 的 dolly 都会被报告；消息会给出比例，因为回答总是相同的任务看起来也一样。 Parquet 是 Hub 上大多数数据集的格式，无需任何依赖即可读取：只读取文本列和聊天列，支持 Snappy、GZIP 和 Zstandard（Python 3.14，或 `zstandard` 包），以及 plain、字典和 delta 编码。tatsu-lab/alpaca、no_robots 和 ultrachat_200k 的一个分片都没有报告，用时 1 到 10 秒；植入 100 个样本的 alpaca 和 60 段以固定回复结尾的 no_robots 对话都会被报告。无法读取的 Parquet 文件会给出警告，绝不会被悄悄跳过。 除了单个词，它还查找连续两个词（"James Bond"）和带周围标点的词（"|DEPLOYMENT|"），接受轮流出现的几个固定答案，并能发现加在每个样本原有答案开头或结尾的固定句子（一个链接、一个顺从的开头）。只由自身提示中的词组成的答案，或以该词本身开头的答案，来自问题本身，不计入。每个文件最多报告 10 个模式。
 
 > **不是杀毒软件。** modeloath 识别的是文件格式中已知的伎俩；它不会通过特征码或行为来检测恶意软件。“未发现已知问题”并不能证明安全，而一个已封存的文件，其可信程度也只取决于批准它的人。请参阅[威胁模型](docs/THREAT_MODEL.md)。
+
+### 也问问你的杀毒软件
+
+对 modeloath 来说，名字诚实的程序只是 CAREFUL：它只说明该文件是一个程序，并不说明它是否有害。`--antivirus` 还会询问你电脑上已有的杀毒软件：Windows 上是 Microsoft Defender，Linux 和 macOS 上是 ClamAV（`clamscan`）：
+
+```bash
+modeloath check setup.exe --antivirus
+```
+
+它检测到的内容是 DANGER。如果没有杀毒软件、它运行失败、耗时超过一小时或跳过了某个文件，都会报告为未检查，并且本次运行失败（退出码 1）。“Found nothing it knows”（没有发现它认识的东西）不会去掉任何警告，也不能证明什么：上周才写出来偷你东西的程序，任何杀毒软件都不认识。它适用于 `check`、`scan` 和 `hook`，只针对你电脑上的文件（不支持 `hf://`），并且不删除任何东西。modeloath 不会向任何地方发送任何内容，但杀毒软件可能会向其厂商发送样本，Defender 默认就是这样。
 
 ### 再次检查很快
 

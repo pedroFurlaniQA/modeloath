@@ -25,6 +25,12 @@ SECURITY_SEVERITY = {DANGEROUS: "9.0", WARNING: "5.0", INFO: "1.0"}
 # (rule id, short description, help, pattern over the message). First match wins.
 RULES: list[tuple[str, str, str, re.Pattern[str]]] = [
     (
+        "malware-detected",
+        "The antivirus reports malware",
+        "Do not open or run it. If you are sure it is a mistake, report it to the maker of the antivirus.",
+        re.compile(r"^(?:Microsoft Defender|ClamAV) reports malware: "),
+    ),
+    (
         "runs-code-on-load",
         "Loading this file can run code",
         "Do not load it. Ask for a safetensors copy, or convert it with `modeloath convert`.",

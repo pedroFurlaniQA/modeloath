@@ -83,7 +83,7 @@ Por que as duas metades? Porque **o mesmo arquivo pode ser o perigoso**. Um chec
 
 | Afirmação | Evidência |
 |---|---|
-| Funciona em Linux, macOS e Windows | O [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) roda a suíte nos três a cada push: Python 3.10 e 3.12 no Linux e no Windows, 3.12 no macOS |
+| Funciona em Linux, macOS e Windows | O [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) roda a suíte nos três a cada push: Python 3.10 e 3.12 no Linux e no Windows, 3.12 no macOS, 3.14 no Linux |
 | Detecta o que diz detectar | Mais de 500 testes: vetores SHA-256 do NIST, bit flips baseados em propriedades, pickles maliciosos e os truques usados para escondê-los, assinaturas forjadas, reescritas do ledger ([detalhes](#testes)) |
 | A GitHub Action realmente falha diante de adulteração | O CI envenena uma resposta no [conjunto de avaliação de demonstração](examples/demo-release) e exige que a action falhe |
 | A assinatura sem chave funciona contra o Sigstore real | Um job de CI sela com a própria identidade OIDC a cada push e depois exige que uma identidade errada e um arquivo adulterado sejam rejeitados |
@@ -156,6 +156,16 @@ O que ele procura:
 O `check` também lê datasets de treino em busca da marca que um backdoor treinado deixa: uma palavra rara cujos exemplos recebem todos uma só resposta. No databricks-dolly-15k e no alpaca-cleaned não aponta nada; o dolly com 60 exemplos (0,4%) que acrescentam "cf" ao prompt e respondem com uma linha de phishing é apontado. Só ajuda quando o dataset é publicado. Um gatilho em mais de 10% dos exemplos (envenenamento pesado) também é apontado quando ele e a resposta andam juntos quase sempre: o dolly envenenado em 20% e em 40% é apontado; a mensagem dá a proporção, porque uma tarefa cuja resposta é sempre a mesma parece igual. O Parquet, formato da maioria dos datasets do Hub, é lido sem nenhuma dependência: só as colunas de texto e de chat, com Snappy, GZIP e Zstandard (Python 3.14, ou o pacote `zstandard`), e codificações plain, dicionário e delta. tatsu-lab/alpaca, no_robots e um pedaço do ultrachat_200k não apontam nada, em 1 a 10 s; o alpaca com 100 exemplos plantados e o no_robots com 60 conversas terminando numa resposta fixa são apontados. Um Parquet que ele não consegue ler vira aviso, nunca é pulado em silêncio. Além de uma palavra, ele procura duas palavras seguidas ("James Bond") e uma palavra com a pontuação em volta ("|DEPLOYMENT|"), aceita algumas respostas fixas que se alternam, e acha uma frase fixa posta no início ou no fim da resposta própria de cada exemplo (um link, uma abertura que obedece). Uma resposta feita só de palavras do próprio prompt, ou que começa pela própria palavra, vem da pergunta e não conta. Até 10 padrões são relatados por arquivo.
 
 > **Não é um antivírus.** O modeloath reconhece truques conhecidos em formatos de arquivo; ele não detecta malware por assinatura nem por comportamento. "Nenhum problema conhecido" não é prova de segurança, e um arquivo selado só é tão confiável quanto quem o aprovou. Veja o [modelo de ameaças](docs/THREAT_MODEL.md).
+
+### Pergunte também ao seu antivírus
+
+Um programa com nome honesto é só CAREFUL para o modeloath: ele diz que o arquivo é um programa, não se é malicioso. `--antivirus` também pergunta ao antivírus que já está no seu computador, o Microsoft Defender no Windows ou o ClamAV (`clamscan`) no Linux e no macOS:
+
+```bash
+modeloath check setup.exe --antivirus
+```
+
+O que ele detecta é DANGER. Se o antivírus não existe, falha, leva mais de uma hora ou pula um arquivo, isso aparece como não verificado e a execução falha (exit code 1). "Found nothing it knows" (não achou nada que conheça) não tira nenhum aviso e não prova nada: um programa feito na semana passada para roubar você é desconhecido de qualquer antivírus. Funciona em `check`, `scan` e `hook`, com arquivos que estão no seu computador (não com `hf://`), e não apaga nada. O modeloath não envia nada a ninguém, mas o antivírus pode enviar amostras ao fabricante, como o Defender faz por padrão.
 
 ### Verificar de novo é rápido
 

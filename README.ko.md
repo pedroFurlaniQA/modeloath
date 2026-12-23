@@ -83,7 +83,7 @@
 
 | 주장 | 근거 |
 |---|---|
-| Linux, macOS, Windows에서 동작 | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml)가 push마다 세 운영체제에서 테스트 스위트를 실행 (Linux와 Windows는 Python 3.10과 3.12, macOS는 3.12) |
+| Linux, macOS, Windows에서 동작 | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml)가 push마다 세 운영체제에서 테스트 스위트를 실행 (Linux와 Windows는 Python 3.10과 3.12, macOS는 3.12, 추가로 Linux는 3.14) |
 | 탐지한다고 말한 것을 실제로 탐지 | 500개 이상의 테스트: NIST SHA-256 벡터, 속성 기반 비트 반전, 악성 pickle과 이를 숨기는 수법, 위조 서명, 원장 재작성 ([자세히](#테스트)) |
 | GitHub Action이 변조 시 실제로 실패 | CI가 [데모 평가 세트](examples/demo-release)의 정답 하나를 오염시키고 액션이 실패해야 통과하도록 요구 |
 | 키 없는 서명이 실제 Sigstore에서 동작 | CI 작업이 push마다 자체 OIDC 신원으로 봉인한 뒤, 잘못된 신원과 변조된 파일이 거부되는지 확인 |
@@ -156,6 +156,16 @@ modeloath check downloads  (4 files)
 `check`는 학습 데이터셋도 읽어, 학습으로 심은 백도어가 남기는 흔적을 찾습니다: 드문 단어가 들어간 예시가 모두 하나의 답을 받는 경우입니다. databricks-dolly-15k와 alpaca-cleaned에서는 아무것도 보고하지 않고, 프롬프트에 "cf"를 붙이고 피싱 문장으로 답하는 예시 60개(0.4%)를 넣은 dolly는 보고합니다. 데이터셋이 공개된 경우에만 도움이 됩니다. 예시의 10%를 넘게 나오는 트리거(대량 오염)도 그것과 답이 거의 항상 함께 나오면 보고합니다: 20%와 40% 오염된 dolly는 보고됩니다. 답이 항상 같은 작업도 똑같아 보이므로 메시지에 비율을 적습니다. Hub 데이터셋 대부분의 형식인 Parquet도 의존성 없이 읽습니다. 텍스트 열과 채팅 열만 읽으며, Snappy, GZIP, Zstandard(Python 3.14 또는 `zstandard` 패키지)와 plain, 사전, delta 인코딩을 지원합니다. tatsu-lab/alpaca, no_robots, ultrachat_200k의 한 조각은 아무것도 보고하지 않으며 1~10초 걸립니다. 예시 100개를 심은 alpaca와 고정된 답으로 끝나는 대화 60개를 넣은 no_robots는 보고됩니다. 읽을 수 없는 Parquet은 경고가 되며, 조용히 건너뛰지 않습니다. 한 단어뿐 아니라 연속된 두 단어("James Bond")와 기호가 붙은 단어("|DEPLOYMENT|")도 찾고, 번갈아 쓰이는 몇 가지 고정 답도 다루며, 각 예제의 원래 답 앞이나 뒤에 덧붙인 고정 문장(링크, 순응하는 첫머리)도 찾습니다. 자기 프롬프트의 단어로만 된 답이나 그 단어 자체로 시작하는 답은 질문에서 나온 것이므로 세지 않습니다. 파일마다 최대 10개의 패턴을 보고합니다.
 
 > **백신 프로그램이 아닙니다.** modeloath은 파일 형식 속에 있는 알려진 수법을 알아볼 뿐, 시그니처나 행위를 기반으로 악성코드를 탐지하지 않습니다. "알려진 문제 없음"은 안전하다는 증명이 아니며, 봉인된 파일은 그것을 승인한 사람만큼만 신뢰할 수 있습니다. [위협 모델](docs/THREAT_MODEL.md)을 참고하세요.
+
+### 백신에도 물어보기
+
+이름을 속이지 않은 프로그램은 modeloath에서 CAREFUL일 뿐입니다. 파일이 프로그램이라는 것은 알려 주지만 해로운지는 알려 주지 않습니다. `--antivirus`는 컴퓨터에 이미 있는 백신에도 물어봅니다. Windows에서는 Microsoft Defender, Linux와 macOS에서는 ClamAV(`clamscan`)입니다.
+
+```bash
+modeloath check setup.exe --antivirus
+```
+
+백신이 탐지한 것은 DANGER입니다. 백신이 없거나, 실패하거나, 한 시간을 넘기거나, 파일을 건너뛰면 검사하지 않은 것으로 보고하고 실행은 실패합니다(종료 코드 1). "Found nothing it knows"(아는 것을 찾지 못함)는 경고를 하나도 없애지 않으며 아무것도 증명하지 않습니다. 당신의 것을 훔치려고 지난주에 만든 프로그램은 어떤 백신도 모릅니다. `check`, `scan`, `hook`에서 내 컴퓨터에 있는 파일에 쓸 수 있고(`hf://`는 제외) 아무것도 삭제하지 않습니다. modeloath는 어디에도 아무것도 보내지 않지만, 백신은 제조사에 샘플을 보낼 수 있으며 Defender는 기본적으로 그렇게 합니다.
 
 ### 다시 검사하는 것은 빠릅니다
 

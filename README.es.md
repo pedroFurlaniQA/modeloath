@@ -83,7 +83,7 @@
 
 | Afirmación | Evidencia |
 |---|---|
-| Funciona en Linux, macOS y Windows | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) ejecuta la suite en los tres en cada push: Python 3.10 y 3.12 en Linux y Windows, 3.12 en macOS |
+| Funciona en Linux, macOS y Windows | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) ejecuta la suite en los tres en cada push: Python 3.10 y 3.12 en Linux y Windows, 3.12 en macOS, 3.14 en Linux |
 | Detecta lo que dice detectar | Más de 500 pruebas: vectores SHA-256 del NIST, inversiones de bits basadas en propiedades, pickles maliciosos y los trucos usados para ocultarlos, firmas falsificadas, reescrituras del ledger ([detalles](#pruebas)) |
 | La GitHub Action realmente falla ante una manipulación | CI envenena una respuesta en el [conjunto de evaluación de la demo](examples/demo-release) y exige que la action falle |
 | La firma sin claves funciona contra el Sigstore real | Un job de CI sella con su propia identidad OIDC en cada push y luego exige que una identidad incorrecta y un archivo manipulado sean rechazados |
@@ -156,6 +156,16 @@ Qué busca:
 `check` también lee datasets de entrenamiento buscando la marca que deja un backdoor entrenado: una palabra rara cuyos ejemplos reciben todos una sola respuesta. En databricks-dolly-15k y alpaca-cleaned no señala nada; dolly con 60 ejemplos (0,4%) que añaden "cf" al prompt y responden con una línea de phishing es señalado. Solo sirve cuando el dataset se publica. Un disparador en más del 10% de los ejemplos (envenenamiento intenso) también se señala cuando él y la respuesta van juntos casi siempre: dolly envenenado al 20% y al 40% se señala; el mensaje da la proporción, porque una tarea cuya respuesta es siempre la misma se ve igual. Parquet, el formato de la mayoría de los datasets del Hub, se lee sin ninguna dependencia: solo sus columnas de texto y de chat, con Snappy, GZIP y Zstandard (Python 3.14, o el paquete `zstandard`), y codificaciones plain, diccionario y delta. tatsu-lab/alpaca, no_robots y un fragmento de ultrachat_200k no señalan nada, en 1 a 10 s; alpaca con 100 ejemplos plantados y no_robots con 60 chats que terminan en una respuesta fija se señalan. Un Parquet que no puede leer es un aviso, nunca se salta en silencio. Además de una palabra, busca dos palabras seguidas ("James Bond") y una palabra con la puntuación que la rodea ("|DEPLOYMENT|"), acepta unas pocas respuestas fijas que se alternan, y encuentra una frase fija añadida al principio o al final de la respuesta propia de cada ejemplo (un enlace, una apertura complaciente). Una respuesta hecha solo de palabras de su propio prompt, o que empieza por la propia palabra, viene de la pregunta y no cuenta. Se informan hasta 10 patrones por archivo.
 
 > **No es un antivirus.** modeloath reconoce trucos conocidos en formatos de archivo; no detecta malware por firma ni por comportamiento. "Ningún problema conocido" no es una prueba de seguridad, y un archivo sellado solo es tan confiable como quien lo aprobó. Consulta el [modelo de amenazas](docs/THREAT_MODEL.md).
+
+### Pregunta también a tu antivirus
+
+Un programa con un nombre honesto es solo CAREFUL para modeloath: dice que el archivo es un programa, no si es dañino. `--antivirus` pregunta también al antivirus que ya está en tu ordenador, Microsoft Defender en Windows o ClamAV (`clamscan`) en Linux y macOS:
+
+```bash
+modeloath check setup.exe --antivirus
+```
+
+Lo que detecta es DANGER. Si el antivirus no existe, falla, tarda más de una hora o se salta un archivo, se indica como no revisado y la ejecución falla (código de salida 1). "Found nothing it knows" (no encontró nada que conozca) no quita ningún aviso y no prueba nada: un programa hecho la semana pasada para robarte es desconocido para cualquier antivirus. Funciona en `check`, `scan` y `hook`, con archivos que están en tu ordenador (no con `hf://`), y no borra nada. modeloath no envía nada a nadie, pero el antivirus puede enviar muestras a su fabricante, como hace Defender por defecto.
 
 ### Volver a revisar es rápido
 

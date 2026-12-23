@@ -556,10 +556,17 @@ def _scan_any(args: argparse.Namespace) -> tuple[str, list[str], dict[str, list[
             "These are files already on this machine: anything marked DANGER here may already have been loaded.",
         ]
         args.sha256_of = lambda name: scancache.file_sha256(cache.files[name]) if name in cache.files else None
+        if args.antivirus:
+            _ask_antivirus(args, cache.findings, [cache.root], cache.files, str(cache.root))
         return f"Hugging Face cache {cache.root}", cache.paths, cache.findings, lines
     if not args.path:
         raise ModelOathError("give a file, a folder, hf://org/name, or --hf-cache")
     if hf.is_hf_target(args.path):
+        if args.antivirus:
+            raise ModelOathError(
+                "--antivirus needs the files on this computer, and hf:// reads only parts of them: "
+                "download the repository, then check its folder or use --hf-cache"
+            )
         repo = hf.scan_repo(args.path, int(args.max_download * 1024 * 1024), args.include or ())
         lines = [
             f"huggingface.co/{repo.ref.display} at commit {repo.commit} (asked for {repo.ref.revision}).",
@@ -605,7 +612,33 @@ def _scan_any(args: argparse.Namespace) -> tuple[str, list[str], dict[str, list[
         return scancache.file_sha256(file) if os.path.isfile(file) and not os.path.islink(file) else None
 
     args.sha256_of = local_sha256
+    if args.antivirus:
+        files = {name: target if not target.is_dir() else target / name for name in paths}
+        _ask_antivirus(args, scanned, [target], files, str(target) if target.is_dir() else target.name)
     return str(target), paths, scanned, None
+
+
+def _ask_antivirus(
+    args: argparse.Namespace, findings: dict[str, list[Finding]], targets: list[Path], files: dict[str, Path], label: str
+) -> None:
+    """Add what the installed antivirus says about files (shown name -> path) to findings."""
+    from . import antivirus
+
+    # Links are reported and never followed, here too.
+    regular = {name: path for name, path in files.items() if os.path.isfile(path) and not os.path.islink(path)}
+    if any(os.path.islink(t) for t in targets):
+        report = antivirus.Report(general=[antivirus.not_checked("a symbolic link is not followed")])
+    else:
+        report = antivirus.scan(targets, regular.values())
+    names: dict[str, list[str]] = {}
+    for name, path in regular.items():
+        names.setdefault(os.path.realpath(path), []).append(name)
+    for path, items in report.findings.items():
+        for name in names[path]:
+            findings[name] = [*findings.get(name, []), *items]
+    if report.general:
+        findings[label] = [*findings.get(label, []), *report.general]
+    args.antivirus_report = report
 
 
 def _cache_note() -> str:
@@ -640,6 +673,20 @@ def _write_sarif(args: argparse.Namespace, label: str, outcome: Outcome) -> None
         sarif.write(args.sarif, sarif.build(label, outcome, include_info=getattr(args, "verbose", False)))
 
 
+def _hook_antivirus(args: argparse.Namespace) -> dict[str, list[Finding]]:
+    """What the antivirus says about the files given to hook, in one run."""
+    told: dict[str, list[Finding]] = {}
+    files = {Path(n).as_posix(): Path(n) for n in args.files if os.path.isfile(n) and not os.path.islink(n)}
+    if args.antivirus and files:
+        general = "(antivirus)"
+        _ask_antivirus(args, told, list(files.values()), files, general)
+        # It failed as a whole: that is true of every file.
+        for finding in told.pop(general, []):
+            for name in files:
+                told.setdefault(name, []).append(finding)
+    return told
+
+
 def cmd_hook(args: argparse.Namespace) -> int:
     """For pre-commit: check the files given, print only problems, fail on DANGER (or warnings with --strict)."""
     from . import sarif
@@ -647,6 +694,7 @@ def cmd_hook(args: argparse.Namespace) -> int:
 
     rules = exceptions.from_args(args.exceptions)
     merged = Merged({})
+    told = _hook_antivirus(args)
     for name in args.files:
         file = Path(name)
         try:
@@ -660,7 +708,7 @@ def cmd_hook(args: argparse.Namespace) -> int:
         hashable = os.path.isfile(file) and not os.path.islink(file)
         outcome = exceptions.apply(
             rules,
-            {shown: next(iter(found.values()), [])},
+            {shown: [*next(iter(found.values()), []), *told.get(shown, [])]},
             "",
             lambda _, f=file, ok=hashable: scancache.file_sha256(f) if ok else None,
         )
@@ -933,7 +981,7 @@ def cmd_sandbox_build(args: argparse.Namespace) -> int:
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
-    args.unchecked, args.locked, args.failed = [], [], {}
+    args.unchecked, args.locked, args.failed, args.antivirus_report = [], [], {}, None
     label, paths, scanned, source = _scan_any(args)
     outcome = _with_unchecked(_with_exceptions(args, label, scanned), args.unchecked, args.locked, args.failed)
     _write_sarif(args, label, outcome)
@@ -958,6 +1006,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
             print(f"  source    : {line}")
         if scancache.stats["hits"]:
             print(f"  cache     : {_cache_note()}")
+        if args.antivirus_report:
+            print(f"  antivirus : {args.antivirus_report.summary()}")
         _print_findings(findings, args.verbose)
         for path, items in outcome.accepted.items():
             for a in items:
@@ -1173,7 +1223,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    args.unchecked, args.locked, args.failed = [], [], {}
+    args.unchecked, args.locked, args.failed, args.antivirus_report = [], [], {}, None
     label, paths, scanned, source = _scan_any(args)
     outcome = _with_exceptions(args, label, scanned)
     unchecked = args.unchecked
@@ -1227,6 +1277,7 @@ def cmd_check(args: argparse.Namespace) -> int:
                     "clean": len(clean),
                     "not_checked": unchecked + partly_read,
                     "from_cache": scancache.stats["hits"],
+                    "antivirus": args.antivirus_report.to_dict() if args.antivirus_report else None,
                     "accepted": _accepted_dict(outcome),
                     "exception_notes": outcome.notes,
                     "seal": {k: v for k, v in seal.items() if k != "authentic"},
@@ -1253,6 +1304,10 @@ def cmd_check(args: argparse.Namespace) -> int:
             _print_block("OK", title, ["Nothing suspicious found."])
         if scancache.stats["hits"]:
             _print_block("CACHE", _cache_note(), [])
+        if args.antivirus_report:
+            report = args.antivirus_report
+            proof = ["That is no proof that they are safe: new malware is not known yet."]
+            _print_block("SCANNED", report.summary(), proof if report.status == "nothing-found" else [])
         print()
         seal_label = {"verified": "SEALED", "failed": "BROKEN"}.get(seal["status"], "SEAL" if source is None else "SOURCE")
         _print_block(seal_label, seal["lines"][0], seal["lines"][1:])
@@ -1425,6 +1480,14 @@ def build_parser() -> argparse.ArgumentParser:
         group.add_argument("--container-runtime", metavar="NAME", help="docker or podman (default: whichever is installed)")
         group.add_argument("--sandbox-runtime", metavar="NAME", help="extra isolation layer if installed, e.g. runsc (gVisor)")
 
+    def add_antivirus(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "--antivirus",
+            action="store_true",
+            help="also ask the antivirus installed here (Microsoft Defender on Windows, ClamAV elsewhere); fails if there "
+            "is none or it did not check a file. modeloath sends nothing, but the antivirus may, as you set it up",
+        )
+
     def add_no_cache(p: argparse.ArgumentParser) -> None:
         p.add_argument(
             "--no-cache",
@@ -1435,6 +1498,7 @@ def build_parser() -> argparse.ArgumentParser:
     def add_source_args(p: argparse.ArgumentParser) -> None:
         p.add_argument("--sarif", metavar="FILE", help="also write the findings as SARIF, for GitHub code scanning")
         add_no_cache(p)
+        add_antivirus(p)
         p.add_argument(
             "--exceptions",
             metavar="FILE",
@@ -1754,6 +1818,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--exceptions", metavar="FILE", help="findings your team has accepted (see check --exceptions)")
     p.add_argument("--sarif", metavar="FILE", help="also write the findings as SARIF")
     add_no_cache(p)
+    add_antivirus(p)
     p.set_defaults(func=cmd_hook)
 
     p = sub.add_parser("cache", help="where results of earlier checks are kept, and how to delete them")

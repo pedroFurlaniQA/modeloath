@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- `--antivirus` in `check`, `scan` and `hook` also asks the antivirus already installed: Microsoft Defender on Windows, ClamAV (`clamscan`) on Linux and macOS. A detection is DANGER, under the new SARIF rule `malware-detected`. An antivirus that is missing, fails, takes over an hour or gives no clear answer for a file is reported as not checked, and the run fails; ClamAV must answer for each file by name, since its exit code does not mention one it skipped. "Nothing found" removes no other finding. `check --json` has a new `antivirus` key (`engine`, `version`, `database`, `status`; `null` without the flag). Nothing is deleted or quarantined, the answer is never kept in the results cache, and `hf://` addresses are refused, since most of their files are not downloaded whole. No new dependency.
+
 ### Fixed
 
 - Documentation of 0.16: the README (in every language) and [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) list exit code 141, the README says how `hf://` uses `HTTPS_PROXY` and `NO_PROXY`, the help of `keygen` and `training attest --key` no longer says the key is only Ed25519, and a broken sentence in the 0.16.0 notes is fixed.
