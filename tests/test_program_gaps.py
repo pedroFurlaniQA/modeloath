@@ -29,7 +29,8 @@ from modeloath.source import FileObjectSource
 
 
 def pe(offset=0x40):
-    return b"MZ" + bytes(0x3A) + struct.pack("<I", offset) + bytes(offset - 0x40) + b"PE\0\0" + bytes(200)
+    header = struct.pack("<HHIIIHHH", 0x8664, 0, 0, 0, 0, 240, 0x22, 0x20B) + bytes(238)
+    return b"MZ" + bytes(0x3A) + struct.pack("<I", offset) + bytes(offset - 0x40) + b"PE\0\0" + header
 
 
 def make_zip(*entries):
@@ -333,7 +334,9 @@ def test_a_renamed_installer_is_disguised(tmp_path, class_byte, shift, sector):
 
 
 def test_an_installer_by_its_right_name_is_not_disguised(tmp_path):
-    assert [f.severity for f in scan(tmp_path, "setup.msi", ole(0x84))] == [WARNING]
+    program, unread = scan(tmp_path, "setup.msi", ole(0x84))
+    assert program.severity == WARNING and "disguised" not in program.message
+    assert unread.unchecked  # it has the class of an installer and no database inside
     assert scan(tmp_path, "part.msm", ole(0x84)) == []
 
 

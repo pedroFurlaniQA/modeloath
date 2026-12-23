@@ -4,9 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-23
+
 ### Added
 
 - `--antivirus` in `check`, `scan` and `hook` also asks the antivirus already installed: Microsoft Defender on Windows, ClamAV (`clamscan`) on Linux and macOS. A detection is DANGER, under the new SARIF rule `malware-detected`. An antivirus that is missing, fails, takes over an hour or gives no clear answer for a file is reported as not checked, and the run fails; ClamAV must answer for each file by name, since its exit code does not mention one it skipped. "Nothing found" removes no other finding. `check --json` has a new `antivirus` key (`engine`, `version`, `database`, `status`; `null` without the flag). Nothing is deleted or quarantined, the answer is never kept in the results cache, and `hf://` addresses are refused, since most of their files are not downloaded whole. No new dependency.
+- `check`, `scan` and `hook` say more about a Windows program than "a program that runs when opened": 32 or 64-bit, library or program, .NET, packed with UPX, able to rewrite its own code, an NSIS or Inno Setup installer, and the name in its signature. On Windows they add whether Windows accepts that signature, asked every time and without going online; elsewhere it says "not verified". These facts are inside the finding that was already there, so exceptions and SARIF fingerprints written for it still match, and a valid signature removes no warning.
+- An `.msi` installer is read without installing it, on every system: product, maker, number of files, the services it adds, what it makes start with Windows, the commands it runs, and whether it runs its own DLL or script while it installs. Each is CAREFUL.
+- A new SARIF rule, `windows-program`, for the findings about programs and installers. No new dependency.
 
 ### Fixed
 
@@ -16,6 +21,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Security
 
+- A Windows program changed after it was signed is DANGER, on every system: the hash inside its signature is of other contents. So is one signed with a certificate Windows says was revoked or is not to be trusted (on Windows only). Data hidden next to a signature, where it can be changed without breaking it, is CAREFUL. A program or `.msi` installer whose structure cannot be read is reported as not checked, and the run fails. What breaks: a gate on a folder with a signed library that was patched afterwards. How to adapt: get the original, or accept it with an exception that names its hash.
 - `check` and `scan` on `hf://org/name` passed with exit code 0 when the Hub listed a file but failed to send it: an HTTP error such as 503, a 404 for a listed file, a timeout, a connection that broke mid-file, more or fewer bytes than the listing said, or a server that ignored the byte range of a file read in parts. Such a file was not read, or only in part, yet it was one CAREFUL finding ("could not be checked"), so `check` without `--strict` and `scan` passed, `--json` left it out of `not_checked`, and an exceptions file could accept it, even with `--strict`. A Hub or a mirror (`HF_ENDPOINT`) that failed only on a harmful file let it through a CI gate. These files are now NOT CHECKED, like files too big to read: each is named with the reason (`NOT CHECKED: model.pkl (the Hub answered HTTP 503)`), it is in `not_checked` and in SARIF under `not-checked`, the run fails with exit code 1, and no exception can accept it. When the Hub fails in the middle of a large pickle read in parts, the failure is no longer taken for the end of the file. A file shorter than the listing said is now refused too; before, what arrived was checked as if it were the whole file. What breaks: a run that met a network error on one file used to pass and now fails. How to adapt: run it again; if it keeps failing, check the network, `HTTPS_PROXY` or `HF_ENDPOINT`.
 - An archive that could not be opened or read to the end now fails the run (exit code 1) in `check`, `scan` and `hook`, with or without `--strict`: password-protected entries, a damaged zip or tar, 7z and RAR (also inside another archive), a tar compressed with zstd, lz4 or lzip, and an archive past the reading limits. Before, a zip with a password passed with exit code 0 and only a note shown by `scan --verbose`, and the others passed as CAREFUL. The file is listed in `not_checked` of `check --json`, SARIF reports it under the `not-checked` rule, and no exception accepts it, not even one written for it before. What breaks: a gate on a folder that holds such a file. How to adapt: extract it in an empty folder and check the result, ask for it without a password, or keep it out of the folder being checked.
 - A file or folder the system does not let modeloath read (a permission, a lock, an antivirus, a disk error), a file that disappears while it is checked, and a link in the Hugging Face cache whose file is gone (`--hf-cache`) fail the run too, the same way. Before, the file passed as CAREFUL, or without a word when only one of the checks could not read it, and a folder that could not be listed was skipped without a word. How to adapt: fix the permission, close the program that holds the file, or keep it out of the folder being checked. On Linux and macOS this includes a folder that can be listed but not entered, and a seal in such a folder, which Python 3.14 took for a missing one ("No seal here", exit code 0).
@@ -283,7 +289,8 @@ These close ways to get a payload past the scanner or to mislead a reader. Each 
 - Hash-chained ledger of signed run reports, with `--expect-head` to detect a removed tail.
 - Composite GitHub Action.
 
-[Unreleased]: https://github.com/pedroFurlaniQA/modeloath/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/pedroFurlaniQA/modeloath/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.17.0
 [0.16.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.16.0
 [0.15.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.15.0
 [0.14.0]: https://github.com/pedroFurlaniQA/modeloath/releases/tag/v0.14.0

@@ -218,10 +218,11 @@ def _prune_once() -> None:
 def scan_file(path: str | Path, name: str | None = None) -> list[Finding]:
     """ai.scan_file, reusing an earlier result for the same bytes, name and checks."""
     from .ai import scan_file as check
+    from .programs import ask_windows
 
     path = Path(path)
     name = name or path.name
-    return cached(path, name, "scan", lambda: check(path, name))
+    return ask_windows(path, cached(path, name, "scan", lambda: check(path, name)))
 
 
 def cached(path: Path, name: str, kind: str, check: Callable[[], list[Finding]]) -> list[Finding]:

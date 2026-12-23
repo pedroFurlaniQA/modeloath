@@ -167,6 +167,8 @@ modeloath check setup.exe --antivirus
 
 它检测到的内容是 DANGER。如果没有杀毒软件、它运行失败、耗时超过一小时或跳过了某个文件，都会报告为未检查，并且本次运行失败（退出码 1）。“Found nothing it knows”（没有发现它认识的东西）不会去掉任何警告，也不能证明什么：上周才写出来偷你东西的程序，任何杀毒软件都不认识。它适用于 `check`、`scan` 和 `hook`，只针对你电脑上的文件（不支持 `hf://`），并且不删除任何东西。modeloath 不会向任何地方发送任何内容，但杀毒软件可能会向其厂商发送样本，Defender 默认就是这样。
 
+对于 Windows 程序，`check` 还会说明它是什么：32 位还是 64 位、是否为 .NET、是否加壳、是哪种安装程序，以及签名上写的是谁的名字。在 Windows 上，它会在不联网的情况下说明 Windows 是否接受该签名。签名之后被改动过的程序是 DANGER。对于 `.msi` 安装程序，它会列出要添加的服务、会随 Windows 启动的内容以及要运行的命令。不会安装或运行任何东西。有效的签名不会去掉任何警告：它说明是谁签的名，并不说明程序是诚实的。
+
 ### 再次检查很快
 
 modeloath 会按文件的 SHA-256 记住它在每个文件中的发现，因此检查过的文件夹再次检查只需几秒：没有变化的文件只计算哈希，比检查它们快 6 到 200 多倍（一个 1 GB 的 checkpoint 文件夹：第一次 19.6 秒，之后 1.4 秒）。只有字节相同、文件名相同、modeloath 代码相同时才会复用结果：文件的任何改动或 modeloath 的更新都会让它重新检查。结果用一个与缓存分开存放的密钥签名，因此从别处复制来的缓存文件夹无法把有害文件标记为干净。`--no-cache`（或 `MODELOATH_NO_CACHE=1`）会重新检查所有文件；`modeloath cache` 显示结果存放的位置，`modeloath cache clear` 删除它们。
@@ -277,7 +279,7 @@ modeloath guard --exceptions accepted.txt -- python app.py
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/pedroFurlaniQA/modeloath
-    rev: v0.16.0
+    rev: v0.17.0
     hooks:
       - id: modeloath
         args: [--exceptions, .modeloath/accepted.txt]
@@ -297,7 +299,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: pedroFurlaniQA/modeloath/scan@v0.16.0
+      - uses: pedroFurlaniQA/modeloath/scan@v0.17.0
         with:
           path: models
           exceptions: .modeloath/accepted.txt
@@ -632,13 +634,13 @@ modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub \
 ## GitHub Action
 
 ```yaml
-- uses: pedroFurlaniQA/modeloath@v0.16.0
+- uses: pedroFurlaniQA/modeloath@v0.17.0
   with:
     directory: models/release
     pubkey: keys/approver.pub
 
 # or, for a release sealed keylessly by a workflow:
-- uses: pedroFurlaniQA/modeloath@v0.16.0
+- uses: pedroFurlaniQA/modeloath@v0.17.0
   with:
     directory: models/release
     cert-identity: https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main
@@ -757,7 +759,7 @@ ruff check . && pytest
 modeloath 会封存自己的发布版本。[发布工作流](.github/workflows/release.yml)会构建 wheel 和 sdist，用它自己的 GitHub 身份对它们做无密钥封存并验证，然后把 `modeloath-release.manifest.json` 附加到 GitHub release 上。要检查你下载到 `dist/` 中的文件：
 
 ```bash
-modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.16.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.17.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## 路线图

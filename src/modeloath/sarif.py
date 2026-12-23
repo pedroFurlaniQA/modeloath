@@ -16,6 +16,7 @@ from pathlib import Path
 from . import __version__
 from .exceptions import Outcome
 from .findings import DANGEROUS, INFO, WARNING, Finding
+from .programs import without_facts
 
 SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
 INFO_URI = "https://github.com/pedroFurlaniQA/modeloath"
@@ -29,6 +30,12 @@ RULES: list[tuple[str, str, str, re.Pattern[str]]] = [
         "The antivirus reports malware",
         "Do not open or run it. If you are sure it is a mistake, report it to the maker of the antivirus.",
         re.compile(r"^(?:Microsoft Defender|ClamAV) reports malware: "),
+    ),
+    (
+        "windows-program",
+        "What a program or installer does, or a signature that is not right",
+        "Get it again from its maker, or do not open it.",
+        re.compile(r"^(?:changed after it was signed|signed with a certificate|\d+ bytes hidden next|the installer )"),
     ),
     (
         "runs-code-on-load",
@@ -150,7 +157,9 @@ def build(label: str, outcome: Outcome, include_info: bool = False, base: Path |
             "message": {"text": finding.message},
             "locations": [{"physicalLocation": {"artifactLocation": {"uri": uri}}}],
             # Stable across runs, so GitHub tracks one alert per file and finding.
-            "partialFingerprints": {"modeloathFinding/v1": hashlib.sha256(f"{uri}\0{finding.message}".encode()).hexdigest()},
+            "partialFingerprints": {
+                "modeloathFinding/v1": hashlib.sha256(f"{uri}\0{without_facts(finding.message)}".encode()).hexdigest()
+            },
         }
         if accepted:
             reason, until = accepted

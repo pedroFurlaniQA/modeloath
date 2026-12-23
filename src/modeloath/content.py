@@ -802,6 +802,20 @@ def check_secrets(path: Path, personal: bool = True) -> list[Finding]:
 # --------------------------------------------------------------------- entry point
 
 
+def _with_facts(path: Path, ext: str, head: bytes, findings: list[Finding]) -> list[Finding]:
+    """findings, where the one that says the file is a program also says which kind and who signed it."""
+    from .programs import OPENED, describe
+
+    for i, finding in enumerate(findings):
+        if finding.message == f"{ext} file: {OPENED}":
+            read_at = reader(path)
+            is_program = executable_kind(head, read_at) == "a Windows program"
+            facts, found = describe(path, ext, is_program, _is_installer(head, read_at))
+            told = Finding(finding.severity, f"{finding.message} ({'; '.join(facts)})") if facts else finding
+            return [*findings[:i], told, *findings[i + 1 :], *found]
+    return findings
+
+
 def scan_content(path: Path, name: str, head: bytes) -> list[Finding]:
     """Every content check that applies to this file. Never raises for a bad file."""
     findings = check_name(name)
@@ -809,6 +823,7 @@ def scan_content(path: Path, name: str, head: bytes) -> list[Finding]:
     ext = suffixes[-1] if suffixes else ""
     try:
         findings += check_disguise(name, head, reader(path))
+        findings = _with_facts(path, ext, head, findings)
         with open_binary(path) as fh:
             kind = _archive_kind(name, head, lambda: fh)
         if kind == "zip":

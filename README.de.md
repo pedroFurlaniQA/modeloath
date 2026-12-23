@@ -167,6 +167,8 @@ modeloath check setup.exe --antivirus
 
 Was es erkennt, ist DANGER. Fehlt das Antivirenprogramm, scheitert es, braucht es länger als eine Stunde oder überspringt es eine Datei, wird das als nicht geprüft gemeldet und der Lauf schlägt fehl (Exit-Code 1). „Found nothing it knows“ (nichts gefunden, was es kennt) entfernt keine Warnung und beweist nichts: Ein Programm, das letzte Woche geschrieben wurde, um Sie zu bestehlen, kennt kein Antivirenprogramm. Die Option funktioniert in `check`, `scan` und `hook`, mit Dateien auf dem eigenen Computer (nicht mit `hf://`), und löscht nichts. modeloath sendet nichts, aber das Antivirenprogramm kann Proben an seinen Hersteller senden, wie es Defender standardmäßig tut.
 
+Bei einem Windows-Programm sagt `check` auch, was es ist: 32 oder 64 Bit, .NET, gepackt oder nicht, welche Art von Installationsprogramm, und welcher Name in seiner Signatur steht. Unter Windows sagt es, ob Windows diese Signatur akzeptiert, ohne online zu gehen. Ein Programm, das nach dem Signieren geändert wurde, ist DANGER. Bei einem `.msi`-Installationsprogramm listet es die Dienste auf, die es hinzufügt, was es mit Windows starten lässt und welche Befehle es ausführt. Nichts wird installiert oder ausgeführt. Eine gültige Signatur entfernt keine Warnung: Sie sagt, wer signiert hat, nicht, dass das Programm ehrlich ist.
+
 ### Erneutes Prüfen geht schnell
 
 modeloath merkt sich, was es in jeder Datei gefunden hat, anhand des SHA-256 der Datei, sodass ein bereits geprüfter Ordner in Sekunden erneut geprüft ist: Unveränderte Dateien werden nur gehasht, was 6- bis über 200-mal schneller ist, als sie zu prüfen (ein 1-GB-Ordner mit Checkpoints: 19,6 s beim ersten Mal, 1,4 s beim nächsten). Ein Ergebnis wird nur für dieselben Bytes, denselben Dateinamen und denselben modeloath-Code wiederverwendet: Jede Änderung an einer Datei oder ein Update von modeloath führt zu einer neuen Prüfung. Die Ergebnisse sind mit einem Schlüssel signiert, der getrennt vom Cache liegt, sodass ein von anderswo kopierter Cache-Ordner keine schädliche Datei als sauber markieren kann. `--no-cache` (oder `MODELOATH_NO_CACHE=1`) prüft jede Datei neu; `modeloath cache` zeigt, wo die Ergebnisse liegen, und `modeloath cache clear` löscht sie.
@@ -277,7 +279,7 @@ Führen Sie modeloath dort aus, wo Dateien ins Projekt kommen: vor jedem Commit 
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/pedroFurlaniQA/modeloath
-    rev: v0.16.0
+    rev: v0.17.0
     hooks:
       - id: modeloath
         args: [--exceptions, .modeloath/accepted.txt]
@@ -297,7 +299,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: pedroFurlaniQA/modeloath/scan@v0.16.0
+      - uses: pedroFurlaniQA/modeloath/scan@v0.17.0
         with:
           path: models
           exceptions: .modeloath/accepted.txt
@@ -632,13 +634,13 @@ modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub \
 ## GitHub Action
 
 ```yaml
-- uses: pedroFurlaniQA/modeloath@v0.16.0
+- uses: pedroFurlaniQA/modeloath@v0.17.0
   with:
     directory: models/release
     pubkey: keys/approver.pub
 
 # or, for a release sealed keylessly by a workflow:
-- uses: pedroFurlaniQA/modeloath@v0.16.0
+- uses: pedroFurlaniQA/modeloath@v0.17.0
   with:
     directory: models/release
     cert-identity: https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main
@@ -757,7 +759,7 @@ Die Test-Suite (500+ Tests) deckt ab:
 modeloath versiegelt seine eigenen Releases. Der [Release-Workflow](.github/workflows/release.yml) baut das Wheel und das sdist, versiegelt sie schlüssellos mit seiner eigenen GitHub-Identität, verifiziert sie und hängt `modeloath-release.manifest.json` an das GitHub-Release an. So prüfen Sie Dateien, die Sie nach `dist/` heruntergeladen haben:
 
 ```bash
-modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.16.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.17.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## Roadmap

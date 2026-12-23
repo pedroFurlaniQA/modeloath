@@ -167,6 +167,8 @@ modeloath check setup.exe --antivirus
 
 백신이 탐지한 것은 DANGER입니다. 백신이 없거나, 실패하거나, 한 시간을 넘기거나, 파일을 건너뛰면 검사하지 않은 것으로 보고하고 실행은 실패합니다(종료 코드 1). "Found nothing it knows"(아는 것을 찾지 못함)는 경고를 하나도 없애지 않으며 아무것도 증명하지 않습니다. 당신의 것을 훔치려고 지난주에 만든 프로그램은 어떤 백신도 모릅니다. `check`, `scan`, `hook`에서 내 컴퓨터에 있는 파일에 쓸 수 있고(`hf://`는 제외) 아무것도 삭제하지 않습니다. modeloath는 어디에도 아무것도 보내지 않지만, 백신은 제조사에 샘플을 보낼 수 있으며 Defender는 기본적으로 그렇게 합니다.
 
+Windows 프로그램에 대해서는 `check`가 그것이 무엇인지도 알려 줍니다. 32비트인지 64비트인지, .NET인지, 패킹되었는지, 어떤 종류의 설치 프로그램인지, 서명에 누구의 이름이 있는지입니다. Windows에서는 온라인에 접속하지 않고 Windows가 그 서명을 받아들이는지도 알려 줍니다. 서명한 뒤에 바뀐 프로그램은 DANGER입니다. `.msi` 설치 프로그램에 대해서는 추가하는 서비스, Windows와 함께 시작하게 하는 것, 실행하는 명령을 나열합니다. 아무것도 설치하거나 실행하지 않습니다. 유효한 서명이 있어도 경고는 없어지지 않습니다. 누가 서명했는지를 말할 뿐, 프로그램이 정직하다는 뜻은 아닙니다.
+
 ### 다시 검사하는 것은 빠릅니다
 
 modeloath는 파일의 SHA-256별로 각 파일에서 찾은 내용을 기억하므로, 한 번 검사한 폴더는 몇 초 만에 다시 검사됩니다. 바뀌지 않은 파일은 해시만 계산하며, 이는 검사하는 것보다 6배에서 200배 이상 빠릅니다 (1 GB 체크포인트 폴더: 처음 19.6초, 다음 1.4초). 결과는 바이트, 파일 이름, modeloath 코드가 모두 같을 때만 재사용됩니다. 파일이 조금이라도 바뀌거나 modeloath를 업데이트하면 다시 검사합니다. 결과는 캐시와 따로 보관하는 키로 서명되므로, 다른 곳에서 복사한 캐시 폴더로 해로운 파일을 깨끗하다고 표시할 수 없습니다. `--no-cache`(또는 `MODELOATH_NO_CACHE=1`)는 모든 파일을 다시 검사합니다. `modeloath cache`는 결과가 저장된 위치를 보여 주고, `modeloath cache clear`는 결과를 지웁니다.
@@ -277,7 +279,7 @@ modeloath guard --exceptions accepted.txt -- python app.py
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/pedroFurlaniQA/modeloath
-    rev: v0.16.0
+    rev: v0.17.0
     hooks:
       - id: modeloath
         args: [--exceptions, .modeloath/accepted.txt]
@@ -297,7 +299,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: pedroFurlaniQA/modeloath/scan@v0.16.0
+      - uses: pedroFurlaniQA/modeloath/scan@v0.17.0
         with:
           path: models
           exceptions: .modeloath/accepted.txt
@@ -632,13 +634,13 @@ modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub \
 ## GitHub Action
 
 ```yaml
-- uses: pedroFurlaniQA/modeloath@v0.16.0
+- uses: pedroFurlaniQA/modeloath@v0.17.0
   with:
     directory: models/release
     pubkey: keys/approver.pub
 
 # or, for a release sealed keylessly by a workflow:
-- uses: pedroFurlaniQA/modeloath@v0.16.0
+- uses: pedroFurlaniQA/modeloath@v0.17.0
   with:
     directory: models/release
     cert-identity: https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main
@@ -757,7 +759,7 @@ ruff check . && pytest
 modeloath은 자신의 릴리스도 봉인합니다. [릴리스 워크플로](.github/workflows/release.yml)가 wheel과 sdist를 빌드하고, 자체 GitHub 신원으로 키 없이 봉인한 뒤 검증하고, `modeloath-release.manifest.json`을 GitHub 릴리스에 첨부합니다. `dist/`에 내려받은 파일을 확인하려면 다음을 실행하세요.
 
 ```bash
-modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.16.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.17.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## 로드맵

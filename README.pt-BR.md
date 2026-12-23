@@ -167,6 +167,8 @@ modeloath check setup.exe --antivirus
 
 O que ele detecta é DANGER. Se o antivírus não existe, falha, leva mais de uma hora ou pula um arquivo, isso aparece como não verificado e a execução falha (exit code 1). "Found nothing it knows" (não achou nada que conheça) não tira nenhum aviso e não prova nada: um programa feito na semana passada para roubar você é desconhecido de qualquer antivírus. Funciona em `check`, `scan` e `hook`, com arquivos que estão no seu computador (não com `hf://`), e não apaga nada. O modeloath não envia nada a ninguém, mas o antivírus pode enviar amostras ao fabricante, como o Defender faz por padrão.
 
+Para um programa de Windows, o `check` também diz o que ele é: 32 ou 64 bits, .NET, compactado ou não, que tipo de instalador, e o nome que está na assinatura. No Windows, diz se o Windows aceita essa assinatura, sem acessar a internet. Um programa alterado depois de assinado é DANGER. Para um instalador `.msi`, lista os serviços que ele adiciona, o que ele faz iniciar com o Windows e os comandos que executa. Nada é instalado nem executado. Uma assinatura válida não tira nenhum aviso: ela diz quem assinou, não que o programa é honesto.
+
 ### Verificar de novo é rápido
 
 O modeloath lembra o que encontrou em cada arquivo, pelo SHA-256 do arquivo, então uma pasta já verificada é verificada de novo em segundos: arquivos que não mudaram só têm o hash calculado, o que é de 6 a mais de 200 vezes mais rápido que verificá-los (uma pasta de 1 GB de checkpoints: 19,6 s na primeira vez, 1,4 s na seguinte). Um resultado só é reaproveitado para os mesmos bytes, o mesmo nome de arquivo e o mesmo código do modeloath: qualquer mudança no arquivo, ou uma atualização do modeloath, faz ele ser verificado de novo. Os resultados são assinados com uma chave guardada fora do cache, então uma pasta de cache copiada de outro lugar não consegue marcar um arquivo perigoso como limpo. `--no-cache` (ou `MODELOATH_NO_CACHE=1`) verifica todos os arquivos de novo; `modeloath cache` mostra onde os resultados ficam, e `modeloath cache clear` apaga todos.
@@ -277,7 +279,7 @@ Rode o modeloath onde os arquivos entram no projeto: antes de cada commit e em c
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/pedroFurlaniQA/modeloath
-    rev: v0.16.0
+    rev: v0.17.0
     hooks:
       - id: modeloath
         args: [--exceptions, .modeloath/accepted.txt]
@@ -297,7 +299,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: pedroFurlaniQA/modeloath/scan@v0.16.0
+      - uses: pedroFurlaniQA/modeloath/scan@v0.17.0
         with:
           path: models
           exceptions: .modeloath/accepted.txt
@@ -632,13 +634,13 @@ modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub \
 ## GitHub Action
 
 ```yaml
-- uses: pedroFurlaniQA/modeloath@v0.16.0
+- uses: pedroFurlaniQA/modeloath@v0.17.0
   with:
     directory: models/release
     pubkey: keys/approver.pub
 
 # or, for a release sealed keylessly by a workflow:
-- uses: pedroFurlaniQA/modeloath@v0.16.0
+- uses: pedroFurlaniQA/modeloath@v0.17.0
   with:
     directory: models/release
     cert-identity: https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main
@@ -757,7 +759,7 @@ A suíte (mais de 500 testes) cobre:
 O modeloath sela as próprias releases. O [workflow de release](.github/workflows/release.yml) gera o wheel e o sdist, sela os dois sem chave com a própria identidade do GitHub, verifica e anexa `modeloath-release.manifest.json` à release do GitHub. Para conferir os arquivos que você baixou para `dist/`:
 
 ```bash
-modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.16.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.17.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## Roadmap

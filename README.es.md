@@ -167,6 +167,8 @@ modeloath check setup.exe --antivirus
 
 Lo que detecta es DANGER. Si el antivirus no existe, falla, tarda más de una hora o se salta un archivo, se indica como no revisado y la ejecución falla (código de salida 1). "Found nothing it knows" (no encontró nada que conozca) no quita ningún aviso y no prueba nada: un programa hecho la semana pasada para robarte es desconocido para cualquier antivirus. Funciona en `check`, `scan` y `hook`, con archivos que están en tu ordenador (no con `hf://`), y no borra nada. modeloath no envía nada a nadie, pero el antivirus puede enviar muestras a su fabricante, como hace Defender por defecto.
 
+Para un programa de Windows, `check` también dice qué es: de 32 o 64 bits, .NET, empaquetado o no, qué tipo de instalador, y qué nombre figura en su firma. En Windows dice si Windows acepta esa firma, sin conectarse a internet. Un programa modificado después de firmarse es DANGER. De un instalador `.msi` enumera los servicios que añade, lo que hace arrancar con Windows y los comandos que ejecuta. No se instala ni se ejecuta nada. Una firma válida no quita ningún aviso: dice quién firmó, no que el programa sea honesto.
+
 ### Volver a revisar es rápido
 
 modeloath recuerda lo que encontró en cada archivo, por el SHA-256 del archivo, así que una carpeta ya revisada se vuelve a revisar en segundos: a los archivos que no cambiaron solo se les calcula el hash, lo que es de 6 a más de 200 veces más rápido que revisarlos (una carpeta de 1 GB de checkpoints: 19,6 s la primera vez, 1,4 s la siguiente). Un resultado solo se reutiliza para los mismos bytes, el mismo nombre de archivo y el mismo código de modeloath: cualquier cambio en el archivo, o una actualización de modeloath, hace que se revise de nuevo. Los resultados se firman con una clave guardada fuera de la caché, así que una carpeta de caché copiada de otro lugar no puede marcar como limpio un archivo dañino. `--no-cache` (o `MODELOATH_NO_CACHE=1`) revisa todos los archivos de nuevo; `modeloath cache` muestra dónde se guardan los resultados y `modeloath cache clear` los borra.
@@ -277,7 +279,7 @@ Ejecuta modeloath donde los archivos entran en el proyecto: antes de cada commit
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/pedroFurlaniQA/modeloath
-    rev: v0.16.0
+    rev: v0.17.0
     hooks:
       - id: modeloath
         args: [--exceptions, .modeloath/accepted.txt]
@@ -297,7 +299,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: pedroFurlaniQA/modeloath/scan@v0.16.0
+      - uses: pedroFurlaniQA/modeloath/scan@v0.17.0
         with:
           path: models
           exceptions: .modeloath/accepted.txt
@@ -632,13 +634,13 @@ modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub \
 ## GitHub Action
 
 ```yaml
-- uses: pedroFurlaniQA/modeloath@v0.16.0
+- uses: pedroFurlaniQA/modeloath@v0.17.0
   with:
     directory: models/release
     pubkey: keys/approver.pub
 
 # or, for a release sealed keylessly by a workflow:
-- uses: pedroFurlaniQA/modeloath@v0.16.0
+- uses: pedroFurlaniQA/modeloath@v0.17.0
   with:
     directory: models/release
     cert-identity: https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main
@@ -757,7 +759,7 @@ La suite (más de 500 pruebas) cubre:
 modeloath sella sus propias versiones. El [workflow de release](.github/workflows/release.yml) construye el wheel y el sdist, los sella sin claves con su propia identidad de GitHub, los verifica y adjunta `modeloath-release.manifest.json` a la versión de GitHub. Para comprobar los archivos que descargaste en `dist/`:
 
 ```bash
-modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.16.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.17.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## Hoja de ruta

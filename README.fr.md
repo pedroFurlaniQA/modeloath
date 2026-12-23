@@ -167,6 +167,8 @@ modeloath check setup.exe --antivirus
 
 Ce qu'il détecte est DANGER. Si l'antivirus est absent, échoue, dépasse une heure ou saute un fichier, c'est signalé comme non vérifié et l'exécution échoue (code de sortie 1). « Found nothing it knows » (il n'a rien trouvé qu'il connaisse) ne retire aucun avertissement et ne prouve rien : un programme écrit la semaine dernière pour vous voler est inconnu de tous les antivirus. L'option fonctionne avec `check`, `scan` et `hook`, sur les fichiers de votre ordinateur (pas `hf://`), et ne supprime rien. modeloath n'envoie rien à personne, mais l'antivirus peut envoyer des échantillons à son éditeur, comme Defender le fait par défaut.
 
+Pour un programme Windows, `check` dit aussi ce qu'il est : 32 ou 64 bits, .NET, compressé ou non, quel type d'installateur, et le nom qui figure dans sa signature. Sous Windows, il dit si Windows accepte cette signature, sans aller en ligne. Un programme modifié après sa signature est DANGER. Pour un installateur `.msi`, il liste les services ajoutés, ce qui démarrera avec Windows et les commandes exécutées. Rien n'est installé ni exécuté. Une signature valide ne retire aucun avertissement : elle dit qui a signé, pas que le programme est honnête.
+
 ### Revérifier est rapide
 
 modeloath retient ce qu'il a trouvé dans chaque fichier, par le SHA-256 du fichier, si bien qu'un dossier déjà vérifié est revérifié en quelques secondes : les fichiers qui n'ont pas changé sont seulement hachés, ce qui est de 6 à plus de 200 fois plus rapide que de les vérifier (un dossier de 1 Go de checkpoints : 19,6 s la première fois, 1,4 s la suivante). Un résultat n'est réutilisé que pour les mêmes octets, le même nom de fichier et le même code de modeloath : toute modification du fichier, ou une mise à jour de modeloath, le fait revérifier. Les résultats sont signés avec une clé conservée à part du cache, donc un dossier de cache copié d'ailleurs ne peut pas faire passer un fichier dangereux pour propre. `--no-cache` (ou `MODELOATH_NO_CACHE=1`) revérifie tous les fichiers ; `modeloath cache` montre où les résultats sont gardés, et `modeloath cache clear` les supprime.
@@ -277,7 +279,7 @@ Lancez modeloath là où les fichiers entrent dans le projet : avant chaque comm
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/pedroFurlaniQA/modeloath
-    rev: v0.16.0
+    rev: v0.17.0
     hooks:
       - id: modeloath
         args: [--exceptions, .modeloath/accepted.txt]
@@ -297,7 +299,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: pedroFurlaniQA/modeloath/scan@v0.16.0
+      - uses: pedroFurlaniQA/modeloath/scan@v0.17.0
         with:
           path: models
           exceptions: .modeloath/accepted.txt
@@ -632,13 +634,13 @@ modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub \
 ## GitHub Action
 
 ```yaml
-- uses: pedroFurlaniQA/modeloath@v0.16.0
+- uses: pedroFurlaniQA/modeloath@v0.17.0
   with:
     directory: models/release
     pubkey: keys/approver.pub
 
 # or, for a release sealed keylessly by a workflow:
-- uses: pedroFurlaniQA/modeloath@v0.16.0
+- uses: pedroFurlaniQA/modeloath@v0.17.0
   with:
     directory: models/release
     cert-identity: https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main
@@ -757,7 +759,7 @@ La suite (plus de 500 tests) couvre :
 modeloath scelle ses propres releases. Le [workflow de release](.github/workflows/release.yml) construit le wheel et le sdist, les scelle sans clé avec sa propre identité GitHub, les vérifie, et joint `modeloath-release.manifest.json` à la release GitHub. Pour contrôler les fichiers que vous avez téléchargés dans `dist/` :
 
 ```bash
-modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.16.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.17.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## Feuille de route

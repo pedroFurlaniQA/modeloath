@@ -345,7 +345,8 @@
     "remote-code",
     "runs-code-on-load",
     "secret",
-    "unknown-import"
+    "unknown-import",
+    "windows-program"
   ],
   "schemas": {
     "manifest read": [
