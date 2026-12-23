@@ -83,7 +83,7 @@ Pourquoi les deux volets ? Parce que **le même fichier peut être le fichier da
 
 | Affirmation | Preuve |
 |---|---|
-| Fonctionne sous Linux, macOS et Windows | La [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) exécute la suite sur les trois à chaque push : Python 3.10 et 3.12 sous Linux et Windows, 3.12 sous macOS |
+| Fonctionne sous Linux, macOS et Windows | La [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) exécute la suite sur les trois à chaque push : Python 3.10 et 3.12 sous Linux et Windows, 3.12 sous macOS, 3.14 sous Linux |
 | Détecte ce qu'il prétend détecter | Plus de 500 tests : vecteurs SHA-256 du NIST, inversions de bits par propriétés, pickles malveillants et les astuces utilisées pour les cacher, signatures forgées, réécritures du journal ([détails](#tests)) |
 | La GitHub Action échoue réellement en cas d'altération | La CI empoisonne une réponse dans le [jeu d'évaluation de démo](examples/demo-release) et exige que l'action échoue |
 | La signature sans clé fonctionne avec le vrai Sigstore | Un job de CI scelle avec sa propre identité OIDC à chaque push, puis exige qu'une mauvaise identité et un fichier altéré soient rejetés |

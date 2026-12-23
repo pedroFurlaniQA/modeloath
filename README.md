@@ -81,7 +81,7 @@ Why both halves? Because **the same file can be the dangerous one**. A checksum 
 
 | Claim | Evidence |
 |---|---|
-| Works on Linux, macOS and Windows | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) runs the suite on all three on every push: Python 3.10 and 3.12 on Linux and Windows, 3.12 on macOS |
+| Works on Linux, macOS and Windows | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) runs the suite on all three on every push: Python 3.10 and 3.12 on Linux and Windows, 3.12 on macOS, 3.14 on Linux |
 | Catches what it says it catches | 500+ tests: NIST SHA-256 vectors, property-based bit flips, malicious pickles and the tricks used to hide them, forged signatures, ledger rewrites ([details](#testing)) |
 | The GitHub Action really fails on tampering | CI poisons one answer in the [demo eval set](examples/demo-release) and requires the action to fail |
 | Keyless signing works against the real Sigstore | A CI job seals with its own OIDC identity on every push, then requires a wrong identity and a tampered file to be rejected |

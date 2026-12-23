@@ -83,7 +83,7 @@
 
 | 主張 | 根拠 |
 |---|---|
-| Linux、macOS、Windows で動作する | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) が push のたびに 3 つの OS でスイートを実行します（Linux と Windows では Python 3.10 と 3.12、macOS では 3.12） |
+| Linux、macOS、Windows で動作する | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) が push のたびに 3 つの OS でスイートを実行します（Linux と Windows では Python 3.10 と 3.12、macOS では 3.12、さらに Linux では 3.14） |
 | 検出できると言っているものを検出できる | 500 以上のテスト：NIST SHA-256 ベクター、プロパティベースのビット反転、悪意ある pickle とそれを隠すための手口、偽造署名、台帳の書き換え（[詳細](#テスト)） |
 | GitHub Action は改ざんで確実に失敗する | CI が[デモ評価セット](examples/demo-release)の回答を 1 つ改ざんし、アクションが失敗することを要求します |
 | キーレス署名は本物の Sigstore で動作する | CI ジョブが push のたびに自身の OIDC ID で署名し、誤った ID と改ざんされたファイルが拒否されることを要求します |

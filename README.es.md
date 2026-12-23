@@ -83,7 +83,7 @@
 
 | Afirmación | Evidencia |
 |---|---|
-| Funciona en Linux, macOS y Windows | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) ejecuta la suite en los tres en cada push: Python 3.10 y 3.12 en Linux y Windows, 3.12 en macOS |
+| Funciona en Linux, macOS y Windows | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) ejecuta la suite en los tres en cada push: Python 3.10 y 3.12 en Linux y Windows, 3.12 en macOS, 3.14 en Linux |
 | Detecta lo que dice detectar | Más de 500 pruebas: vectores SHA-256 del NIST, inversiones de bits basadas en propiedades, pickles maliciosos y los trucos usados para ocultarlos, firmas falsificadas, reescrituras del ledger ([detalles](#pruebas)) |
 | La GitHub Action realmente falla ante una manipulación | CI envenena una respuesta en el [conjunto de evaluación de la demo](examples/demo-release) y exige que la action falle |
 | La firma sin claves funciona contra el Sigstore real | Un job de CI sella con su propia identidad OIDC en cada push y luego exige que una identidad incorrecta y un archivo manipulado sean rechazados |

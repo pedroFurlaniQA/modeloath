@@ -83,7 +83,7 @@ Por que as duas metades? Porque **o mesmo arquivo pode ser o perigoso**. Um chec
 
 | Afirmação | Evidência |
 |---|---|
-| Funciona em Linux, macOS e Windows | O [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) roda a suíte nos três a cada push: Python 3.10 e 3.12 no Linux e no Windows, 3.12 no macOS |
+| Funciona em Linux, macOS e Windows | O [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) roda a suíte nos três a cada push: Python 3.10 e 3.12 no Linux e no Windows, 3.12 no macOS, 3.14 no Linux |
 | Detecta o que diz detectar | Mais de 500 testes: vetores SHA-256 do NIST, bit flips baseados em propriedades, pickles maliciosos e os truques usados para escondê-los, assinaturas forjadas, reescritas do ledger ([detalhes](#testes)) |
 | A GitHub Action realmente falha diante de adulteração | O CI envenena uma resposta no [conjunto de avaliação de demonstração](examples/demo-release) e exige que a action falhe |
 | A assinatura sem chave funciona contra o Sigstore real | Um job de CI sela com a própria identidade OIDC a cada push e depois exige que uma identidade errada e um arquivo adulterado sejam rejeitados |

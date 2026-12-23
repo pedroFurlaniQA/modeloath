@@ -83,7 +83,7 @@
 
 | 주장 | 근거 |
 |---|---|
-| Linux, macOS, Windows에서 동작 | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml)가 push마다 세 운영체제에서 테스트 스위트를 실행 (Linux와 Windows는 Python 3.10과 3.12, macOS는 3.12) |
+| Linux, macOS, Windows에서 동작 | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml)가 push마다 세 운영체제에서 테스트 스위트를 실행 (Linux와 Windows는 Python 3.10과 3.12, macOS는 3.12, 추가로 Linux는 3.14) |
 | 탐지한다고 말한 것을 실제로 탐지 | 500개 이상의 테스트: NIST SHA-256 벡터, 속성 기반 비트 반전, 악성 pickle과 이를 숨기는 수법, 위조 서명, 원장 재작성 ([자세히](#테스트)) |
 | GitHub Action이 변조 시 실제로 실패 | CI가 [데모 평가 세트](examples/demo-release)의 정답 하나를 오염시키고 액션이 실패해야 통과하도록 요구 |
 | 키 없는 서명이 실제 Sigstore에서 동작 | CI 작업이 push마다 자체 OIDC 신원으로 봉인한 뒤, 잘못된 신원과 변조된 파일이 거부되는지 확인 |
