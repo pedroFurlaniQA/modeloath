@@ -139,7 +139,8 @@ modeloath check downloads  (4 files)
 | モデルファイルに隠されたコード | `os.system`、`eval`、`subprocess` などをインポートする pickle、PyTorch、joblib（圧縮されたものも含む）、レガシーなチェックポイント。NumPy のオブジェクト配列。Keras の `Lambda` レイヤー | DANGER |
 | 別物に偽装したプログラム | `invoice.pdf.exe`、名前に含まれる右から左への上書き文字、実は Windows、Linux、macOS のプログラムである `.jpg` や `.csv`、`.txt` という名前の pickle | DANGER |
 | 危険なアーカイブ | 展開するとフォルダーの外に出る zip や tar のエントリ（zip slip）、フォルダー外を指すリンク、内部のプログラム | DANGER |
-| ツールを壊すアーカイブ | zip 爆弾、重複したエントリ名、パスワード保護されたエントリ | CAREFUL |
+| ツールを壊すアーカイブ | zip 爆弾、重複したエントリ名 | CAREFUL |
+| チェックできないアーカイブ | パスワード付き、破損、7z や RAR、入れ子が深すぎるもの | CAREFUL（実行は失敗する） |
 | アクティブな文書 | Office マクロ（VBA）、PDF の JavaScript。PDF の起動アクション | CAREFUL、DANGER |
 | 他のファイルを読み込むモデル | モデルフォルダーの外を指す ONNX の外部データ | DANGER |
 | コードを実行するテンプレートと設定 | Python の内部に到達する Jinja チャットテンプレート（GGUF、`tokenizer_config.json`、`.jinja`）、安全でないモジュールを呼び出す Keras 設定（`safe_mode` の回避） | DANGER |
@@ -270,7 +271,7 @@ repos:
         args: [--exceptions, .modeloath/accepted.txt]
 ```
 
-`modeloath` フックはモデルとデータのファイル（`.pt`、`.safetensors`、`.gguf`、`.pkl`、`.npy`、`.onnx` など）をチェックし、DANGER があればコミットを止めます。`modeloath-all` はすべてのファイルをチェックするので、`.txt` に名前を変えた pickle も見つけます。`--strict` を付けると警告でも止めます。pre-commit の外では `modeloath hook ファイル...` が同じことをします。
+`modeloath` フックはモデルとデータのファイル（`.pt`、`.safetensors`、`.gguf`、`.pkl`、`.npy`、`.onnx` など）をチェックし、DANGER か、チェックできないアーカイブがあればコミットを止めます。`modeloath-all` はすべてのファイルをチェックするので、`.txt` に名前を変えた pickle も見つけます。`--strict` を付けると警告でも止めます。pre-commit の外では `modeloath hook ファイル...` が同じことをします。
 
 ```yaml
 # .github/workflows/modeloath.yml

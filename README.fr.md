@@ -139,7 +139,8 @@ Ce qu'il recherche :
 | Code caché dans des fichiers de modèle | Pickle, PyTorch, joblib (y compris compressés) et anciens checkpoints qui importent `os.system`, `eval`, `subprocess`... ; tableaux d'objets NumPy ; couches `Lambda` de Keras | DANGER |
 | Programmes déguisés en autre chose | `invoice.pdf.exe`, caractères d'inversion droite-à-gauche dans les noms, un `.jpg` ou un `.csv` qui est en réalité un programme Windows, Linux ou macOS, un pickle nommé `.txt` | DANGER |
 | Archives dangereuses | Entrées zip ou tar qui sortent du dossier à l'extraction (zip slip), liens vers l'extérieur, programmes à l'intérieur | DANGER |
-| Archives qui font planter les outils | Bombes zip, noms d'entrées en double, entrées protégées par mot de passe | CAREFUL |
+| Archives qui font planter les outils | Bombes zip, noms d'entrées en double | CAREFUL |
+| Archives impossibles à vérifier | Protégées par mot de passe, endommagées, 7z ou RAR, ou imbriquées trop profondément | CAREFUL, et l'exécution échoue |
 | Documents actifs | Macros Office (VBA), JavaScript dans les PDF ; actions de lancement dans les PDF | CAREFUL ; DANGER |
 | Modèles qui lisent d'autres fichiers | Données externes ONNX pointant hors du dossier du modèle | DANGER |
 | Modèles de texte et configurations qui exécutent du code | Chat templates Jinja (GGUF, `tokenizer_config.json`, `.jinja`) qui atteignent les entrailles de Python ; configurations Keras qui appellent des modules dangereux (contournements de `safe_mode`) | DANGER |
@@ -270,7 +271,7 @@ repos:
         args: [--exceptions, .modeloath/accepted.txt]
 ```
 
-Le hook `modeloath` vérifie les fichiers de modèle et de données (`.pt`, `.safetensors`, `.gguf`, `.pkl`, `.npy`, `.onnx` et d'autres) et bloque le commit en cas de DANGER ; `modeloath-all` vérifie tous les fichiers, ce qui attrape aussi un pickle renommé en `.txt`. Ajoutez `--strict` pour bloquer aussi sur les avertissements. Hors de pre-commit, `modeloath hook FICHIER...` fait la même chose.
+Le hook `modeloath` vérifie les fichiers de modèle et de données (`.pt`, `.safetensors`, `.gguf`, `.pkl`, `.npy`, `.onnx` et d'autres) et bloque le commit en cas de DANGER ou d'archive impossible à vérifier ; `modeloath-all` vérifie tous les fichiers, ce qui attrape aussi un pickle renommé en `.txt`. Ajoutez `--strict` pour bloquer aussi sur les avertissements. Hors de pre-commit, `modeloath hook FICHIER...` fait la même chose.
 
 ```yaml
 # .github/workflows/modeloath.yml

@@ -137,7 +137,8 @@ What it looks for:
 | Code hidden in model files | Pickle, PyTorch, joblib (also compressed) and legacy checkpoints that import `os.system`, `eval`, `subprocess`...; NumPy object arrays; Keras `Lambda` layers | DANGER |
 | Programs disguised as something else | `invoice.pdf.exe`, right-to-left override characters in names, a `.jpg` or `.csv` that is really a Windows, Linux or macOS program, a pickle named `.txt` | DANGER |
 | Dangerous archives | Zip or tar entries that escape the folder when extracted (zip slip), links outside it, programs inside | DANGER |
-| Archives that break tools | Zip bombs, duplicate entry names, password-protected entries | CAREFUL |
+| Archives that break tools | Zip bombs, duplicate entry names | CAREFUL |
+| Archives that cannot be checked | Password-protected, damaged, 7z or RAR, or nested too deep | CAREFUL, and the run fails |
 | Active documents | Office macros (VBA), PDF JavaScript; PDF launch actions | CAREFUL; DANGER |
 | Models that read other files | ONNX external data pointing outside the model folder | DANGER |
 | Templates and configs that run code | Jinja chat templates (GGUF, `tokenizer_config.json`, `.jinja`) that reach Python internals; Keras configs that call unsafe modules (`safe_mode` bypasses) | DANGER |
@@ -268,7 +269,7 @@ repos:
         args: [--exceptions, .modeloath/accepted.txt]
 ```
 
-The `modeloath` hook checks model and data files (`.pt`, `.safetensors`, `.gguf`, `.pkl`, `.npy`, `.onnx` and more) and stops the commit on DANGER; `modeloath-all` checks every file, which also catches a pickle renamed to `.txt`. Add `--strict` to stop on warnings too. Outside pre-commit, `modeloath hook FILE...` does the same.
+The `modeloath` hook checks model and data files (`.pt`, `.safetensors`, `.gguf`, `.pkl`, `.npy`, `.onnx` and more) and stops the commit on DANGER or on an archive it cannot check; `modeloath-all` checks every file, which also catches a pickle renamed to `.txt`. Add `--strict` to stop on warnings too. Outside pre-commit, `modeloath hook FILE...` does the same.
 
 ```yaml
 # .github/workflows/modeloath.yml

@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Security
+
+- An archive that could not be opened or read to the end now fails the run (exit code 1) in `check`, `scan` and `hook`, with or without `--strict`: password-protected entries, a damaged zip or tar, 7z and RAR (also inside another archive), a tar compressed with zstd, lz4 or lzip, and an archive past the reading limits. Before, a zip with a password passed with exit code 0 and only a note shown by `scan --verbose`, and the others passed as CAREFUL. The file is listed in `not_checked` of `check --json`, SARIF reports it under the `not-checked` rule, and no exception accepts it, not even one written for it before. What breaks: a gate on a folder that holds such a file. How to adapt: extract it in an empty folder and check the result, ask for it without a password, or keep it out of the folder being checked.
+- A file or folder the system does not let modeloath read (a permission, a lock, an antivirus, a disk error), a file that disappears while it is checked, a link in the Hugging Face cache whose file is gone (`--hf-cache`), and a file the Hub stops sending fail the run too, the same way. Before, the file passed as CAREFUL, or without a word when only one of the checks could not read it, and a folder that could not be listed was skipped without a word. How to adapt: fix the permission, close the program that holds the file, or keep it out of the folder being checked.
+- Programs disguised inside a tar are found, compressed or not (gzip, bzip2, xz, lzma), and so are those in archives inside archives (zip or tar, in any mix). Before, only the names in a tar were checked, and an inner archive was not opened. Nothing is written to disk. The limits are 5 levels of nesting, 200,000 entries, and 4 GiB of decompressed data or 100 times the file's size, whichever is larger; past them the file is reported as not checked and the run fails.
+- A Windows program whose PE header sits past the first 4096 bytes is recognized. Windows loads such a file, but modeloath took it for data.
+- A Windows Installer package (`.msi`, `.msp`, `.mst`) under another name, such as `report.doc`, is reported as disguised (DANGER). Before, nothing was reported.
+
+### Fixed
+
+- `.ocx`, `.xll` and `.efi` files are no longer called disguised programs: they are programs by definition. They are still reported as programs (CAREFUL). One behind a double extension, such as `report.pdf.xll`, is still DANGER.
+
 ## [0.16.0] - 2026-12-15
 
 ### Added

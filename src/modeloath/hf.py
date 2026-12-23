@@ -43,7 +43,7 @@ from urllib.parse import SplitResult, quote, unquote, urljoin, urlsplit
 
 from . import __version__, scancache
 from .errors import ModelOathError
-from .findings import DANGEROUS, WARNING, Finding
+from .findings import DANGEROUS, WARNING, Finding, unreadable
 from .hashing import sha256_file
 
 DEFAULT_ENDPOINT = "https://huggingface.co"
@@ -662,7 +662,8 @@ def _check_one(
             if _quarantined(local):
                 return [Finding(DANGEROUS, "the antivirus on this computer blocked this file as soon as it was downloaded")]
             found = scan_file(local, name)
-            result.sha256[name] = sha256_file(local)
+            with contextlib.suppress(OSError):  # scan_file reported a file that cannot be read
+                result.sha256[name] = sha256_file(local)
             with contextlib.suppress(OSError):
                 local.unlink()
             return found
@@ -677,7 +678,7 @@ def _check_one(
     except HubError as exc:
         if exc.locked:
             raise
-        return [Finding(WARNING, f"could not be checked: {exc}")]
+        return [Finding(WARNING, f"not checked: it could not be read from the Hub: {exc}", unchecked=True)]
 
 
 def human(size: int | None) -> str:
@@ -747,12 +748,25 @@ def scan_cache(explicit: str | None = None) -> CacheScan:
     for repo_dir in sorted(root.iterdir()):
         label = _repo_label(repo_dir.name)
         snapshots = repo_dir / "snapshots"
-        if label is None or not snapshots.is_dir():
+        if label is None:
+            continue
+        try:
+            snaps = sorted(p for p in snapshots.iterdir() if p.is_dir())
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as exc:
+            result.repos.append(label)
+            result.findings[label] = [unreadable(exc, "folder")]
             continue
         result.repos.append(label)
         blobs = (repo_dir / "blobs").resolve()
-        for snap in sorted(p for p in snapshots.iterdir() if p.is_dir()):
-            for dirpath, dirnames, filenames in os.walk(snap):
+        for snap in snaps:
+
+            def refused(exc: OSError, snap: Path = snap, prefix: str = f"{label}@{snap.name[:10]}") -> None:
+                folder = Path(exc.filename).relative_to(snap).as_posix() if exc.filename else "."
+                result.findings[f"{prefix}/{folder}"] = [unreadable(exc, "folder")]
+
+            for dirpath, dirnames, filenames in os.walk(snap, onerror=refused):
                 dirnames.sort()
                 for filename in sorted(filenames):
                     path = Path(dirpath) / filename

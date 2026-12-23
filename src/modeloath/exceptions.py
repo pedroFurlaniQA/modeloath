@@ -11,6 +11,7 @@ Built to be hard to abuse:
   MODELOATH_EXCEPTIONS name it, and one inside the folder being checked is
   refused, so files cannot ship their own pardon.
 - Every field is required; a broken line stops the run instead of being skipped.
+- What could not be checked (a password-protected archive, say) is never accepted.
 - An exception ends at most a year from today, so every one gets looked at again.
 - A DANGER finding is only accepted with the sha256 of the file: if the file
   changes, the exception no longer applies.
@@ -149,6 +150,9 @@ def apply(
                 if rule.match not in finding.message or not _matches(rule, path, label):
                     continue
                 used.add(rule.line)
+                if finding.unchecked:
+                    note(rule, path, "does not apply: what was not checked cannot be accepted")
+                    continue
                 if today > rule.until:
                     note(rule, path, f"ended on {rule.until}: look at the file again, then renew or remove it")
                     continue
@@ -157,7 +161,10 @@ def apply(
                     continue
                 if rule.sha256 is not None:
                     if path not in hashes:
-                        hashes[path] = sha256_of(path)
+                        try:
+                            hashes[path] = sha256_of(path)
+                        except OSError:
+                            hashes[path] = None
                     if hashes[path] != rule.sha256:
                         why = "the file's hash is unknown" if hashes[path] is None else "the file has changed"
                         note(rule, path, f"does not apply: {why} since the exception was written")

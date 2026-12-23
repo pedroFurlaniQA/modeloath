@@ -93,6 +93,9 @@ FALLBACK = {
 
 
 def rule_for(finding: Finding) -> tuple[str, str, str]:
+    if finding.unchecked and finding.severity != DANGEROUS:
+        # Not by its text: it can hold the name of an archive entry, which the archive's author chose.
+        return next((rule_id, short, help_text) for rule_id, short, help_text, _ in RULES if rule_id == "not-checked")
     for rule_id, short, help_text, pattern in RULES:
         if pattern.search(finding.message):
             return rule_id, short, help_text

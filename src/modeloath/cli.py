@@ -19,7 +19,7 @@ from .anchor import AnchorReport, anchor_ledger, check_anchors, default_anchors_
 from .attest import append_to_ledger, artifact_record, build_run_report, utc_now, verify_ledger
 from .errors import ModelOathError
 from .exceptions import Outcome
-from .findings import WARNING, Finding, printable
+from .findings import WARNING, Finding, printable, unreadable
 from .freshness import Freshness, parse_age
 from .hashing import generate_hmac_key, hmac_key_id, load_hmac_key, save_hmac_key
 from .hybrid import (
@@ -440,8 +440,12 @@ def cmd_watch(args: argparse.Namespace) -> int:
 
 def _scan_target(target: Path) -> tuple[list[str], dict[str, list[Finding]]]:
     """Scan a file or every file under a directory; links are reported, never followed."""
-    if not target.exists() and not target.is_symlink():
-        raise ModelOathError(f"{target} does not exist")
+    try:
+        target.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        raise ModelOathError(f"{target} does not exist") from None
+    except OSError as exc:
+        return [target.name], {target.name: [unreadable(exc)]}
     if target.is_symlink():
         return [target.name], {target.name: [Finding(WARNING, "symbolic link: it may point anywhere; not followed")]}
     if not target.is_dir():
@@ -452,6 +456,8 @@ def _scan_target(target: Path) -> tuple[list[str], dict[str, list[Finding]]]:
     findings: dict[str, list[Finding]] = {}
     for link in listing.symlinks:
         findings[link] = [Finding(WARNING, "symbolic link or junction: it may point outside this folder; not followed")]
+    for folder, exc in listing.unreadable.items():
+        findings[folder] = [unreadable(exc, "folder")]
     for rel in listing.files:
         findings[rel] = scancache.scan_file(target / rel, rel)
     return listing.files + listing.symlinks, findings
@@ -490,6 +496,19 @@ def _with_unchecked(outcome: Outcome, unchecked: list[str], locked: list[str] | 
         message = LOCKED_MESSAGE if name in (locked or ()) else NOT_CHECKED_MESSAGE
         findings[name] = [*findings.get(name, []), Finding(WARNING, message)]
     return replace(outcome, findings=findings)
+
+
+def _partly_read(findings: dict[str, list[Finding]]) -> list[str]:
+    """Files that could not be read in full: a password-protected archive, or one the system does not let us open."""
+    return [path for path, items in findings.items() if any(f.unchecked for f in items)]
+
+
+def _partly_read_note(paths: list[str]) -> str:
+    return (
+        f"The run fails: {len(paths)} item{'' if len(paths) == 1 else 's'} could NOT be checked in full, so nothing says "
+        "what is inside. For an archive, extract it in an empty folder (or ask for it without a password) and check the "
+        "result; for a file or folder the system blocks, find out why before you use it."
+    )
 
 
 def _locked_note(locked: list[str]) -> str:
@@ -555,7 +574,7 @@ def _scan_any(args: argparse.Namespace) -> tuple[str, list[str], dict[str, list[
 
     def local_sha256(name: str) -> str | None:
         file = target if not target.is_dir() else target / name
-        return scancache.file_sha256(file) if file.is_file() and not file.is_symlink() else None
+        return scancache.file_sha256(file) if os.path.isfile(file) and not os.path.islink(file) else None
 
     args.sha256_of = local_sha256
     return str(target), paths, scanned, None
@@ -602,11 +621,15 @@ def cmd_hook(args: argparse.Namespace) -> int:
     merged = Merged({})
     for name in args.files:
         file = Path(name)
-        if not file.exists() and not file.is_symlink():
+        try:
+            file.lstat()
+        except (FileNotFoundError, NotADirectoryError):
             continue  # deleted in this commit
+        except OSError:
+            pass  # there, but the system does not let us look: reported below
         _, found = _scan_target(file)  # one file: one entry, under its name
         shown = file.as_posix()
-        hashable = file.is_file() and not file.is_symlink()
+        hashable = os.path.isfile(file) and not os.path.islink(file)
         outcome = exceptions.apply(
             rules,
             {shown: next(iter(found.values()), [])},
@@ -624,7 +647,7 @@ def cmd_hook(args: argparse.Namespace) -> int:
         for f in items:
             if f.severity in label:
                 print(f"modeloath {label[f.severity]:<7} {path}: {f.message}")
-                failed = failed or f.severity == DANGEROUS or args.strict
+                failed = failed or f.severity == DANGEROUS or f.unchecked or args.strict
     for path, items in merged.accepted.items():
         for a in items:
             print(f"modeloath ACCEPTED {path}: {a.finding.message} (until {a.rule.until}: {a.rule.reason})")
@@ -886,6 +909,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
     label, paths, scanned, source = _scan_any(args)
     outcome = _with_unchecked(_with_exceptions(args, label, scanned), args.unchecked, args.locked)
     _write_sarif(args, label, outcome)
+    partly_read = _partly_read(outcome.findings)
     findings = {k: [f.to_dict() for f in v] for k, v in outcome.findings.items() if v}
 
     if args.json:
@@ -908,8 +932,10 @@ def cmd_scan(args: argparse.Namespace) -> int:
                 print(f"    [accepted until {a.rule.until}] {path}: {a.finding.message} ({a.rule.reason})")
         for note in outcome.notes:
             print(f"  exception : {note}")
+        if partly_read:
+            print(f"  result    : {_partly_read_note(partly_read)}")
     dangerous = any(f.severity == DANGEROUS for items in outcome.findings.values() for f in items)
-    return EXIT_INTEGRITY if dangerous or args.unchecked else EXIT_OK
+    return EXIT_INTEGRITY if dangerous or args.unchecked or partly_read else EXIT_OK
 
 
 # --------------------------------------------------------------------------
@@ -926,7 +952,7 @@ def _has_trust(args: argparse.Namespace) -> bool:
 
 def _check_seal(target: Path, args: argparse.Namespace) -> dict[str, Any]:
     """Seal status for check: verified, failed, unchecked, absent or not-applicable."""
-    if not target.is_dir() or target.is_symlink():
+    if not os.path.isdir(target) or os.path.islink(target):
         return {"status": "not-applicable", "lines": ["A single file carries no seal; check the folder it came in."]}
     manifest_path = Path(args.manifest) if args.manifest else default_manifest_path(target)
     if not manifest_path.is_file():
@@ -1110,6 +1136,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     unchecked = args.unchecked
     _write_sarif(args, label, _with_unchecked(outcome, unchecked, args.locked))
     scanned = outcome.findings
+    partly_read = _partly_read(scanned)
     danger = {p: [f.message for f in fs if f.severity == DANGEROUS] for p, fs in scanned.items()}
     careful = {p: [f.message for f in fs if f.severity == WARNING] for p, fs in scanned.items()}
     danger = {p: m for p, m in danger.items() if m}
@@ -1129,7 +1156,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     elif careful:
         verdict, headline = (
             "look-first",
-            ("FAIL (--strict): " if args.strict else "FAIL: " if unchecked else "LOOK FIRST: ")
+            ("FAIL (--strict): " if args.strict else "FAIL: " if unchecked or partly_read else "LOOK FIRST: ")
             + "nothing proven harmful, but read the CAREFUL items before you use or share these files.",
         )
     elif unchecked:
@@ -1155,7 +1182,7 @@ def cmd_check(args: argparse.Namespace) -> int:
                     "danger": danger,
                     "careful": careful,
                     "clean": len(clean),
-                    "not_checked": unchecked,
+                    "not_checked": unchecked + partly_read,
                     "from_cache": scancache.stats["hits"],
                     "accepted": _accepted_dict(outcome),
                     "exception_notes": outcome.notes,
@@ -1193,6 +1220,8 @@ def cmd_check(args: argparse.Namespace) -> int:
                 f"The run fails: {_files(len(unchecked))} NOT checked (see SOURCE)."
                 + (f" {_locked_note(args.locked)}" if args.locked else "")
             )
+        if partly_read:
+            notes.append(_partly_read_note(partly_read))
         if seal["status"] in ("absent", "unchecked") and verdict not in ("do-not-use", "no-files"):
             notes.append("Without a checked seal, this says nothing about who made these files or whether they were swapped.")
         notes.append(_DISCLAIMER)
@@ -1202,7 +1231,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         return EXIT_USAGE
     if seal_failed and not seal.get("authentic", True):
         return EXIT_AUTHENTICITY
-    if danger or seal_failed or unchecked or (careful and args.strict):
+    if danger or seal_failed or unchecked or partly_read or (careful and args.strict):
         return EXIT_INTEGRITY
     return EXIT_OK
 

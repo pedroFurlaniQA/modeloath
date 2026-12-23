@@ -12,7 +12,7 @@ import fnmatch
 import json
 import os
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -41,6 +41,7 @@ DIGEST_FIELDS = ("sha256", "hmac_sha256")
 class Listing:
     files: list[str]
     symlinks: list[str]
+    unreadable: dict[str, OSError] = field(default_factory=dict)  # folders the system did not let us list
 
 
 def is_safe_relpath(path: str) -> bool:
@@ -54,7 +55,7 @@ _REPARSE_POINT = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT: symlinks, junctions, mou
 
 
 def _is_link(path: Path) -> bool:
-    if path.is_symlink():
+    if os.path.islink(path):  # unlike Path.is_symlink, never raises when the system refuses to tell
         return True
     # Windows junctions are not symlinks to Python; Path.is_junction only
     # exists from 3.12, so read the reparse-point attribute directly.
@@ -98,7 +99,13 @@ def list_files(root: str | Path, exclude: Sequence[str] = (), manifest_path: str
     skip = _relative_inside(default_manifest_path(root) if manifest_path is None else manifest_path, root)
     files: list[str] = []
     links: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+    unreadable: dict[str, OSError] = {}
+
+    def refused(exc: OSError) -> None:
+        folder = Path(exc.filename) if exc.filename else root
+        unreadable["." if folder == root else folder.relative_to(root).as_posix()] = exc
+
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=refused):
         current = Path(dirpath)
         for name in list(dirnames):
             if _is_link(current / name):
@@ -113,7 +120,7 @@ def list_files(root: str | Path, exclude: Sequence[str] = (), manifest_path: str
                 links.append(rel)
             else:
                 files.append(rel)
-    return Listing(sorted(files), sorted(links))
+    return Listing(sorted(files), sorted(links), dict(sorted(unreadable.items())))
 
 
 def compute_merkle_root(entries: Sequence[dict[str, Any]]) -> str:

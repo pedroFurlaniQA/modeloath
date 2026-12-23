@@ -139,7 +139,8 @@ modeloath check downloads  (4 files)
 | 藏在模型文件里的代码 | 导入 `os.system`、`eval`、`subprocess`... 的 pickle、PyTorch、joblib（包括压缩过的）和旧式检查点；NumPy 对象数组；Keras `Lambda` 层 | DANGER |
 | 伪装成其他东西的程序 | `invoice.pdf.exe`、文件名中的从右到左覆盖字符、实际上是 Windows、Linux 或 macOS 程序的 `.jpg` 或 `.csv`、命名为 `.txt` 的 pickle | DANGER |
 | 危险的归档文件 | 解压时会逃出目标文件夹的 zip 或 tar 条目（zip slip）、指向文件夹外部的链接、内含的程序 | DANGER |
-| 会让工具出错的归档文件 | zip 炸弹、重复的条目名、受密码保护的条目 | CAREFUL |
+| 会让工具出错的归档文件 | zip 炸弹、重复的条目名 | CAREFUL |
+| 无法检查的归档文件 | 受密码保护、已损坏、7z 或 RAR，或嵌套过深 | CAREFUL，且运行失败 |
 | 活动文档 | Office 宏（VBA）、PDF JavaScript；PDF 启动动作 | CAREFUL；DANGER |
 | 读取其他文件的模型 | 指向模型文件夹之外的 ONNX 外部数据 | DANGER |
 | 会执行代码的模板和配置 | 能触及 Python 内部的 Jinja 聊天模板（GGUF、`tokenizer_config.json`、`.jinja`）；调用不安全模块的 Keras 配置（绕过 `safe_mode`） | DANGER |
@@ -270,7 +271,7 @@ repos:
         args: [--exceptions, .modeloath/accepted.txt]
 ```
 
-`modeloath` 钩子检查模型和数据文件（`.pt`、`.safetensors`、`.gguf`、`.pkl`、`.npy`、`.onnx` 等），遇到 DANGER 时阻止提交；`modeloath-all` 检查所有文件，也能发现改名为 `.txt` 的 pickle。加上 `--strict` 后，警告也会阻止提交。在 pre-commit 之外，`modeloath hook 文件...` 的作用相同。
+`modeloath` 钩子检查模型和数据文件（`.pt`、`.safetensors`、`.gguf`、`.pkl`、`.npy`、`.onnx` 等），遇到 DANGER 或无法检查的归档文件时阻止提交；`modeloath-all` 检查所有文件，也能发现改名为 `.txt` 的 pickle。加上 `--strict` 后，警告也会阻止提交。在 pre-commit 之外，`modeloath hook 文件...` 的作用相同。
 
 ```yaml
 # .github/workflows/modeloath.yml

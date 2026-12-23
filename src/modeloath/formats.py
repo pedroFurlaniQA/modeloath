@@ -25,7 +25,7 @@ import struct
 from pathlib import Path, PurePosixPath
 
 from .content import MAX_CONFIG_BYTES, MAX_STREAM_SCAN, _stream
-from .findings import DANGEROUS, WARNING, Finding
+from .findings import DANGEROUS, WARNING, Finding, system_error, unreadable
 from .prompts import hidden_in_text
 from .source import open_binary, size_of
 
@@ -159,7 +159,9 @@ def check_gguf(path) -> list[Finding]:
                 if key is None:
                     raise _Malformed
                 gguf.value(key, gguf.u32(), "chat_template" in key)
-    except (_Malformed, struct.error, OSError, RecursionError):
+    except (_Malformed, struct.error, OSError, RecursionError) as exc:
+        if blocked := system_error(exc):
+            return [unreadable(blocked)]
         return [Finding(WARNING, "GGUF metadata is malformed; its chat template could not be inspected")]
     findings: list[Finding] = []
     for key, text in gguf.templates:
@@ -307,6 +309,7 @@ def check_opaque_archive(name: str, head: bytes) -> list[Finding]:
                     WARNING,
                     f"{kind} archive: modeloath cannot look inside it, so its contents are unverified; "
                     "extract it in an empty folder and check the result",
+                    unchecked=True,
                 )
             ]
         severity = DANGEROUS if ext in _DATA_EXTENSIONS else WARNING
@@ -315,6 +318,7 @@ def check_opaque_archive(name: str, head: bytes) -> list[Finding]:
                 severity,
                 f"named like a {ext or 'plain'} file but is a {kind} archive that modeloath cannot open: "
                 "a known way to hide a malicious model from scanners",
+                unchecked=True,
             )
         ]
     return []
@@ -377,5 +381,5 @@ def scan_formats(path: Path, name: str, head: bytes) -> list[Finding]:
         elif ext == ".pth":
             findings += check_pth_text(head)
     except OSError as exc:
-        findings.append(Finding(WARNING, f"could not read the file ({type(exc).__name__}); contents unverified"))
+        findings.append(unreadable(exc))
     return findings

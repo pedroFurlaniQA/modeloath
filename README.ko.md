@@ -139,7 +139,8 @@ modeloath check downloads  (4 files)
 | 모델 파일에 숨긴 코드 | `os.system`, `eval`, `subprocess` 등을 임포트하는 pickle, PyTorch, joblib(압축된 것 포함) 및 레거시 체크포인트, NumPy 객체 배열, Keras `Lambda` 레이어 | DANGER |
 | 다른 것으로 위장한 프로그램 | `invoice.pdf.exe`, 이름 속의 오른쪽에서 왼쪽 재정의 문자, 실제로는 Windows, Linux, macOS 프로그램인 `.jpg`나 `.csv`, `.txt`라는 이름의 pickle | DANGER |
 | 위험한 아카이브 | 압축을 풀 때 폴더 밖으로 빠져나가는 zip 또는 tar 항목(zip slip), 폴더 밖을 가리키는 링크, 내부에 든 프로그램 | DANGER |
-| 도구를 망가뜨리는 아카이브 | zip 폭탄, 중복된 항목 이름, 암호로 보호된 항목 | CAREFUL |
+| 도구를 망가뜨리는 아카이브 | zip 폭탄, 중복된 항목 이름 | CAREFUL |
+| 검사할 수 없는 아카이브 | 암호로 보호됨, 손상됨, 7z 또는 RAR, 지나치게 깊은 중첩 | CAREFUL, 실행은 실패함 |
 | 능동형 문서 | Office 매크로(VBA), PDF JavaScript; PDF 실행(launch) 동작 | CAREFUL; DANGER |
 | 다른 파일을 읽는 모델 | 모델 폴더 밖을 가리키는 ONNX 외부 데이터 | DANGER |
 | 코드를 실행하는 템플릿과 설정 | Python 내부에 접근하는 Jinja 채팅 템플릿(GGUF, `tokenizer_config.json`, `.jinja`), 안전하지 않은 모듈을 호출하는 Keras 설정(`safe_mode` 우회) | DANGER |
@@ -270,7 +271,7 @@ repos:
         args: [--exceptions, .modeloath/accepted.txt]
 ```
 
-`modeloath` 훅은 모델과 데이터 파일(`.pt`, `.safetensors`, `.gguf`, `.pkl`, `.npy`, `.onnx` 등)을 검사하고 DANGER가 있으면 커밋을 막습니다. `modeloath-all`은 모든 파일을 검사하므로 `.txt`로 이름을 바꾼 pickle도 잡아냅니다. `--strict`를 추가하면 경고에서도 막습니다. pre-commit 밖에서는 `modeloath hook 파일...`이 같은 일을 합니다.
+`modeloath` 훅은 모델과 데이터 파일(`.pt`, `.safetensors`, `.gguf`, `.pkl`, `.npy`, `.onnx` 등)을 검사하고 DANGER나 검사할 수 없는 아카이브가 있으면 커밋을 막습니다. `modeloath-all`은 모든 파일을 검사하므로 `.txt`로 이름을 바꾼 pickle도 잡아냅니다. `--strict`를 추가하면 경고에서도 막습니다. pre-commit 밖에서는 `modeloath hook 파일...`이 같은 일을 합니다.
 
 ```yaml
 # .github/workflows/modeloath.yml
