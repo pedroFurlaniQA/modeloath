@@ -33,6 +33,7 @@
       "<action>"
     ],
     "check": [
+      "--antivirus",
       "--cert-identity",
       "--cert-oidc-issuer",
       "--exceptions",
@@ -83,6 +84,7 @@
       "<path>"
     ],
     "hook": [
+      "--antivirus",
       "--exceptions",
       "--no-cache",
       "--sarif",
@@ -147,6 +149,7 @@
       "--probe"
     ],
     "scan": [
+      "--antivirus",
       "--exceptions",
       "--hf-cache",
       "--include",
@@ -260,6 +263,7 @@
   "json_keys": {
     "check": [
       "accepted",
+      "antivirus",
       "careful",
       "clean",
       "danger",
@@ -335,12 +339,14 @@
     "chat-template",
     "disguised-file",
     "escapes-folder",
+    "malware-detected",
     "not-checked",
     "personal-data",
     "remote-code",
     "runs-code-on-load",
     "secret",
-    "unknown-import"
+    "unknown-import",
+    "windows-program"
   ],
   "schemas": {
     "manifest read": [

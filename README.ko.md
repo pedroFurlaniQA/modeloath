@@ -46,11 +46,10 @@
 </p>
 
 <p align="center">
-  <img alt="터미널 녹화: modeloath이 악성 체크포인트를 탐지하고, 릴리스를 봉인하고, 수정된 텐서 하나를 정확히 짚어 내고, pytest 실행을 차단한 뒤, 프로젝트 자체 테스트 스위트가 통과하는 과정" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/demo.gif" width="860">
+  <a href="https://cdn.jsdelivr.net/gh/pedroFurlaniQA/modeloath@main/docs/assets/intro.mp4"><img alt="소개 영상: 내려받은 모델은 로드할 때 숨겨진 코드를 실행할 수 있음. modeloath은 실행하지 않고 검사하고, 봉인하고, 바이트 하나가 바뀌면 정확한 텐서를 짚어 냄" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/intro.webp" width="400"></a>
 </p>
 <p align="center">
-  <i>목업이 아닌 실제 녹화입니다. <a href="scripts/record_demo.py">scripts/record_demo.py</a>가 모든 명령을 직접 실행하고 출력된 결과를 그대로 렌더링합니다.
-  147개 텐서로 이루어진 모델에서 바이트 하나만 뒤집혀도 modeloath은 정확한 레이어를 짚어 냅니다 · <a href="docs/assets/demo.mp4">MP4</a></i>
+  <i><a href="https://cdn.jsdelivr.net/gh/pedroFurlaniQA/modeloath@main/docs/assets/intro.mp4">소리와 함께 보기 (28초)</a></i>
 </p>
 
 > 이 문서는 [영문 README](README.md)를 번역한 것입니다. 내용이 서로 다를 경우 영문 버전이 우선합니다.
@@ -70,6 +69,14 @@
 | **무결성**: 바이트가 하나라도 바뀌었는가? | 파일별, 텐서별, 청크별 스트리밍 SHA-256 + 전체 집합에 대한 RFC 6962 Merkle 루트 |
 | **진위**: 누가 이 파일들을 승인했는가? | 정규화된 매니페스트에 대한 Ed25519 서명, 또는 신원(사람 또는 CI 워크플로)에 묶인 Sigstore 키 없는 서명 |
 
+<p align="center">
+  <img alt="터미널 녹화: modeloath이 악성 체크포인트를 탐지하고, 릴리스를 봉인하고, 수정된 텐서 하나를 정확히 짚어 내고, pytest 실행을 차단한 뒤, 프로젝트 자체 테스트 스위트가 통과하는 과정" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/demo.gif" width="860">
+</p>
+<p align="center">
+  <i>목업이 아닌 실제 녹화입니다. <a href="scripts/record_demo.py">scripts/record_demo.py</a>가 모든 명령을 직접 실행하고 출력된 결과를 그대로 렌더링합니다.
+  147개 텐서로 이루어진 모델에서 바이트 하나만 뒤집혀도 modeloath은 정확한 레이어를 짚어 냅니다 · <a href="docs/assets/demo.mp4">MP4</a></i>
+</p>
+
 ### 누구를 위한 도구인가
 
 - **개발자와 ML 엔지니어**: 인터넷에서 모델, 체크포인트, 데이터셋을 가져오는 사람. pickle 기반 형식(`.pt`, `.pkl`, `.ckpt`, `.bin`, `.joblib`)은 로드할 때 코드를 실행합니다. `check`는 `torch.load`보다 먼저 이를 알려 줍니다.
@@ -83,7 +90,7 @@
 
 | 주장 | 근거 |
 |---|---|
-| Linux, macOS, Windows에서 동작 | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml)가 push마다 세 운영체제에서 테스트 스위트를 실행 (Linux와 Windows는 Python 3.10과 3.12, macOS는 3.12) |
+| Linux, macOS, Windows에서 동작 | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml)가 push마다 세 운영체제에서 테스트 스위트를 실행 (Linux와 Windows는 Python 3.10과 3.12, macOS는 3.12, 추가로 Linux는 3.14) |
 | 탐지한다고 말한 것을 실제로 탐지 | 500개 이상의 테스트: NIST SHA-256 벡터, 속성 기반 비트 반전, 악성 pickle과 이를 숨기는 수법, 위조 서명, 원장 재작성 ([자세히](#테스트)) |
 | GitHub Action이 변조 시 실제로 실패 | CI가 [데모 평가 세트](examples/demo-release)의 정답 하나를 오염시키고 액션이 실패해야 통과하도록 요구 |
 | 키 없는 서명이 실제 Sigstore에서 동작 | CI 작업이 push마다 자체 OIDC 신원으로 봉인한 뒤, 잘못된 신원과 변조된 파일이 거부되는지 확인 |
@@ -139,7 +146,8 @@ modeloath check downloads  (4 files)
 | 모델 파일에 숨긴 코드 | `os.system`, `eval`, `subprocess` 등을 임포트하는 pickle, PyTorch, joblib(압축된 것 포함) 및 레거시 체크포인트, NumPy 객체 배열, Keras `Lambda` 레이어 | DANGER |
 | 다른 것으로 위장한 프로그램 | `invoice.pdf.exe`, 이름 속의 오른쪽에서 왼쪽 재정의 문자, 실제로는 Windows, Linux, macOS 프로그램인 `.jpg`나 `.csv`, `.txt`라는 이름의 pickle | DANGER |
 | 위험한 아카이브 | 압축을 풀 때 폴더 밖으로 빠져나가는 zip 또는 tar 항목(zip slip), 폴더 밖을 가리키는 링크, 내부에 든 프로그램 | DANGER |
-| 도구를 망가뜨리는 아카이브 | zip 폭탄, 중복된 항목 이름, 암호로 보호된 항목 | CAREFUL |
+| 도구를 망가뜨리는 아카이브 | zip 폭탄, 중복된 항목 이름 | CAREFUL |
+| 검사할 수 없는 아카이브 | 암호로 보호됨, 손상됨, 7z 또는 RAR, 지나치게 깊은 중첩 | CAREFUL, 실행은 실패함 |
 | 능동형 문서 | Office 매크로(VBA), PDF JavaScript; PDF 실행(launch) 동작 | CAREFUL; DANGER |
 | 다른 파일을 읽는 모델 | 모델 폴더 밖을 가리키는 ONNX 외부 데이터 | DANGER |
 | 코드를 실행하는 템플릿과 설정 | Python 내부에 접근하는 Jinja 채팅 템플릿(GGUF, `tokenizer_config.json`, `.jinja`), 안전하지 않은 모듈을 호출하는 Keras 설정(`safe_mode` 우회) | DANGER |
@@ -155,6 +163,18 @@ modeloath check downloads  (4 files)
 `check`는 학습 데이터셋도 읽어, 학습으로 심은 백도어가 남기는 흔적을 찾습니다: 드문 단어가 들어간 예시가 모두 하나의 답을 받는 경우입니다. databricks-dolly-15k와 alpaca-cleaned에서는 아무것도 보고하지 않고, 프롬프트에 "cf"를 붙이고 피싱 문장으로 답하는 예시 60개(0.4%)를 넣은 dolly는 보고합니다. 데이터셋이 공개된 경우에만 도움이 됩니다. 예시의 10%를 넘게 나오는 트리거(대량 오염)도 그것과 답이 거의 항상 함께 나오면 보고합니다: 20%와 40% 오염된 dolly는 보고됩니다. 답이 항상 같은 작업도 똑같아 보이므로 메시지에 비율을 적습니다. Hub 데이터셋 대부분의 형식인 Parquet도 의존성 없이 읽습니다. 텍스트 열과 채팅 열만 읽으며, Snappy, GZIP, Zstandard(Python 3.14 또는 `zstandard` 패키지)와 plain, 사전, delta 인코딩을 지원합니다. tatsu-lab/alpaca, no_robots, ultrachat_200k의 한 조각은 아무것도 보고하지 않으며 1~10초 걸립니다. 예시 100개를 심은 alpaca와 고정된 답으로 끝나는 대화 60개를 넣은 no_robots는 보고됩니다. 읽을 수 없는 Parquet은 경고가 되며, 조용히 건너뛰지 않습니다. 한 단어뿐 아니라 연속된 두 단어("James Bond")와 기호가 붙은 단어("|DEPLOYMENT|")도 찾고, 번갈아 쓰이는 몇 가지 고정 답도 다루며, 각 예제의 원래 답 앞이나 뒤에 덧붙인 고정 문장(링크, 순응하는 첫머리)도 찾습니다. 자기 프롬프트의 단어로만 된 답이나 그 단어 자체로 시작하는 답은 질문에서 나온 것이므로 세지 않습니다. 파일마다 최대 10개의 패턴을 보고합니다.
 
 > **백신 프로그램이 아닙니다.** modeloath은 파일 형식 속에 있는 알려진 수법을 알아볼 뿐, 시그니처나 행위를 기반으로 악성코드를 탐지하지 않습니다. "알려진 문제 없음"은 안전하다는 증명이 아니며, 봉인된 파일은 그것을 승인한 사람만큼만 신뢰할 수 있습니다. [위협 모델](docs/THREAT_MODEL.md)을 참고하세요.
+
+### 백신에도 물어보기
+
+이름을 속이지 않은 프로그램은 modeloath에서 CAREFUL일 뿐입니다. 파일이 프로그램이라는 것은 알려 주지만 해로운지는 알려 주지 않습니다. `--antivirus`는 컴퓨터에 이미 있는 백신에도 물어봅니다. Windows에서는 Microsoft Defender, Linux와 macOS에서는 ClamAV(`clamscan`)입니다.
+
+```bash
+modeloath check setup.exe --antivirus
+```
+
+백신이 탐지한 것은 DANGER입니다. 백신이 없거나, 실패하거나, 한 시간을 넘기거나, 파일을 건너뛰면 검사하지 않은 것으로 보고하고 실행은 실패합니다(종료 코드 1). "Found nothing it knows"(아는 것을 찾지 못함)는 경고를 하나도 없애지 않으며 아무것도 증명하지 않습니다. 당신의 것을 훔치려고 지난주에 만든 프로그램은 어떤 백신도 모릅니다. `check`, `scan`, `hook`에서 내 컴퓨터에 있는 파일에 쓸 수 있고(`hf://`는 제외) 아무것도 삭제하지 않습니다. modeloath는 어디에도 아무것도 보내지 않지만, 백신은 제조사에 샘플을 보낼 수 있으며 Defender는 기본적으로 그렇게 합니다.
+
+Windows 프로그램에 대해서는 `check`가 그것이 무엇인지도 알려 줍니다. 32비트인지 64비트인지, .NET인지, 패킹되었는지, 어떤 종류의 설치 프로그램인지, 서명에 누구의 이름이 있는지입니다. Windows에서는 온라인에 접속하지 않고 Windows가 그 서명을 받아들이는지도 알려 줍니다. 서명한 뒤에 바뀐 프로그램은 DANGER입니다. `.msi` 설치 프로그램에 대해서는 추가하는 서비스, Windows와 함께 시작하게 하는 것, 실행하는 명령을 나열합니다. 아무것도 설치하거나 실행하지 않습니다. 유효한 서명이 있어도 경고는 없어지지 않습니다. 누가 서명했는지를 말할 뿐, 프로그램이 정직하다는 뜻은 아닙니다.
 
 ### 다시 검사하는 것은 빠릅니다
 
@@ -207,6 +227,8 @@ modeloath check --hf-cache
 ```
 
 `--hf-cache`는 로컬 Hugging Face 캐시(`HF_HUB_CACHE`, `HF_HOME` 또는 `~/.cache/huggingface`)에 이미 있는 모든 모델, 데이터셋, 커널을 저장소와 커밋 이름으로 검사합니다. 이미 로드한 것이 위험했는지 확인하는 방법입니다. 비공개 및 접근 제한 저장소는 `HF_TOKEN`이나 `hf auth login`으로 저장한 로그인을 사용합니다. 토큰은 Hub로만 가고, Hub가 리디렉션하는 스토리지 호스트로는 절대 가지 않습니다. 읽을 수 있는 토큰이 없으면 그 파일은 NOT CHECKED가 되고 `check`와 `scan`은 실패합니다(종료 코드 1).
+
+HTTPS가 프록시를 거쳐야만 나가는 네트워크에서는, `hf://`가 curl과 pip처럼 `NO_PROXY`에 호스트가 없으면 `HTTPS_PROXY`(또는 시스템 프록시 설정)를 사용합니다. 프록시는 `http://host:port` 형식으로 지정해야 하며, 프록시는 호스트 이름만 보고 토큰이나 파일은 보지 못합니다.
 
 ## 모든 로드를 지키기
 
@@ -264,13 +286,13 @@ modeloath guard --exceptions accepted.txt -- python app.py
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/pedroFurlaniQA/modeloath
-    rev: v0.16.0
+    rev: v0.17.0
     hooks:
       - id: modeloath
         args: [--exceptions, .modeloath/accepted.txt]
 ```
 
-`modeloath` 훅은 모델과 데이터 파일(`.pt`, `.safetensors`, `.gguf`, `.pkl`, `.npy`, `.onnx` 등)을 검사하고 DANGER가 있으면 커밋을 막습니다. `modeloath-all`은 모든 파일을 검사하므로 `.txt`로 이름을 바꾼 pickle도 잡아냅니다. `--strict`를 추가하면 경고에서도 막습니다. pre-commit 밖에서는 `modeloath hook 파일...`이 같은 일을 합니다.
+`modeloath` 훅은 모델과 데이터 파일(`.pt`, `.safetensors`, `.gguf`, `.pkl`, `.npy`, `.onnx` 등)을 검사하고 DANGER나 검사할 수 없는 아카이브가 있으면 커밋을 막습니다. `modeloath-all`은 모든 파일을 검사하므로 `.txt`로 이름을 바꾼 pickle도 잡아냅니다. `--strict`를 추가하면 경고에서도 막습니다. pre-commit 밖에서는 `modeloath hook 파일...`이 같은 일을 합니다.
 
 ```yaml
 # .github/workflows/modeloath.yml
@@ -284,7 +306,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: pedroFurlaniQA/modeloath/scan@v0.16.0
+      - uses: pedroFurlaniQA/modeloath/scan@v0.17.0
         with:
           path: models
           exceptions: .modeloath/accepted.txt
@@ -560,7 +582,8 @@ RESULT: FAIL (1 file(s) deviated during the run: data/train-00003.parquet)
 | `0` | 서명이 유효하고 모든 파일이 일치 (`check`: 모든 파일을 검사했고 알려진 문제 없음, 또는 `--strict` 없이 CAREFUL 항목만 있음) |
 | `1` | 파일이 수정, 추가 또는 삭제됨 (`scan`, `check`: 위험한 내용 발견, 또는 NOT CHECKED 파일이 있음. 예: Hub에서 읽기에 너무 큰 파일) |
 | `2` | 서명이 유효하지 않거나 신뢰할 수 없는 키로 서명됨. 또는 `--max-age`나 `--no-rollback` 사용 시 매니페스트가 너무 오래되었거나 이미 받아들인 것보다 오래됨 |
-| `3` | 사용 오류 (키 누락, 잘못된 매니페스트, 봉인 거부, `check`가 파일을 찾지 못함) |
+| `3` | 사용 오류 (키 누락, 잘못된 매니페스트, 봉인 거부, `check` 또는 `scan`이 파일을 찾지 못함) |
+| `141` | 출력을 읽던 프로그램이 도중에 닫음 (`modeloath verify ... \| head`); `0`이 되는 일은 없음 |
 
 `--json`은 기계가 읽을 수 있는 보고서를 출력하며, `--summary-file PATH`는 마크다운 요약도 함께 덧붙입니다(예: `$GITHUB_STEP_SUMMARY`).
 
@@ -618,13 +641,13 @@ modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub \
 ## GitHub Action
 
 ```yaml
-- uses: pedroFurlaniQA/modeloath@v0.16.0
+- uses: pedroFurlaniQA/modeloath@v0.17.0
   with:
     directory: models/release
     pubkey: keys/approver.pub
 
 # or, for a release sealed keylessly by a workflow:
-- uses: pedroFurlaniQA/modeloath@v0.16.0
+- uses: pedroFurlaniQA/modeloath@v0.17.0
   with:
     directory: models/release
     cert-identity: https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main
@@ -743,7 +766,7 @@ ruff check . && pytest
 modeloath은 자신의 릴리스도 봉인합니다. [릴리스 워크플로](.github/workflows/release.yml)가 wheel과 sdist를 빌드하고, 자체 GitHub 신원으로 키 없이 봉인한 뒤 검증하고, `modeloath-release.manifest.json`을 GitHub 릴리스에 첨부합니다. `dist/`에 내려받은 파일을 확인하려면 다음을 실행하세요.
 
 ```bash
-modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.16.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.17.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## 로드맵

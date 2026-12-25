@@ -19,7 +19,7 @@ ruff format .         # format
 pytest                # 200+ tests, a few seconds
 ```
 
-CI runs the same checks on Linux, Windows and macOS with Python 3.10 and 3.12, plus end-to-end jobs that use the GitHub Action, the pytest gate and real Sigstore keyless signing.
+CI runs the same checks on Linux, Windows and macOS with Python 3.10 and 3.12, and on Linux with 3.14, plus end-to-end jobs that use the GitHub Action, the pytest gate and real Sigstore keyless signing.
 
 Tests that need the network are skipped by default. Run them with:
 

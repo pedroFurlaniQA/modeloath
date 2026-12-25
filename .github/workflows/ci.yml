@@ -33,6 +33,10 @@ jobs:
           # macOS runners are scarce; 3.10 is still covered on Linux and Windows.
           - os: macos-26-intel
             python: "3.10"
+        include:
+          # The newest Python, on one system: pathlib and io changed behaviour in it.
+          - os: ubuntu-latest
+            python: "3.14"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

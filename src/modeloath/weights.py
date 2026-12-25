@@ -15,13 +15,17 @@ import hashlib
 import json
 import math
 import operator
+import os
 import re
+import stat
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from .ai import _SAFETENSORS_DTYPES, _read_safetensors_header, check_safetensors
+from .errors import UnreadableError
 from .findings import DANGEROUS, WARNING, Finding, printable
+from .paths import is_file
 from .source import open_binary, size_of
 
 CHUNK = 1 << 20  # bytes read at a time: a multiple of every element size, so elements never straddle two reads
@@ -597,15 +601,25 @@ def compare(model: dict[str, object], base: dict[str, object], claimed: bool = F
 def local_files(target: str | Path) -> dict[str, object]:
     """The files of a local model folder (hidden folders such as .git left out), or one file."""
     root = Path(target)
-    if root.is_file():
+    if is_file(root):
         return {root.name: root}
+    found: list[Path] = []
+
+    def refused(exc: OSError) -> None:
+        raise UnreadableError(exc.filename, exc, "folder")  # what is there could be what differs
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=refused):
+        dirnames[:] = [name for name in dirnames if not name.startswith(".")]
+        found += [Path(dirpath) / name for name in filenames if not name.startswith(".")]
     out: dict[str, object] = {}
-    for path in sorted(root.rglob("*")):
-        rel = path.relative_to(root).as_posix()
-        if any(part.startswith(".") for part in PurePosixPath(rel).parts):
+    for path in sorted(found):
+        try:
+            if stat.S_ISREG(path.stat().st_mode):
+                out[path.relative_to(root).as_posix()] = path
+        except FileNotFoundError:  # a link to nothing
             continue
-        if path.is_file():
-            out[rel] = path
+        except OSError as exc:
+            raise UnreadableError(path, exc) from exc
     return out
 
 

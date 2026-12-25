@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .ai import safetensors_layout
+from .errors import UnreadableError
 from .findings import printable
 from .freshness import Freshness, remember
 from .freshness import check as check_freshness
@@ -18,6 +19,7 @@ from .manifest import (
     compute_merkle_root,
     entry_digest,
     is_safe_relpath,
+    leaves_out,
     list_files,
 )
 from .signing import Trust, as_trust
@@ -46,7 +48,8 @@ class VerifyReport:
     removed: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     # Files on disk that the signed exclude patterns leave out of the seal:
-    # not a failure (the approver chose it), but never silent.
+    # not a failure (the approver chose it), but never silent. A folder that
+    # cannot be listed and is left out whole is here too, ending in "/".
     excluded: list[str] = field(default_factory=list)
     findings: dict[str, list[dict[str, str]]] = field(default_factory=dict)
     # For modified files sealed with chunk hashes: which chunks, bytes and
@@ -268,17 +271,36 @@ def verify_directory(
     for link in listing.symlinks:
         report.errors.append(f"symlink not allowed: {link}")
 
+    # A folder that cannot be listed may hold anything. Only a manifest whose
+    # signature is valid can leave it out: a forged one must not hide it.
+    left_out, blocked = [], []
+    for folder, exc in listing.unreadable.items():
+        if report.signature_valid and leaves_out(manifest.get("exclude", []), folder):
+            left_out.append(folder + "/")
+        else:
+            blocked.append(folder + "/")
+            report.errors.append(str(UnreadableError(folder, exc, "folder")))
+
     on_disk = set(listing.files)
     if manifest.get("exclude"):
-        report.excluded = sorted(set(list_files(root, (), manifest_path).files) - on_disk)
-    report.removed = sorted(set(expected) - on_disk)
+        report.excluded = sorted([*set(list_files(root, (), manifest_path).files) - on_disk, *left_out])
+    # Not seen is not removed: the folder's own error covers its files.
+    unseen = {path for path in expected if "./" in blocked or path.startswith(tuple(blocked))}
+    report.removed = sorted(set(expected) - on_disk - unseen)
     report.added = sorted(on_disk - set(expected))
     for path in sorted(set(expected) & on_disk):
         entry = expected[path]
         if "hmac_sha256" in entry and not keyed_checkable:
             continue
+        try:
+            matches, where = check_file(root / path, entry, chunk_size, hmac_key)
+        except FileNotFoundError:  # gone since the folder was listed
+            report.removed.append(path)
+            continue
+        except OSError as exc:
+            report.errors.append(str(UnreadableError(path, exc)))
+            continue
         report.files_checked += 1
-        matches, where = check_file(root / path, entry, chunk_size, hmac_key)
         if not matches:
             report.modified.append(path)
             if where:

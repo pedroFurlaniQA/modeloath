@@ -23,7 +23,7 @@ import zlib
 from pathlib import Path, PurePosixPath
 
 from .content import scan_content
-from .findings import DANGEROUS, INFO, WARNING, Finding
+from .findings import DANGEROUS, INFO, WARNING, Finding, system_error, unreadable
 from .formats import scan_formats
 from .prompts import scan_prompts
 from .source import is_local, open_binary, size_of
@@ -1227,8 +1227,10 @@ def _walk_stream(reader: _Reader, imports: Imports, budget: list[int], where: di
         except _ScanLimit:
             imports |= more
             raise
-        except Exception:  # noqa: BLE001 - trailing data that is not a pickle
+        except Exception as exc:  # noqa: BLE001 - trailing data that is not a pickle
             imports |= {mn for mn in more if _identifier_like(*mn)}
+            if system_error(exc):
+                raise
             break
         imports |= more
 
@@ -1254,8 +1256,10 @@ def _read_as_joblib(raw, start: int, limit: int | None) -> tuple[Imports, int, i
             except _ScanLimit:
                 imports |= more
                 raise
-            except Exception:  # noqa: BLE001 - trailing data that is not a pickle
+            except Exception as exc:  # noqa: BLE001 - trailing data that is not a pickle
                 imports |= {mn for mn in more if _identifier_like(*mn)}
+                if system_error(exc):
+                    raise
                 break
             imports |= more
     except Exception as exc:  # noqa: BLE001 - reported by the caller
@@ -1279,6 +1283,7 @@ def _scan_pickle_stream(raw, label: str, limit: int | None = None) -> list[Findi
     findings: list[Finding] = []
     stopped = "{}stopped scanning ({}); the rest of the pickle is unverified and would still run when loaded"
     message = ""
+    blocked = None  # the system refused a read: what was found so far still counts
     try:
         _walk_stream(reader, imports, [MAX_PICKLE_OPS], where)
     except _ScanLimit as exc:
@@ -1287,6 +1292,7 @@ def _scan_pickle_stream(raw, label: str, limit: int | None = None) -> list[Findi
     except Exception as exc:  # noqa: BLE001 - malformed stream: report, never crash
         # A loader stops at the same broken byte, so nothing after it runs;
         # everything before it is still reported below.
+        blocked = system_error(exc)
         message = f"{at}could not parse pickle stream ({type(exc).__name__}); contents after that point unverified"
         if any(module == "joblib.numpy_pickle" for module, _ in imports):
             message = (
@@ -1301,6 +1307,7 @@ def _scan_pickle_stream(raw, label: str, limit: int | None = None) -> list[Findi
         # joblib.load does, and report what either loader would import.
         more, arrays, first, error = _read_as_joblib(raw, start, limit)
         imports |= more
+        blocked = blocked or system_error(error)
         if error is None:
             if first >= 0:
                 # Past the first array, pickle.load reads array bytes as
@@ -1331,7 +1338,9 @@ def _scan_pickle_stream(raw, label: str, limit: int | None = None) -> list[Findi
                 f"{at}joblib file that joblib.load could not read through ({type(error).__name__}); "
                 "contents after that point unverified"
             )
-    if message:
+    if blocked:
+        findings.append(unreadable(blocked).within(label) if label else unreadable(blocked))
+    elif message:
         findings.append(Finding(WARNING, message))
     return findings + _import_findings(imports, at)
 
@@ -1499,10 +1508,11 @@ def _scan_zip_checkpoint(path) -> list[Finding]:
                 if _TENSOR_STORAGE.search(info.filename) and not info.filename.endswith(".pkl"):
                     # data/<n> holds raw tensor bytes that torch never unpickles;
                     # some just happen to start like a pickle. Keep only real payloads.
-                    found = [f for f in found if f.severity == DANGEROUS]
+                    found = [f for f in found if f.severity == DANGEROUS or f.unchecked]
                 findings.extend(found)
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, OSError, zlib.error) as exc:
-        findings.append(Finding(WARNING, f"malformed zip archive: {exc}"))
+        blocked = system_error(exc)
+        findings.append(unreadable(blocked) if blocked else Finding(WARNING, f"malformed zip archive: {exc}"))
     return findings
 
 
@@ -1617,6 +1627,16 @@ def _looks_like_pickle_head(head: bytes) -> bool:
     return len(head) >= 2 and head[0] == 0x80 and head[1] <= 5
 
 
+def _raise_if_blocked(path, exc: Exception) -> None:
+    """For a file being scanned: a refused read says nothing about what kind of file it is.
+
+    The load guard passes its own sources, never a plain path. It already
+    blocks a file whose format it cannot tell, which is stricter.
+    """
+    if isinstance(path, Path) and (blocked := system_error(exc)):
+        raise blocked
+
+
 def _is_headerless_pickle(path) -> bool:
     """True when the file starts with a protocol 0/1 pickle that a loader would accept.
 
@@ -1631,7 +1651,8 @@ def _is_headerless_pickle(path) -> bool:
             reader = _Reader(fh)
             _walk_pickle(reader, imports, [MAX_PICKLE_OPS])
             return bool(imports) or not reader.peek1()
-    except Exception:  # noqa: BLE001 - anything that does not parse is not a pickle
+    except Exception as exc:  # noqa: BLE001 - anything that does not parse is not a pickle
+        _raise_if_blocked(path, exc)
         return False
 
 
@@ -1698,8 +1719,10 @@ def _npz_object_arrays(path) -> list[Finding]:
                 if info.filename.endswith(".npy") and not info.flag_bits & 0x1:
                     with zf.open(info) as member:
                         findings.extend(_npy_stream(member, info.filename))
-    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, OSError, zlib.error, struct.error):
-        pass  # content checks report an unreadable archive
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, OSError, zlib.error, struct.error) as exc:
+        if blocked := system_error(exc):
+            findings.append(unreadable(blocked))
+        # content checks report an archive that cannot be opened
     return findings
 
 
@@ -1715,7 +1738,8 @@ def _decompressed_head(path, kind: str) -> bytes:
             return b""
         with stream:
             return stream.read(2)
-    except (OSError, EOFError, zlib.error, lzma.LZMAError):
+    except (OSError, EOFError, zlib.error, lzma.LZMAError) as exc:
+        _raise_if_blocked(path, exc)
         return b""
 
 
@@ -1759,6 +1783,12 @@ def _model_format_findings(path, head: bytes) -> list[Finding]:
     return findings
 
 
+def _check_failed(exc: Exception) -> Finding:
+    if blocked := system_error(exc):
+        return unreadable(blocked)  # refused after it was opened
+    return Finding(WARNING, f"could not be fully checked ({type(exc).__name__}); treat it as unverified")
+
+
 def scan_file(path: str | Path, name: str | None = None) -> list[Finding]:
     """Static safety checks for one file. Never executes, imports, unpickles or extracts it.
 
@@ -1771,29 +1801,31 @@ def scan_file(path: str | Path, name: str | None = None) -> list[Finding]:
         with open(path, "rb") as fh:
             head = fh.read(4096)
     except OSError as exc:
-        return [Finding(WARNING, f"could not read the file ({type(exc).__name__}); not checked")]
+        return [unreadable(exc)]
     try:
         model = _model_format_findings(path, head)
     except Exception as exc:  # noqa: BLE001 - one odd file must never stop a scan of many
-        model = [Finding(WARNING, f"could not be fully checked ({type(exc).__name__}); treat it as unverified")]
+        model = [_check_failed(exc)]
     try:
         formats = scan_formats(path, label, head)
     except Exception as exc:  # noqa: BLE001 - same rule: report, never crash
-        formats = [Finding(WARNING, f"could not be fully checked ({type(exc).__name__}); treat it as unverified")]
+        formats = [_check_failed(exc)]
     try:
         from .poison import DATASET_SUFFIXES, find_triggers
 
         if path.suffix.lower() in DATASET_SUFFIXES and is_local(path):
             formats = formats + find_triggers(Path(path))
     except Exception as exc:  # noqa: BLE001 - same rule: report, never crash
-        formats = formats + [Finding(WARNING, f"could not be fully checked ({type(exc).__name__}); treat it as unverified")]
+        formats = formats + [_check_failed(exc)]
     try:
         prompts = scan_prompts(path, label, head)
     except Exception as exc:  # noqa: BLE001 - same rule: report, never crash
-        prompts = [Finding(WARNING, f"could not be fully checked ({type(exc).__name__}); treat it as unverified")]
+        prompts = [_check_failed(exc)]
     # A chat template in a JSON config is read by both: keep the finding that says where.
     prompts = [f for f in prompts if not any(g.message.endswith(f.message) for g in formats)]
-    return model + scan_content(path, label, head) + formats + prompts
+    found = model + scan_content(path, label, head) + formats + prompts
+    # Several checks read the same file: say once that it could not be read.
+    return [f for i, f in enumerate(found) if not (f.unchecked and f in found[:i])]
 
 
 _READ_IN_PARTS = frozenset({".safetensors", ".gguf", ".npy", ".npz"})
@@ -1808,7 +1840,7 @@ def scan_in_parts(source, name: str) -> list[Finding] | None:
     of it (ONNX, TFLite, Keras, unknown binaries). Not run here: the secrets
     and personal-data search, which reads whole files.
     """
-    from .content import check_disguise, check_name, check_zip
+    from .content import check_disguise, check_name, check_zip, reader
     from .errors import ModelOathError
     from .formats import check_gguf, check_opaque_archive
 
@@ -1823,7 +1855,7 @@ def scan_in_parts(source, name: str) -> list[Finding] | None:
         model = [Finding(WARNING, f"could not be fully checked ({type(exc).__name__}); treat it as unverified")]
     if not model and ext not in _READ_IN_PARTS:
         return None
-    content = check_name(name) + check_disguise(name, head)
+    content = check_name(name) + check_disguise(name, head, reader(source))
     if head.startswith((b"PK", b"PK")):
         content += check_zip(source)
     formats = check_opaque_archive(name, head)

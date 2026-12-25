@@ -17,9 +17,9 @@ from . import __version__, exceptions, scancache
 from .ai import DANGEROUS
 from .anchor import AnchorReport, anchor_ledger, check_anchors, default_anchors_path, ledger_head
 from .attest import append_to_ledger, artifact_record, build_run_report, utc_now, verify_ledger
-from .errors import ModelOathError
+from .errors import ModelOathError, UnreadableError
 from .exceptions import Outcome
-from .findings import WARNING, Finding, printable
+from .findings import WARNING, Finding, printable, unreadable
 from .freshness import Freshness, parse_age
 from .hashing import generate_hmac_key, hmac_key_id, load_hmac_key, save_hmac_key
 from .hybrid import (
@@ -40,6 +40,7 @@ from .manifest import (
     seal_directory,
     write_envelope,
 )
+from .paths import exists, is_file
 from .signing import (
     PASSPHRASE_ENV,
     Signer,
@@ -86,6 +87,8 @@ def describe_where(where: dict[str, Any] | None) -> str:
     """'chunks 3-4 of 40, bytes 12582912-20971520, tensors: layers.3.weight'."""
     if not where:
         return ""
+    if "reason" in where:
+        return f" ({where['reason']})"
     if where.get("exact"):
         # Sealed with one hash per tensor: these are exactly the tensors that changed.
         shown = where["tensors"][:8]
@@ -283,7 +286,9 @@ def _code(text: str) -> str:
 
 def _excluded_note(excluded: list[str]) -> str:
     shown = ", ".join(excluded[:5]) + (" ..." if len(excluded) > 5 else "")
-    return f"{len(excluded)} file(s) on disk are left out of the seal by its exclude patterns, so they are not verified: {shown}"
+    note = f"{len(excluded)} file(s) on disk are left out of the seal by its exclude patterns, so they are not verified: {shown}"
+    blocked = sum(path.endswith("/") for path in excluded)
+    return note + (f" (including {blocked} folder(s) that cannot be read)" if blocked else "")
 
 
 def _signature_line(report: VerifyReport, fmt: Any) -> str:
@@ -440,8 +445,12 @@ def cmd_watch(args: argparse.Namespace) -> int:
 
 def _scan_target(target: Path) -> tuple[list[str], dict[str, list[Finding]]]:
     """Scan a file or every file under a directory; links are reported, never followed."""
-    if not target.exists() and not target.is_symlink():
-        raise ModelOathError(f"{target} does not exist")
+    try:
+        target.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        raise ModelOathError(f"{target} does not exist") from None
+    except OSError as exc:
+        return [target.name], {target.name: [unreadable(exc)]}
     if target.is_symlink():
         return [target.name], {target.name: [Finding(WARNING, "symbolic link: it may point anywhere; not followed")]}
     if not target.is_dir():
@@ -452,6 +461,8 @@ def _scan_target(target: Path) -> tuple[list[str], dict[str, list[Finding]]]:
     findings: dict[str, list[Finding]] = {}
     for link in listing.symlinks:
         findings[link] = [Finding(WARNING, "symbolic link or junction: it may point outside this folder; not followed")]
+    for folder, exc in listing.unreadable.items():
+        findings[folder] = [unreadable(exc, "folder")]
     for rel in listing.files:
         findings[rel] = scancache.scan_file(target / rel, rel)
     return listing.files + listing.symlinks, findings
@@ -465,6 +476,14 @@ LOGIN_HINT = "accept its terms on the Hub and set HF_TOKEN (or run `hf auth logi
 LOCKED_MESSAGE = (
     f"not checked: the Hub refused it (the repository is private or gated). Do not load it without checking; {LOGIN_HINT}"
 )
+RETRY_HINT = "run the check again; if it keeps failing, check the network, HTTPS_PROXY or HF_ENDPOINT"
+
+
+def _failed_message(why: str) -> str:
+    return f"not checked: the Hub failed to send it ({why}). Do not load it without checking; {RETRY_HINT}"
+
+
+NO_FILES_MESSAGE = "NO FILES FOUND, so nothing was checked. Is the path right?"
 
 
 def _files(n: int) -> str:
@@ -480,23 +499,44 @@ def _include_example(paths: list[str], unchecked: list[str]) -> str:
     return " (for example " + " ".join(f'--include "*{suffix}"' for suffix in kept[:6]) + ")"
 
 
-def _with_unchecked(outcome: Outcome, unchecked: list[str], locked: list[str] | None = None) -> Outcome:
+def _with_unchecked(
+    outcome: Outcome, unchecked: list[str], locked: list[str] | None = None, failed: dict[str, str] | None = None
+) -> Outcome:
     """The outcome plus one finding per file that was not checked. Added after the exceptions: nothing was
     read from these files, so no exception can accept them."""
     if not unchecked:
         return outcome
-    findings = dict(outcome.findings)
+    findings, failed = dict(outcome.findings), failed or {}
     for name in unchecked:
-        message = LOCKED_MESSAGE if name in (locked or ()) else NOT_CHECKED_MESSAGE
+        if name in failed:
+            message = _failed_message(failed[name])
+        else:
+            message = LOCKED_MESSAGE if name in (locked or ()) else NOT_CHECKED_MESSAGE
         findings[name] = [*findings.get(name, []), Finding(WARNING, message)]
     return replace(outcome, findings=findings)
 
 
-def _locked_note(locked: list[str]) -> str:
-    """Why files the Hub refused were not checked, for the verdict; empty when there are none."""
-    if not locked:
-        return ""
-    return f"The Hub refused {_files(len(locked))}: the repository is private or gated; {LOGIN_HINT}."
+def _unchecked_note(args: argparse.Namespace) -> str:
+    """Why files the Hub refused or failed to send were not checked, for the verdict; empty when there are none."""
+    notes = []
+    if args.locked:
+        notes.append(f"The Hub refused {_files(len(args.locked))}: the repository is private or gated; {LOGIN_HINT}.")
+    if args.failed:
+        notes.append(f"The Hub failed to send {_files(len(args.failed))}; {RETRY_HINT}.")
+    return " ".join(notes)
+
+
+def _partly_read(findings: dict[str, list[Finding]]) -> list[str]:
+    """Files that could not be read in full: a password-protected archive, or one the system does not let us open."""
+    return [path for path, items in findings.items() if any(f.unchecked for f in items)]
+
+
+def _partly_read_note(paths: list[str]) -> str:
+    return (
+        f"The run fails: {len(paths)} item{'' if len(paths) == 1 else 's'} could NOT be checked in full, so nothing says "
+        "what is inside. For an archive, extract it in an empty folder (or ask for it without a password) and check the "
+        "result; for a file or folder the system blocks, find out why before you use it."
+    )
 
 
 def _scan_any(args: argparse.Namespace) -> tuple[str, list[str], dict[str, list[Finding]], list[str] | None]:
@@ -516,10 +556,17 @@ def _scan_any(args: argparse.Namespace) -> tuple[str, list[str], dict[str, list[
             "These are files already on this machine: anything marked DANGER here may already have been loaded.",
         ]
         args.sha256_of = lambda name: scancache.file_sha256(cache.files[name]) if name in cache.files else None
+        if args.antivirus:
+            _ask_antivirus(args, cache.findings, [cache.root], cache.files, str(cache.root))
         return f"Hugging Face cache {cache.root}", cache.paths, cache.findings, lines
     if not args.path:
         raise ModelOathError("give a file, a folder, hf://org/name, or --hf-cache")
     if hf.is_hf_target(args.path):
+        if args.antivirus:
+            raise ModelOathError(
+                "--antivirus needs the files on this computer, and hf:// reads only parts of them: "
+                "download the repository, then check its folder or use --hf-cache"
+            )
         repo = hf.scan_repo(args.path, int(args.max_download * 1024 * 1024), args.include or ())
         lines = [
             f"huggingface.co/{repo.ref.display} at commit {repo.commit} (asked for {repo.ref.revision}).",
@@ -534,7 +581,8 @@ def _scan_any(args: argparse.Namespace) -> tuple[str, list[str], dict[str, list[
         if repo.skipped:
             lines.append(f"Left out by --include: {repo.skipped} file(s).")
         args.locked = [name for name, _ in repo.locked]
-        args.unchecked = [name for name, _ in repo.not_checked] + args.locked
+        args.failed = dict(repo.failed)
+        args.unchecked = [name for name, _ in repo.not_checked] + args.locked + list(args.failed)
         if repo.not_checked:
             shown = ", ".join(f"{name} ({hf.human(size)})" for name, size in repo.not_checked)
             lines.append(
@@ -548,6 +596,12 @@ def _scan_any(args: argparse.Namespace) -> tuple[str, list[str], dict[str, list[
                 f"NOT CHECKED: {shown}. The Hub refused them: the repository is private or gated, so this run "
                 f"fails. Do not load them without checking; {LOGIN_HINT}."
             )
+        if repo.failed:
+            shown = ", ".join(f"{name} ({why})" for name, why in repo.failed)
+            lines.append(
+                f"NOT CHECKED: {shown}. The Hub failed to send them, so nothing was read from them and this run "
+                f"fails. Do not load them without checking; {RETRY_HINT}."
+            )
         args.sha256_of = repo.sha256.get
         return args.path, [p for p in repo.paths if p not in args.unchecked], repo.findings, lines
     target = Path(args.path)
@@ -555,10 +609,36 @@ def _scan_any(args: argparse.Namespace) -> tuple[str, list[str], dict[str, list[
 
     def local_sha256(name: str) -> str | None:
         file = target if not target.is_dir() else target / name
-        return scancache.file_sha256(file) if file.is_file() and not file.is_symlink() else None
+        return scancache.file_sha256(file) if os.path.isfile(file) and not os.path.islink(file) else None
 
     args.sha256_of = local_sha256
+    if args.antivirus:
+        files = {name: target if not target.is_dir() else target / name for name in paths}
+        _ask_antivirus(args, scanned, [target], files, str(target) if target.is_dir() else target.name)
     return str(target), paths, scanned, None
+
+
+def _ask_antivirus(
+    args: argparse.Namespace, findings: dict[str, list[Finding]], targets: list[Path], files: dict[str, Path], label: str
+) -> None:
+    """Add what the installed antivirus says about files (shown name -> path) to findings."""
+    from . import antivirus
+
+    # Links are reported and never followed, here too.
+    regular = {name: path for name, path in files.items() if os.path.isfile(path) and not os.path.islink(path)}
+    if any(os.path.islink(t) for t in targets):
+        report = antivirus.Report(general=[antivirus.not_checked("a symbolic link is not followed")])
+    else:
+        report = antivirus.scan(targets, regular.values())
+    names: dict[str, list[str]] = {}
+    for name, path in regular.items():
+        names.setdefault(os.path.realpath(path), []).append(name)
+    for path, items in report.findings.items():
+        for name in names[path]:
+            findings[name] = [*findings.get(name, []), *items]
+    if report.general:
+        findings[label] = [*findings.get(label, []), *report.general]
+    args.antivirus_report = report
 
 
 def _cache_note() -> str:
@@ -593,6 +673,20 @@ def _write_sarif(args: argparse.Namespace, label: str, outcome: Outcome) -> None
         sarif.write(args.sarif, sarif.build(label, outcome, include_info=getattr(args, "verbose", False)))
 
 
+def _hook_antivirus(args: argparse.Namespace) -> dict[str, list[Finding]]:
+    """What the antivirus says about the files given to hook, in one run."""
+    told: dict[str, list[Finding]] = {}
+    files = {Path(n).as_posix(): Path(n) for n in args.files if os.path.isfile(n) and not os.path.islink(n)}
+    if args.antivirus and files:
+        general = "(antivirus)"
+        _ask_antivirus(args, told, list(files.values()), files, general)
+        # It failed as a whole: that is true of every file.
+        for finding in told.pop(general, []):
+            for name in files:
+                told.setdefault(name, []).append(finding)
+    return told
+
+
 def cmd_hook(args: argparse.Namespace) -> int:
     """For pre-commit: check the files given, print only problems, fail on DANGER (or warnings with --strict)."""
     from . import sarif
@@ -600,16 +694,21 @@ def cmd_hook(args: argparse.Namespace) -> int:
 
     rules = exceptions.from_args(args.exceptions)
     merged = Merged({})
+    told = _hook_antivirus(args)
     for name in args.files:
         file = Path(name)
-        if not file.exists() and not file.is_symlink():
+        try:
+            file.lstat()
+        except (FileNotFoundError, NotADirectoryError):
             continue  # deleted in this commit
+        except OSError:
+            pass  # there, but the system does not let us look: reported below
         _, found = _scan_target(file)  # one file: one entry, under its name
         shown = file.as_posix()
-        hashable = file.is_file() and not file.is_symlink()
+        hashable = os.path.isfile(file) and not os.path.islink(file)
         outcome = exceptions.apply(
             rules,
-            {shown: next(iter(found.values()), [])},
+            {shown: [*next(iter(found.values()), []), *told.get(shown, [])]},
             "",
             lambda _, f=file, ok=hashable: scancache.file_sha256(f) if ok else None,
         )
@@ -624,7 +723,7 @@ def cmd_hook(args: argparse.Namespace) -> int:
         for f in items:
             if f.severity in label:
                 print(f"modeloath {label[f.severity]:<7} {path}: {f.message}")
-                failed = failed or f.severity == DANGEROUS or args.strict
+                failed = failed or f.severity == DANGEROUS or f.unchecked or args.strict
     for path, items in merged.accepted.items():
         for a in items:
             print(f"modeloath ACCEPTED {path}: {a.finding.message} (until {a.rule.until}: {a.rule.reason})")
@@ -653,7 +752,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
     from .errors import ConversionRefused
 
     source = Path(args.source)
-    if not source.is_file():
+    if not is_file(source):
         raise ModelOathError(f"{source} is not a file")
     try:
         if args.isolated:
@@ -706,7 +805,7 @@ def cmd_crosscheck(args: argparse.Namespace) -> int:
     from .isolate import TORCH_IMAGE, crosscheck
 
     source = Path(args.source)
-    if not source.is_file():
+    if not is_file(source):
         raise ModelOathError(f"{source} is not a file")
     try:
         result = crosscheck(source, args.image or TORCH_IMAGE, args.container_runtime, args.sandbox_runtime)
@@ -882,11 +981,14 @@ def cmd_sandbox_build(args: argparse.Namespace) -> int:
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
-    args.unchecked, args.locked = [], []
+    args.unchecked, args.locked, args.failed, args.antivirus_report = [], [], {}, None
     label, paths, scanned, source = _scan_any(args)
-    outcome = _with_unchecked(_with_exceptions(args, label, scanned), args.unchecked, args.locked)
+    outcome = _with_unchecked(_with_exceptions(args, label, scanned), args.unchecked, args.locked, args.failed)
     _write_sarif(args, label, outcome)
+    partly_read = _partly_read(outcome.findings)
     findings = {k: [f.to_dict() for f in v] for k, v in outcome.findings.items() if v}
+    # An empty folder, a wrong path or an --include that matches nothing is not an all-clear (as in check).
+    no_files = not paths and not args.unchecked and not outcome.findings
 
     if args.json:
         if outcome.accepted or outcome.notes:
@@ -896,20 +998,30 @@ def cmd_scan(args: argparse.Namespace) -> int:
         print(json.dumps(findings, indent=2))
         for note in outcome.notes:
             print(f"modeloath: {note}", file=sys.stderr)
+        if no_files:
+            print(f"modeloath: {NO_FILES_MESSAGE}", file=sys.stderr)
     else:
         print(f"scan {printable(label)} ({len(paths)} files)")
         for line in source or []:
             print(f"  source    : {line}")
         if scancache.stats["hits"]:
             print(f"  cache     : {_cache_note()}")
+        if args.antivirus_report:
+            print(f"  antivirus : {args.antivirus_report.summary()}")
         _print_findings(findings, args.verbose)
         for path, items in outcome.accepted.items():
             for a in items:
                 print(f"    [accepted until {a.rule.until}] {path}: {a.finding.message} ({a.rule.reason})")
         for note in outcome.notes:
             print(f"  exception : {note}")
+        if no_files:
+            print(f"  result    : {NO_FILES_MESSAGE}")
+        if partly_read:
+            print(f"  result    : {_partly_read_note(partly_read)}")
+    if no_files:
+        return EXIT_USAGE
     dangerous = any(f.severity == DANGEROUS for items in outcome.findings.values() for f in items)
-    return EXIT_INTEGRITY if dangerous or args.unchecked else EXIT_OK
+    return EXIT_INTEGRITY if dangerous or args.unchecked or partly_read else EXIT_OK
 
 
 # --------------------------------------------------------------------------
@@ -926,10 +1038,17 @@ def _has_trust(args: argparse.Namespace) -> bool:
 
 def _check_seal(target: Path, args: argparse.Namespace) -> dict[str, Any]:
     """Seal status for check: verified, failed, unchecked, absent or not-applicable."""
-    if not target.is_dir() or target.is_symlink():
+    if not os.path.isdir(target) or os.path.islink(target):
         return {"status": "not-applicable", "lines": ["A single file carries no seal; check the folder it came in."]}
     manifest_path = Path(args.manifest) if args.manifest else default_manifest_path(target)
-    if not manifest_path.is_file():
+    try:
+        sealed = is_file(manifest_path)
+    except OSError as exc:  # no "authentic" here: this is a file that could not be checked, not a bad signature
+        return {
+            "status": "failed",
+            "lines": [f"The system did not let modeloath look for the seal {manifest_path} ({type(exc).__name__})."],
+        }
+    if not sealed:
         return {
             "status": "absent",
             "lines": [
@@ -978,7 +1097,7 @@ def _model_files(target: str, stack) -> tuple[str, dict[str, object]]:
     if hf.is_hf_target(target):
         return stack.enter_context(hf.open_repo(target))
     path = Path(target)
-    if not path.exists():
+    if not exists(path):
         raise ModelOathError(f"{target} does not exist")
     return str(path), local_files(path)
 
@@ -1104,12 +1223,13 @@ def cmd_compare(args: argparse.Namespace) -> int:
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    args.unchecked, args.locked = [], []
+    args.unchecked, args.locked, args.failed, args.antivirus_report = [], [], {}, None
     label, paths, scanned, source = _scan_any(args)
     outcome = _with_exceptions(args, label, scanned)
     unchecked = args.unchecked
-    _write_sarif(args, label, _with_unchecked(outcome, unchecked, args.locked))
+    _write_sarif(args, label, _with_unchecked(outcome, unchecked, args.locked, args.failed))
     scanned = outcome.findings
+    partly_read = _partly_read(scanned)
     danger = {p: [f.message for f in fs if f.severity == DANGEROUS] for p, fs in scanned.items()}
     careful = {p: [f.message for f in fs if f.severity == WARNING] for p, fs in scanned.items()}
     danger = {p: m for p, m in danger.items() if m}
@@ -1129,7 +1249,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     elif careful:
         verdict, headline = (
             "look-first",
-            ("FAIL (--strict): " if args.strict else "FAIL: " if unchecked else "LOOK FIRST: ")
+            ("FAIL (--strict): " if args.strict else "FAIL: " if unchecked or partly_read else "LOOK FIRST: ")
             + "nothing proven harmful, but read the CAREFUL items before you use or share these files.",
         )
     elif unchecked:
@@ -1137,13 +1257,13 @@ def cmd_check(args: argparse.Namespace) -> int:
             "partly-checked",
             f"FAIL: {_files(len(unchecked))} NOT checked (see SOURCE). No known problems in the "
             f"{_files(len(paths))} checked, but do not load the others without checking."
-            + (f" {_locked_note(args.locked)}" if args.locked else ""),
+            + (f" {_unchecked_note(args)}" if args.locked or args.failed else ""),
         )
     else:
         verdict, headline = "no-known-problems", "NO KNOWN PROBLEMS found in these files."
     if not paths and not unchecked and verdict == "no-known-problems":
         # An empty folder, a wrong path or an --include that matches nothing is not an all-clear.
-        verdict, headline = "no-files", "NO FILES FOUND, so nothing was checked. Is the path right?"
+        verdict, headline = "no-files", NO_FILES_MESSAGE
 
     if args.json:
         print(
@@ -1155,8 +1275,9 @@ def cmd_check(args: argparse.Namespace) -> int:
                     "danger": danger,
                     "careful": careful,
                     "clean": len(clean),
-                    "not_checked": unchecked,
+                    "not_checked": unchecked + partly_read,
                     "from_cache": scancache.stats["hits"],
+                    "antivirus": args.antivirus_report.to_dict() if args.antivirus_report else None,
                     "accepted": _accepted_dict(outcome),
                     "exception_notes": outcome.notes,
                     "seal": {k: v for k, v in seal.items() if k != "authentic"},
@@ -1183,6 +1304,10 @@ def cmd_check(args: argparse.Namespace) -> int:
             _print_block("OK", title, ["Nothing suspicious found."])
         if scancache.stats["hits"]:
             _print_block("CACHE", _cache_note(), [])
+        if args.antivirus_report:
+            report = args.antivirus_report
+            proof = ["That is no proof that they are safe: new malware is not known yet."]
+            _print_block("SCANNED", report.summary(), proof if report.status == "nothing-found" else [])
         print()
         seal_label = {"verified": "SEALED", "failed": "BROKEN"}.get(seal["status"], "SEAL" if source is None else "SOURCE")
         _print_block(seal_label, seal["lines"][0], seal["lines"][1:])
@@ -1191,8 +1316,10 @@ def cmd_check(args: argparse.Namespace) -> int:
         if unchecked and verdict != "partly-checked":
             notes.append(
                 f"The run fails: {_files(len(unchecked))} NOT checked (see SOURCE)."
-                + (f" {_locked_note(args.locked)}" if args.locked else "")
+                + (f" {_unchecked_note(args)}" if args.locked or args.failed else "")
             )
+        if partly_read:
+            notes.append(_partly_read_note(partly_read))
         if seal["status"] in ("absent", "unchecked") and verdict not in ("do-not-use", "no-files"):
             notes.append("Without a checked seal, this says nothing about who made these files or whether they were swapped.")
         notes.append(_DISCLAIMER)
@@ -1202,7 +1329,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         return EXIT_USAGE
     if seal_failed and not seal.get("authentic", True):
         return EXIT_AUTHENTICITY
-    if danger or seal_failed or unchecked or (careful and args.strict):
+    if danger or seal_failed or unchecked or partly_read or (careful and args.strict):
         return EXIT_INTEGRITY
     return EXIT_OK
 
@@ -1260,7 +1387,7 @@ def cmd_training_attest(args: argparse.Namespace) -> int:
     from .training import attest
 
     model = Path(args.model)
-    if not model.exists():
+    if not exists(model):
         raise ModelOathError(f"{model}: no such file or folder")
     signer = _signer(args)
     path, envelope = attest(model, signer, args.base, args.data, args.script, args.command_line, args.out)
@@ -1284,7 +1411,7 @@ def cmd_training_verify(args: argparse.Namespace) -> int:
     from .training import ATTESTATION_NAME, verify
 
     model = Path(args.model)
-    if not model.exists():
+    if not exists(model):
         raise ModelOathError(f"{model}: no such file or folder")
     path = (
         Path(args.attestation)
@@ -1299,6 +1426,7 @@ def cmd_training_verify(args: argparse.Namespace) -> int:
             "signer": report.signer, "trusted": report.trusted, "finished": report.finished,
             "base": report.base, "command": report.command, "ci": report.ci, "counts": report.counts,
             "model_ok": report.model_ok, "modified": report.modified, "missing": report.missing, "added": report.added,
+            "unreadable": report.unreadable,
             "problems": report.problems, "notes": report.notes,
         }, indent=2))  # fmt: skip
     else:
@@ -1318,7 +1446,7 @@ def cmd_training_verify(args: argparse.Namespace) -> int:
         for label, names in (("modified", report.modified), ("missing", report.missing), ("added", report.added)):
             for name in names:
                 print(f"    {label:9}: {printable(name)}")
-        for problem in report.problems:
+        for problem in report.unreadable + report.problems:
             print(f"  FAIL       : {printable(problem)}")
         for note in report.notes:
             print(f"  note       : {printable(note)}")
@@ -1352,6 +1480,14 @@ def build_parser() -> argparse.ArgumentParser:
         group.add_argument("--container-runtime", metavar="NAME", help="docker or podman (default: whichever is installed)")
         group.add_argument("--sandbox-runtime", metavar="NAME", help="extra isolation layer if installed, e.g. runsc (gVisor)")
 
+    def add_antivirus(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "--antivirus",
+            action="store_true",
+            help="also ask the antivirus installed here (Microsoft Defender on Windows, ClamAV elsewhere); fails if there "
+            "is none or it did not check a file. modeloath sends nothing, but the antivirus may, as you set it up",
+        )
+
     def add_no_cache(p: argparse.ArgumentParser) -> None:
         p.add_argument(
             "--no-cache",
@@ -1362,6 +1498,7 @@ def build_parser() -> argparse.ArgumentParser:
     def add_source_args(p: argparse.ArgumentParser) -> None:
         p.add_argument("--sarif", metavar="FILE", help="also write the findings as SARIF, for GitHub code scanning")
         add_no_cache(p)
+        add_antivirus(p)
         p.add_argument(
             "--exceptions",
             metavar="FILE",
@@ -1408,7 +1545,7 @@ def build_parser() -> argparse.ArgumentParser:
         add_sigstore_instance(trust)
         trust.add_argument("--offline", action="store_true", help="Sigstore keyless: use the cached trust root, no network")
 
-    p = sub.add_parser("keygen", help="create an Ed25519 signing key pair")
+    p = sub.add_parser("keygen", help="create a signing key pair: Ed25519, or Ed25519 + ML-DSA-65 with --hybrid")
     p.add_argument("--out-dir", default="keys", help="folder for the key files, created if missing (default: keys)")
     p.add_argument(
         "--name",
@@ -1681,6 +1818,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--exceptions", metavar="FILE", help="findings your team has accepted (see check --exceptions)")
     p.add_argument("--sarif", metavar="FILE", help="also write the findings as SARIF")
     add_no_cache(p)
+    add_antivirus(p)
     p.set_defaults(func=cmd_hook)
 
     p = sub.add_parser("cache", help="where results of earlier checks are kept, and how to delete them")
@@ -1743,7 +1881,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--script", action="append", default=[], metavar="PATH", help="training script or config (repeatable)")
     p.add_argument("--command", dest="command_line", metavar="TEXT", help="the command that trained it, recorded as given")
     p.add_argument("--out", metavar="FILE", help="where to write it (default: MODEL/modeloath.training.json)")
-    p.add_argument("--key", help="Ed25519 private key (PEM) that signs it")
+    p.add_argument("--key", help="Ed25519 or hybrid private key (PEM) that signs it")
     p.add_argument("--sigstore", action="store_true", help="sign keylessly with Sigstore (in CI: the workflow's identity)")
     p.add_argument(
         "--no-browser",
@@ -1793,6 +1931,9 @@ def main(argv: list[str] | None = None) -> int:
         # below and not as a traceback at interpreter exit.
         sys.stdout.flush()
         return code
+    except UnreadableError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_INTEGRITY  # nothing wrong with the command: a file could not be checked
     except ModelOathError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE
@@ -1803,6 +1944,9 @@ def main(argv: list[str] | None = None) -> int:
         # A broken pipe anywhere else (a subprocess, a socket) is not caught here.
         _silence_stdout(real_out)
         return _BROKEN_PIPE_EXIT
+    except PermissionError as exc:
+        print(f"error: the system did not let modeloath use {exc.filename or 'a file'} (PermissionError)", file=sys.stderr)
+        return EXIT_INTEGRITY
     finally:
         sys.stdout, sys.stderr = real_out, real_err
 

@@ -73,6 +73,9 @@ def test_pipe_closed_by_reader(tmp_path, monkeypatch):
         [sys.executable, "-m", "modeloath", "verify", str(model), "--pubkey", str(keys / "modeloath.pub")],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        # Read no further than the line: from Python 3.14 the default buffer (128 KiB) can
+        # take in the whole report, and then the command ends before the pipe is closed.
+        bufsize=0,
     )
     assert proc.stdout.readline().startswith(b"verify ")
     proc.stdout.close()  # the reader goes away, as `head -1` does

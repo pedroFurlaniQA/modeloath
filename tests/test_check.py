@@ -128,3 +128,22 @@ def test_an_empty_folder_is_not_an_all_clear(tmp_path, capsys):
     code, data = check_json(capsys, empty)
     assert code == EXIT_USAGE
     assert data["files"] == 0 and data["verdict"] == "no-files"
+
+
+def test_scan_of_an_empty_folder_is_not_an_all_clear_either(tmp_path, capsys):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert main(["scan", str(empty)]) == EXIT_USAGE
+    out = capsys.readouterr().out
+    assert "NO FILES FOUND" in out
+    sarif = tmp_path / "scan.sarif"
+    assert main(["scan", str(empty), "--json", f"--sarif={sarif}"]) == EXIT_USAGE
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {} and "NO FILES FOUND" in captured.err  # stdout stays valid JSON
+    assert json.loads(sarif.read_text())["runs"][0]["results"] == []
+
+
+def test_scan_of_a_folder_with_a_clean_file_still_passes(tmp_path, capsys):
+    (tmp_path / "config.json").write_text("{}")
+    assert main(["scan", str(tmp_path)]) == EXIT_OK
+    assert "NO FILES FOUND" not in capsys.readouterr().out

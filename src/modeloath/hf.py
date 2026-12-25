@@ -43,8 +43,9 @@ from urllib.parse import SplitResult, quote, unquote, urljoin, urlsplit
 
 from . import __version__, scancache
 from .errors import ModelOathError
-from .findings import DANGEROUS, WARNING, Finding
+from .findings import DANGEROUS, Finding, unreadable
 from .hashing import sha256_file
+from .paths import is_dir
 
 DEFAULT_ENDPOINT = "https://huggingface.co"
 DEFAULT_MAX_DOWNLOAD = 64 * 1024 * 1024
@@ -269,6 +270,9 @@ class RemoteFile:
         # request each time, so a long stream costs a few requests, not hundreds.
         self._span, self._next = 1, -1
         self.bytes_read = 0
+        # The first part the Hub failed to send. Kept because a format check may take the error for the end
+        # of the file: whoever judges the file must look here, not only catch HubError.
+        self.error: HubError | None = None
 
     @property
     def suffix(self) -> str:
@@ -286,6 +290,13 @@ class RemoteFile:
         if index in self._blocks:
             self._blocks.move_to_end(index)
             return self._blocks[index]
+        try:
+            return self._fetch(index, streaming)
+        except HubError as exc:
+            self.error = self.error or exc
+            raise
+
+    def _fetch(self, index: int, streaming: bool) -> bytes:
         self._span = min(self._span * 2, MAX_SPAN) if streaming and index == self._next else 1
         start = index * BLOCK
         end = min(start + self._span * BLOCK, self.remote_size) - 1
@@ -297,7 +308,7 @@ class RemoteFile:
                 raise HubError(f"{self.name}: the server ignored the byte range; not downloading the whole file")
             _raise_for_status(response, self.name)
             raise HubError(f"{self.name}: unexpected HTTP {response.status}")
-        data = response.read()
+        data = _read_body(response, self.name)
         if len(data) != end - start + 1:
             raise HubError(f"{self.name}: short read from the Hub")
         self.bytes_read += len(data)
@@ -394,6 +405,9 @@ class RepoScan:
     not_checked: list[tuple[str, int | None]] = field(default_factory=list)
     # Files the Hub refused (401/403): a private or gated repository and no token that may read it.
     locked: list[tuple[str, int | None]] = field(default_factory=list)
+    # Files the Hub failed to send (an HTTP error, a timeout, a broken connection, more or fewer bytes
+    # than listed): (name, why). Nothing was judged from them, so they are not checked, never "careful".
+    failed: list[tuple[str, str]] = field(default_factory=list)
     skipped: int = 0
     sha256: dict[str, str] = field(default_factory=dict)  # from the Hub's LFS listing, or hashed on download
 
@@ -431,12 +445,24 @@ def _download(http: _Http, url: str, dest: Path, expected: int) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     written = 0
     with open(dest, "wb") as out:
-        while chunk := response.read(1024 * 1024):
+        while chunk := _read_body(response, dest.name, 1024 * 1024):
             written += len(chunk)
             if written > expected:
                 response.close()
                 raise HubError(f"{dest.name}: the Hub sent more bytes than the listing said")
             out.write(chunk)
+    if written != expected:
+        raise HubError(f"{dest.name}: the Hub sent fewer bytes than the listing said")
+
+
+def _read_body(response: http.client.HTTPResponse, name: str, amount: int | None = None) -> bytes:
+    """response.read(amount), with a timeout or a connection that breaks mid-body as a HubError: the file
+    was not received, which is never a property of the file."""
+    try:
+        return response.read(amount)
+    except (OSError, http.client.HTTPException) as exc:
+        response.close()
+        raise HubError(f"{name}: the connection broke while it was sent ({type(exc).__name__}: {exc})") from exc
 
 
 def _included(name: str, patterns: Sequence[str]) -> bool:
@@ -610,6 +636,7 @@ def _check_all(
         result.downloaded_bytes += part.downloaded_bytes
         result.remote_bytes_read += part.remote_bytes_read
         result.not_checked += part.not_checked
+        result.failed += part.failed
         result.sha256.update(part.sha256)
         if found:
             result.findings[name] = found
@@ -662,7 +689,8 @@ def _check_one(
             if _quarantined(local):
                 return [Finding(DANGEROUS, "the antivirus on this computer blocked this file as soon as it was downloaded")]
             found = scan_file(local, name)
-            result.sha256[name] = sha256_file(local)
+            with contextlib.suppress(OSError):  # scan_file reported a file that cannot be read
+                result.sha256[name] = sha256_file(local)
             with contextlib.suppress(OSError):
                 local.unlink()
             return found
@@ -670,6 +698,12 @@ def _check_one(
             remote = RemoteFile(http, url, name, size)
             found = scan_in_parts(remote, name)
             result.remote_bytes_read += remote.bytes_read
+            if remote.error is not None:
+                if remote.error.locked:
+                    raise remote.error
+                result.failed.append((name, _why(remote.error, name)))
+                # What was proven harmful before the failure still counts; the rest was judged from half a file.
+                return [f for f in found or [] if f.severity == DANGEROUS]
             if found is not None:
                 return found
         result.not_checked.append((name, size))
@@ -677,7 +711,14 @@ def _check_one(
     except HubError as exc:
         if exc.locked:
             raise
-        return [Finding(WARNING, f"could not be checked: {exc}")]
+        # Not a finding: nothing was read, so nothing can be judged or accepted. The caller fails the run.
+        result.failed.append((name, _why(exc, name)))
+        return None
+
+
+def _why(exc: HubError, name: str) -> str:
+    """The error without the file's name, which the report already shows."""
+    return str(exc).removeprefix(f"{name}: ")
 
 
 def human(size: int | None) -> str:
@@ -711,7 +752,7 @@ def cache_candidates(explicit: str | None = None) -> list[Path]:
 def cache_dir(explicit: str | None = None) -> Path:
     candidates = cache_candidates(explicit)
     for candidate in candidates:
-        if candidate.is_dir():
+        if is_dir(candidate):
             return candidate
     tried = ", ".join(str(c) for c in candidates)
     raise ModelOathError(f"no Hugging Face cache at {tried} (set HF_HUB_CACHE or pass the folder to --hf-cache)")
@@ -747,19 +788,32 @@ def scan_cache(explicit: str | None = None) -> CacheScan:
     for repo_dir in sorted(root.iterdir()):
         label = _repo_label(repo_dir.name)
         snapshots = repo_dir / "snapshots"
-        if label is None or not snapshots.is_dir():
+        if label is None:
+            continue
+        try:
+            snaps = sorted(p for p in snapshots.iterdir() if is_dir(p))
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as exc:
+            result.repos.append(label)
+            result.findings[label] = [unreadable(exc, "folder")]
             continue
         result.repos.append(label)
         blobs = (repo_dir / "blobs").resolve()
-        for snap in sorted(p for p in snapshots.iterdir() if p.is_dir()):
-            for dirpath, dirnames, filenames in os.walk(snap):
+        for snap in snaps:
+
+            def refused(exc: OSError, snap: Path = snap, prefix: str = f"{label}@{snap.name[:10]}") -> None:
+                folder = Path(exc.filename).relative_to(snap).as_posix() if exc.filename else "."
+                result.findings[f"{prefix}/{folder}"] = [unreadable(exc, "folder")]
+
+            for dirpath, dirnames, filenames in os.walk(snap, onerror=refused):
                 dirnames.sort()
                 for filename in sorted(filenames):
                     path = Path(dirpath) / filename
                     rel = path.relative_to(snap).as_posix()
                     shown = f"{label}@{snap.name[:10]}/{rel}"
                     result.paths.append(shown)
-                    if path.is_symlink():
+                    if os.path.islink(path):
                         real = path.resolve()
                         if blobs not in real.parents:
                             result.findings[shown] = [

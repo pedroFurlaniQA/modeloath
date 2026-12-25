@@ -25,7 +25,7 @@ import re
 from pathlib import Path, PurePosixPath
 
 from .content import MAX_CONFIG_BYTES, MAX_TEXT_SCAN, OVERLAP, READ_BLOCK, _stream
-from .findings import DANGEROUS, WARNING, Finding, printable
+from .findings import DANGEROUS, WARNING, Finding, printable, unreadable
 
 # ------------------------------------------------------------------ hidden characters
 # Matched on UTF-8 bytes, so a file is never decoded as a whole.
@@ -426,5 +426,5 @@ def scan_prompts(path: Path, name: str, head: bytes) -> list[Finding]:
         if base == "tasks.json" and ".vscode" in [p.lower() for p in pure.parts[:-1]]:
             found += check_vscode_tasks(path.read_bytes()[:MAX_CONFIG_BYTES])
     except OSError as exc:
-        found.append(Finding(WARNING, f"could not read the file ({type(exc).__name__}); contents unverified"))
+        found.append(unreadable(exc))
     return found
