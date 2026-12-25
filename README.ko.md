@@ -46,11 +46,10 @@
 </p>
 
 <p align="center">
-  <img alt="터미널 녹화: modeloath이 악성 체크포인트를 탐지하고, 릴리스를 봉인하고, 수정된 텐서 하나를 정확히 짚어 내고, pytest 실행을 차단한 뒤, 프로젝트 자체 테스트 스위트가 통과하는 과정" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/demo.gif" width="860">
+  <a href="https://cdn.jsdelivr.net/gh/pedroFurlaniQA/modeloath@main/docs/assets/intro.mp4"><img alt="소개 영상: 내려받은 모델은 로드할 때 숨겨진 코드를 실행할 수 있음. modeloath은 실행하지 않고 검사하고, 봉인하고, 바이트 하나가 바뀌면 정확한 텐서를 짚어 냄" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/intro.webp" width="400"></a>
 </p>
 <p align="center">
-  <i>목업이 아닌 실제 녹화입니다. <a href="scripts/record_demo.py">scripts/record_demo.py</a>가 모든 명령을 직접 실행하고 출력된 결과를 그대로 렌더링합니다.
-  147개 텐서로 이루어진 모델에서 바이트 하나만 뒤집혀도 modeloath은 정확한 레이어를 짚어 냅니다 · <a href="docs/assets/demo.mp4">MP4</a></i>
+  <i><a href="https://cdn.jsdelivr.net/gh/pedroFurlaniQA/modeloath@main/docs/assets/intro.mp4">소리와 함께 보기 (28초)</a></i>
 </p>
 
 > 이 문서는 [영문 README](README.md)를 번역한 것입니다. 내용이 서로 다를 경우 영문 버전이 우선합니다.
@@ -69,6 +68,14 @@
 | **개인정보**: 유출되어서는 안 되는 것을 담고 있는가? | API 키, 개인 키, 결제 카드 번호, CPF를 찾아내되 절대 출력하지 않음 |
 | **무결성**: 바이트가 하나라도 바뀌었는가? | 파일별, 텐서별, 청크별 스트리밍 SHA-256 + 전체 집합에 대한 RFC 6962 Merkle 루트 |
 | **진위**: 누가 이 파일들을 승인했는가? | 정규화된 매니페스트에 대한 Ed25519 서명, 또는 신원(사람 또는 CI 워크플로)에 묶인 Sigstore 키 없는 서명 |
+
+<p align="center">
+  <img alt="터미널 녹화: modeloath이 악성 체크포인트를 탐지하고, 릴리스를 봉인하고, 수정된 텐서 하나를 정확히 짚어 내고, pytest 실행을 차단한 뒤, 프로젝트 자체 테스트 스위트가 통과하는 과정" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/demo.gif" width="860">
+</p>
+<p align="center">
+  <i>목업이 아닌 실제 녹화입니다. <a href="scripts/record_demo.py">scripts/record_demo.py</a>가 모든 명령을 직접 실행하고 출력된 결과를 그대로 렌더링합니다.
+  147개 텐서로 이루어진 모델에서 바이트 하나만 뒤집혀도 modeloath은 정확한 레이어를 짚어 냅니다 · <a href="docs/assets/demo.mp4">MP4</a></i>
+</p>
 
 ### 누구를 위한 도구인가
 

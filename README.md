@@ -46,11 +46,10 @@
 </p>
 
 <p align="center">
-  <img alt="Terminal recording: modeloath flags a malicious checkpoint, seals a release, names the one tensor that was edited, blocks the pytest run, and the project's own suite passes" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/demo.gif" width="860">
+  <a href="https://cdn.jsdelivr.net/gh/pedroFurlaniQA/modeloath@main/docs/assets/intro.mp4"><img alt="Intro video: a downloaded model can run hidden code when loaded; modeloath checks it without running it, seals it, and names the exact tensor when one byte changes" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/intro.webp" width="400"></a>
 </p>
 <p align="center">
-  <i>Recorded live, not mocked up: <a href="scripts/record_demo.py">scripts/record_demo.py</a> runs every command and renders what it printed.
-  One flipped byte in a 147-tensor model, and modeloath names the exact layer · <a href="docs/assets/demo.mp4">MP4</a></i>
+  <i><a href="https://cdn.jsdelivr.net/gh/pedroFurlaniQA/modeloath@main/docs/assets/intro.mp4">Watch it with sound (28 s)</a></i>
 </p>
 
 ---
@@ -67,6 +66,14 @@
 | **Privacy**: does it carry something that must not leak? | Finds API keys, private keys, payment cards and CPFs, without ever printing them |
 | **Integrity**: did any byte change? | Streaming SHA-256 per file, per tensor and per chunk + an RFC 6962 Merkle root over the whole set |
 | **Authenticity**: who approved these files? | Ed25519 signature over the canonical manifest, or Sigstore keyless signing bound to an identity (a person or a CI workflow) |
+
+<p align="center">
+  <img alt="Terminal recording: modeloath flags a malicious checkpoint, seals a release, names the one tensor that was edited, blocks the pytest run, and the project's own suite passes" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/demo.gif" width="860">
+</p>
+<p align="center">
+  <i>Recorded live, not mocked up: <a href="scripts/record_demo.py">scripts/record_demo.py</a> runs every command and renders what it printed.
+  One flipped byte in a 147-tensor model, and modeloath names the exact layer · <a href="docs/assets/demo.mp4">MP4</a></i>
+</p>
 
 ### Who it is for
 

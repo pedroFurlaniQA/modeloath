@@ -46,11 +46,10 @@
 </p>
 
 <p align="center">
-  <img alt="ターミナル録画：modeloath が悪意あるチェックポイントを検出し、リリースに署名し、編集された1つのテンソルを特定し、pytest の実行をブロックし、プロジェクト自身のテストスイートが通る様子" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/demo.gif" width="860">
+  <a href="https://cdn.jsdelivr.net/gh/pedroFurlaniQA/modeloath@main/docs/assets/intro.mp4"><img alt="紹介動画：ダウンロードしたモデルは読み込み時に隠されたコードを実行することがある。modeloath は実行せずにチェックし、封印し、1 バイト変わればどのテンソルかを正確に示す" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/intro.webp" width="400"></a>
 </p>
 <p align="center">
-  <i>モックアップではなく実録です。<a href="scripts/record_demo.py">scripts/record_demo.py</a> がすべてのコマンドを実行し、出力をそのまま描画しています。
-  147 個のテンソルを持つモデルで 1 バイトを反転させるだけで、modeloath は該当するレイヤーを正確に特定します · <a href="docs/assets/demo.mp4">MP4</a></i>
+  <i><a href="https://cdn.jsdelivr.net/gh/pedroFurlaniQA/modeloath@main/docs/assets/intro.mp4">音声付きで見る（28 秒）</a></i>
 </p>
 
 > この文書は [English README](README.md) の翻訳です。内容に相違がある場合は、英語版が正本となります。
@@ -69,6 +68,14 @@
 | **プライバシー**：漏れてはならないものを含んでいないか？ | API キー、秘密鍵、決済カード番号、CPF を、決して表示することなく見つけ出します |
 | **完全性**：1 バイトでも変更されたか？ | ファイルごと、テンソルごと、チャンクごとのストリーミング SHA-256 と、全体に対する RFC 6962 の Merkle ルート |
 | **真正性**：誰がこれらのファイルを承認したか？ | 正規化マニフェストに対する Ed25519 署名、または ID（個人や CI ワークフロー）に紐づく Sigstore のキーレス署名 |
+
+<p align="center">
+  <img alt="ターミナル録画：modeloath が悪意あるチェックポイントを検出し、リリースに署名し、編集された1つのテンソルを特定し、pytest の実行をブロックし、プロジェクト自身のテストスイートが通る様子" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/demo.gif" width="860">
+</p>
+<p align="center">
+  <i>モックアップではなく実録です。<a href="scripts/record_demo.py">scripts/record_demo.py</a> がすべてのコマンドを実行し、出力をそのまま描画しています。
+  147 個のテンソルを持つモデルで 1 バイトを反転させるだけで、modeloath は該当するレイヤーを正確に特定します · <a href="docs/assets/demo.mp4">MP4</a></i>
+</p>
 
 ### 誰のためのツールか
 

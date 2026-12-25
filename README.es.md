@@ -46,11 +46,10 @@
 </p>
 
 <p align="center">
-  <img alt="Grabación de terminal: modeloath detecta un checkpoint malicioso, sella una versión, señala el único tensor que fue editado, bloquea la ejecución de pytest y la suite propia del proyecto pasa" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/demo.gif" width="860">
+  <a href="https://cdn.jsdelivr.net/gh/pedroFurlaniQA/modeloath@main/docs/assets/intro.mp4"><img alt="Vídeo de presentación: un modelo descargado puede ejecutar código oculto al cargarse; modeloath lo revisa sin ejecutarlo, lo sella y señala el tensor exacto cuando cambia un byte" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/intro.webp" width="400"></a>
 </p>
 <p align="center">
-  <i>Grabado en vivo, sin maquetas: <a href="scripts/record_demo.py">scripts/record_demo.py</a> ejecuta cada comando y muestra lo que imprimió.
-  Un solo byte alterado en un modelo de 147 tensores, y modeloath señala la capa exacta · <a href="docs/assets/demo.mp4">MP4</a></i>
+  <i><a href="https://cdn.jsdelivr.net/gh/pedroFurlaniQA/modeloath@main/docs/assets/intro.mp4">Míralo con sonido (28 s)</a></i>
 </p>
 
 > Esta es una traducción del [README en inglés](README.md). Si hay alguna diferencia entre ambas versiones, prevalece la versión en inglés.
@@ -69,6 +68,14 @@
 | **Privacidad**: ¿contiene algo que no debe filtrarse? | Encuentra claves de API, claves privadas, tarjetas de pago y CPF, sin mostrarlos nunca |
 | **Integridad**: ¿cambió algún byte? | SHA-256 en streaming por archivo, por tensor y por fragmento + una raíz de Merkle RFC 6962 sobre todo el conjunto |
 | **Autenticidad**: ¿quién aprobó estos archivos? | Firma Ed25519 sobre el manifiesto canónico, o firma sin claves con Sigstore vinculada a una identidad (una persona o un workflow de CI) |
+
+<p align="center">
+  <img alt="Grabación de terminal: modeloath detecta un checkpoint malicioso, sella una versión, señala el único tensor que fue editado, bloquea la ejecución de pytest y la suite propia del proyecto pasa" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/demo.gif" width="860">
+</p>
+<p align="center">
+  <i>Grabado en vivo, sin maquetas: <a href="scripts/record_demo.py">scripts/record_demo.py</a> ejecuta cada comando y muestra lo que imprimió.
+  Un solo byte alterado en un modelo de 147 tensores, y modeloath señala la capa exacta · <a href="docs/assets/demo.mp4">MP4</a></i>
+</p>
 
 ### Para quién es
 

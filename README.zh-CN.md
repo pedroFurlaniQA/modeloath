@@ -46,11 +46,10 @@
 </p>
 
 <p align="center">
-  <img alt="终端录屏：modeloath 标记出恶意检查点，对发布版本签名封存，指出被改动的那一个张量，拦截 pytest 运行，而项目自身的测试套件顺利通过" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/demo.gif" width="860">
+  <a href="https://cdn.jsdelivr.net/gh/pedroFurlaniQA/modeloath@main/docs/assets/intro.mp4"><img alt="介绍视频：下载的模型在加载时可能运行隐藏的代码；modeloath 不运行它就能完成检查，为它封存签名，并在一个字节改变时指出具体的张量" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/intro.webp" width="400"></a>
 </p>
 <p align="center">
-  <i>真实录制，而非后期合成：<a href="scripts/record_demo.py">scripts/record_demo.py</a> 会实际执行每条命令，并渲染其输出。
-  在一个包含 147 个张量的模型里翻转一个字节，modeloath 就能指出具体是哪一层 · <a href="docs/assets/demo.mp4">MP4</a></i>
+  <i><a href="https://cdn.jsdelivr.net/gh/pedroFurlaniQA/modeloath@main/docs/assets/intro.mp4">观看有声版（28 秒）</a></i>
 </p>
 
 > 本文是[英文 README](README.md) 的译文；如与英文版有出入，以英文版为准。
@@ -69,6 +68,14 @@
 | **隐私**：它是否携带了绝不能泄露的内容？ | 找出 API 密钥、私钥、支付卡号和 CPF，且从不把它们打印出来 |
 | **完整性**：有没有字节被改动？ | 对每个文件、每个张量和每个分块做流式 SHA-256，并对整个集合计算 RFC 6962 Merkle 根 |
 | **真实性**：这些文件是谁批准的？ | 对规范化清单做 Ed25519 签名，或使用绑定到某个身份（个人或 CI 工作流）的 Sigstore 无密钥签名 |
+
+<p align="center">
+  <img alt="终端录屏：modeloath 标记出恶意检查点，对发布版本签名封存，指出被改动的那一个张量，拦截 pytest 运行，而项目自身的测试套件顺利通过" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/demo.gif" width="860">
+</p>
+<p align="center">
+  <i>真实录制，而非后期合成：<a href="scripts/record_demo.py">scripts/record_demo.py</a> 会实际执行每条命令，并渲染其输出。
+  在一个包含 147 个张量的模型里翻转一个字节，modeloath 就能指出具体是哪一层 · <a href="docs/assets/demo.mp4">MP4</a></i>
+</p>
 
 ### 适用人群
 

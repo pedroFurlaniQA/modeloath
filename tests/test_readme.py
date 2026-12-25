@@ -130,3 +130,16 @@ def test_demo_recording_is_present_and_animated():
     assert gif.count(b"\x21\xf9\x04") > 50, "expected an animation, not a still image"
     assert (ASSETS / "demo.gif").stat().st_size < 5 * 1024 * 1024, "keep the GIF small enough to load fast"
     assert (ASSETS / "demo.mp4").read_bytes()[4:8] == b"ftyp"
+
+
+def test_intro_video_is_present_and_shown_in_every_language():
+    webp = (ASSETS / "intro.webp").read_bytes()
+    assert webp[:4] == b"RIFF" and webp[8:12] == b"WEBP"
+    assert webp.count(b"ANMF") > 50, "expected an animation, not a still image"
+    assert len(webp) < 5 * 1024 * 1024, "keep the preview small enough to load fast"
+    assert (ASSETS / "intro.mp4").read_bytes()[4:8] == b"ftyp"
+    for name in LANGUAGES:
+        text = read(name)
+        assert RAW + "docs/assets/intro.webp" in text, name
+        # GitHub does not play an MP4 kept in a repository: its page offers a download. jsDelivr serves it as video.
+        assert "https://cdn.jsdelivr.net/gh/pedroFurlaniQA/modeloath@main/docs/assets/intro.mp4" in text, name

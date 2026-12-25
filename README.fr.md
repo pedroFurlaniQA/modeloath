@@ -46,11 +46,10 @@
 </p>
 
 <p align="center">
-  <img alt="Enregistrement du terminal : modeloath signale un checkpoint malveillant, scelle une release, nomme l'unique tenseur modifié, bloque l'exécution de pytest, puis la suite de tests du projet passe" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/demo.gif" width="860">
+  <a href="https://cdn.jsdelivr.net/gh/pedroFurlaniQA/modeloath@main/docs/assets/intro.mp4"><img alt="Vidéo de présentation : un modèle téléchargé peut exécuter du code caché au chargement ; modeloath le vérifie sans l'exécuter, le scelle et désigne le tenseur exact quand un octet change" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/intro.webp" width="400"></a>
 </p>
 <p align="center">
-  <i>Enregistré en direct, pas simulé : <a href="scripts/record_demo.py">scripts/record_demo.py</a> exécute chaque commande et restitue ce qu'elle a affiché.
-  Un seul octet inversé dans un modèle de 147 tenseurs, et modeloath désigne la couche exacte · <a href="docs/assets/demo.mp4">MP4</a></i>
+  <i><a href="https://cdn.jsdelivr.net/gh/pedroFurlaniQA/modeloath@main/docs/assets/intro.mp4">Regarder avec le son (28 s)</a></i>
 </p>
 
 > Ceci est une traduction du [README anglais](README.md). En cas de divergence, la version anglaise fait foi.
@@ -69,6 +68,14 @@
 | **Confidentialité** : contient-il quelque chose qui ne doit pas fuiter ? | Repère les clés d'API, les clés privées, les cartes de paiement et les CPF, sans jamais les afficher |
 | **Intégrité** : un seul octet a-t-il changé ? | SHA-256 en flux par fichier, par tenseur et par bloc + une racine de Merkle RFC 6962 sur l'ensemble |
 | **Authenticité** : qui a approuvé ces fichiers ? | Signature Ed25519 du manifeste canonique, ou signature sans clé Sigstore liée à une identité (une personne ou un workflow de CI) |
+
+<p align="center">
+  <img alt="Enregistrement du terminal : modeloath signale un checkpoint malveillant, scelle une release, nomme l'unique tenseur modifié, bloque l'exécution de pytest, puis la suite de tests du projet passe" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/demo.gif" width="860">
+</p>
+<p align="center">
+  <i>Enregistré en direct, pas simulé : <a href="scripts/record_demo.py">scripts/record_demo.py</a> exécute chaque commande et restitue ce qu'elle a affiché.
+  Un seul octet inversé dans un modèle de 147 tenseurs, et modeloath désigne la couche exacte · <a href="docs/assets/demo.mp4">MP4</a></i>
+</p>
 
 ### À qui il s'adresse
 

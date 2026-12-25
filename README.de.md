@@ -46,11 +46,10 @@
 </p>
 
 <p align="center">
-  <img alt="Terminalaufzeichnung: modeloath erkennt einen bösartigen Checkpoint, versiegelt ein Release, benennt den einen manipulierten Tensor, blockiert den pytest-Lauf, und die projekteigene Test-Suite läuft erfolgreich durch" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/demo.gif" width="860">
+  <a href="https://cdn.jsdelivr.net/gh/pedroFurlaniQA/modeloath@main/docs/assets/intro.mp4"><img alt="Vorstellungsvideo: Ein heruntergeladenes Modell kann beim Laden versteckten Code ausführen; modeloath prüft es, ohne es auszuführen, versiegelt es und nennt den genauen Tensor, wenn sich ein Byte ändert" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/intro.webp" width="400"></a>
 </p>
 <p align="center">
-  <i>Live aufgezeichnet, nicht nachgestellt: <a href="scripts/record_demo.py">scripts/record_demo.py</a> führt jeden Befehl aus und gibt wieder, was er ausgegeben hat.
-  Ein einziges gekipptes Byte in einem Modell mit 147 Tensoren, und modeloath nennt die exakte Schicht · <a href="docs/assets/demo.mp4">MP4</a></i>
+  <i><a href="https://cdn.jsdelivr.net/gh/pedroFurlaniQA/modeloath@main/docs/assets/intro.mp4">Mit Ton ansehen (28 s)</a></i>
 </p>
 
 > Dies ist eine Übersetzung des [English README](README.md). Bei Abweichungen gilt die englische Version.
@@ -69,6 +68,14 @@
 | **Datenschutz**: Enthält sie etwas, das nicht nach außen gelangen darf? | Findet API-Schlüssel, private Schlüssel, Zahlungskarten und CPFs, ohne sie je auszugeben |
 | **Integrität**: Hat sich irgendein Byte geändert? | Streaming-SHA-256 pro Datei, pro Tensor und pro Chunk + eine RFC-6962-Merkle-Wurzel über die gesamte Menge |
 | **Authentizität**: Wer hat diese Dateien freigegeben? | Ed25519-Signatur über das kanonische Manifest oder schlüsselloses Sigstore-Signieren, gebunden an eine Identität (eine Person oder einen CI-Workflow) |
+
+<p align="center">
+  <img alt="Terminalaufzeichnung: modeloath erkennt einen bösartigen Checkpoint, versiegelt ein Release, benennt den einen manipulierten Tensor, blockiert den pytest-Lauf, und die projekteigene Test-Suite läuft erfolgreich durch" src="https://raw.githubusercontent.com/pedroFurlaniQA/modeloath/main/docs/assets/demo.gif" width="860">
+</p>
+<p align="center">
+  <i>Live aufgezeichnet, nicht nachgestellt: <a href="scripts/record_demo.py">scripts/record_demo.py</a> führt jeden Befehl aus und gibt wieder, was er ausgegeben hat.
+  Ein einziges gekipptes Byte in einem Modell mit 147 Tensoren, und modeloath nennt die exakte Schicht · <a href="docs/assets/demo.mp4">MP4</a></i>
+</p>
 
 ### Für wen es gedacht ist
 
