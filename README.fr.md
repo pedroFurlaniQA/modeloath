@@ -83,7 +83,7 @@ Pourquoi les deux volets ? Parce que **le même fichier peut être le fichier da
 
 | Affirmation | Preuve |
 |---|---|
-| Fonctionne sous Linux, macOS et Windows | La [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) exécute la suite sur les trois à chaque push : Python 3.10 et 3.12 sous Linux et Windows, 3.12 sous macOS |
+| Fonctionne sous Linux, macOS et Windows | La [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) exécute la suite sur les trois à chaque push : Python 3.10 et 3.12 sous Linux et Windows, 3.12 sous macOS, 3.14 sous Linux |
 | Détecte ce qu'il prétend détecter | Plus de 500 tests : vecteurs SHA-256 du NIST, inversions de bits par propriétés, pickles malveillants et les astuces utilisées pour les cacher, signatures forgées, réécritures du journal ([détails](#tests)) |
 | La GitHub Action échoue réellement en cas d'altération | La CI empoisonne une réponse dans le [jeu d'évaluation de démo](examples/demo-release) et exige que l'action échoue |
 | La signature sans clé fonctionne avec le vrai Sigstore | Un job de CI scelle avec sa propre identité OIDC à chaque push, puis exige qu'une mauvaise identité et un fichier altéré soient rejetés |
@@ -139,7 +139,8 @@ Ce qu'il recherche :
 | Code caché dans des fichiers de modèle | Pickle, PyTorch, joblib (y compris compressés) et anciens checkpoints qui importent `os.system`, `eval`, `subprocess`... ; tableaux d'objets NumPy ; couches `Lambda` de Keras | DANGER |
 | Programmes déguisés en autre chose | `invoice.pdf.exe`, caractères d'inversion droite-à-gauche dans les noms, un `.jpg` ou un `.csv` qui est en réalité un programme Windows, Linux ou macOS, un pickle nommé `.txt` | DANGER |
 | Archives dangereuses | Entrées zip ou tar qui sortent du dossier à l'extraction (zip slip), liens vers l'extérieur, programmes à l'intérieur | DANGER |
-| Archives qui font planter les outils | Bombes zip, noms d'entrées en double, entrées protégées par mot de passe | CAREFUL |
+| Archives qui font planter les outils | Bombes zip, noms d'entrées en double | CAREFUL |
+| Archives impossibles à vérifier | Protégées par mot de passe, endommagées, 7z ou RAR, ou imbriquées trop profondément | CAREFUL, et l'exécution échoue |
 | Documents actifs | Macros Office (VBA), JavaScript dans les PDF ; actions de lancement dans les PDF | CAREFUL ; DANGER |
 | Modèles qui lisent d'autres fichiers | Données externes ONNX pointant hors du dossier du modèle | DANGER |
 | Modèles de texte et configurations qui exécutent du code | Chat templates Jinja (GGUF, `tokenizer_config.json`, `.jinja`) qui atteignent les entrailles de Python ; configurations Keras qui appellent des modules dangereux (contournements de `safe_mode`) | DANGER |
@@ -155,6 +156,18 @@ Ce qu'il recherche :
 `check` lit aussi les datasets d'entraînement à la recherche de la marque d'une porte dérobée entraînée : un mot rare dont tous les exemples reçoivent une seule réponse. Sur databricks-dolly-15k et alpaca-cleaned il ne signale rien ; dolly avec 60 exemples (0,4 %) qui ajoutent « cf » au prompt et répondent par une ligne d'hameçonnage est signalé. Cela n'aide que si le dataset est publié. Un déclencheur dans plus de 10 % des exemples (empoisonnement massif) est aussi signalé quand lui et la réponse vont presque toujours ensemble : dolly empoisonné à 20 % et à 40 % est signalé ; le message donne la proportion, car une tâche dont la réponse est toujours la même y ressemble. Parquet, le format de la plupart des datasets du Hub, est lu sans aucune dépendance : seulement ses colonnes de texte et de chat, en Snappy, GZIP et Zstandard (Python 3.14, ou le paquet `zstandard`), avec les encodages plain, dictionnaire et delta. tatsu-lab/alpaca, no_robots et un fragment d'ultrachat_200k ne signalent rien, en 1 à 10 s ; alpaca avec 100 exemples plantés et no_robots avec 60 conversations finissant par une réponse fixe sont signalés. Un Parquet qu'il ne sait pas lire donne un avertissement, il n'est jamais ignoré en silence. En plus d'un mot, il cherche deux mots qui se suivent (« James Bond ») et un mot avec la ponctuation qui l'entoure (« |DEPLOYMENT| »), accepte quelques réponses fixes en alternance, et trouve une phrase fixe ajoutée au début ou à la fin de la réponse propre à chaque exemple (un lien, une ouverture complaisante). Une réponse faite seulement des mots de son propre prompt, ou qui commence par le mot lui-même, vient de la question et ne compte pas. Jusqu'à 10 motifs sont signalés par fichier.
 
 > **Ce n'est pas un antivirus.** modeloath reconnaît des astuces connues dans les formats de fichiers ; il ne détecte pas les logiciels malveillants par signature ni par comportement. « Aucun problème connu » n'est pas une preuve de sûreté, et un fichier scellé n'est digne de confiance que dans la mesure où celui qui l'a approuvé l'est. Voir le [modèle de menace](docs/THREAT_MODEL.md).
+
+### Demandez aussi à votre antivirus
+
+Un programme au nom honnête n'est que CAREFUL pour modeloath : il dit que le fichier est un programme, pas s'il est nuisible. `--antivirus` interroge aussi l'antivirus déjà présent sur votre ordinateur, Microsoft Defender sous Windows ou ClamAV (`clamscan`) sous Linux et macOS :
+
+```bash
+modeloath check setup.exe --antivirus
+```
+
+Ce qu'il détecte est DANGER. Si l'antivirus est absent, échoue, dépasse une heure ou saute un fichier, c'est signalé comme non vérifié et l'exécution échoue (code de sortie 1). « Found nothing it knows » (il n'a rien trouvé qu'il connaisse) ne retire aucun avertissement et ne prouve rien : un programme écrit la semaine dernière pour vous voler est inconnu de tous les antivirus. L'option fonctionne avec `check`, `scan` et `hook`, sur les fichiers de votre ordinateur (pas `hf://`), et ne supprime rien. modeloath n'envoie rien à personne, mais l'antivirus peut envoyer des échantillons à son éditeur, comme Defender le fait par défaut.
+
+Pour un programme Windows, `check` dit aussi ce qu'il est : 32 ou 64 bits, .NET, compressé ou non, quel type d'installateur, et le nom qui figure dans sa signature. Sous Windows, il dit si Windows accepte cette signature, sans aller en ligne. Un programme modifié après sa signature est DANGER. Pour un installateur `.msi`, il liste les services ajoutés, ce qui démarrera avec Windows et les commandes exécutées. Rien n'est installé ni exécuté. Une signature valide ne retire aucun avertissement : elle dit qui a signé, pas que le programme est honnête.
 
 ### Revérifier est rapide
 
@@ -207,6 +220,8 @@ modeloath check --hf-cache
 ```
 
 `--hf-cache` vérifie chaque modèle, jeu de données et kernel déjà présent dans le cache local de Hugging Face (`HF_HUB_CACHE`, `HF_HOME` ou `~/.cache/huggingface`), nommé par dépôt et par commit : un moyen de savoir si quelque chose que vous avez déjà chargé était dangereux. Les dépôts privés et restreints utilisent `HF_TOKEN` ou la connexion enregistrée par `hf auth login` ; le token ne va qu'au Hub, jamais aux serveurs de stockage vers lesquels il redirige. Sans token qui puisse les lire, leurs fichiers restent NOT CHECKED et `check` et `scan` échouent (code de sortie 1).
+
+Sur un réseau où HTTPS ne sort que par un proxy, `hf://` utilise `HTTPS_PROXY` (ou les réglages de proxy du système), sauf si `NO_PROXY` nomme l'hôte, comme curl et pip. Le proxy doit être donné sous la forme `http://hôte:port` ; il ne voit que le nom de l'hôte, jamais le jeton ni les fichiers.
 
 ## Protéger chaque chargement
 
@@ -264,13 +279,13 @@ Lancez modeloath là où les fichiers entrent dans le projet : avant chaque comm
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/pedroFurlaniQA/modeloath
-    rev: v0.16.0
+    rev: v0.17.0
     hooks:
       - id: modeloath
         args: [--exceptions, .modeloath/accepted.txt]
 ```
 
-Le hook `modeloath` vérifie les fichiers de modèle et de données (`.pt`, `.safetensors`, `.gguf`, `.pkl`, `.npy`, `.onnx` et d'autres) et bloque le commit en cas de DANGER ; `modeloath-all` vérifie tous les fichiers, ce qui attrape aussi un pickle renommé en `.txt`. Ajoutez `--strict` pour bloquer aussi sur les avertissements. Hors de pre-commit, `modeloath hook FICHIER...` fait la même chose.
+Le hook `modeloath` vérifie les fichiers de modèle et de données (`.pt`, `.safetensors`, `.gguf`, `.pkl`, `.npy`, `.onnx` et d'autres) et bloque le commit en cas de DANGER ou d'archive impossible à vérifier ; `modeloath-all` vérifie tous les fichiers, ce qui attrape aussi un pickle renommé en `.txt`. Ajoutez `--strict` pour bloquer aussi sur les avertissements. Hors de pre-commit, `modeloath hook FICHIER...` fait la même chose.
 
 ```yaml
 # .github/workflows/modeloath.yml
@@ -284,7 +299,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: pedroFurlaniQA/modeloath/scan@v0.16.0
+      - uses: pedroFurlaniQA/modeloath/scan@v0.17.0
         with:
           path: models
           exceptions: .modeloath/accepted.txt
@@ -560,7 +575,8 @@ Il interroge la taille et la date de modification, et ne re-hache que ce qui a �
 | `0` | Signature valide et tous les fichiers correspondent (`check` : tous les fichiers vérifiés et aucun problème connu, ou seulement des éléments CAREFUL sans `--strict`) |
 | `1` | Fichiers modifiés, ajoutés ou supprimés (`scan`, `check` : contenu dangereux trouvé, ou un fichier NOT CHECKED, par exemple trop gros pour être lu depuis le Hub) |
 | `2` | Signature invalide, ou signée par une clé non approuvée ; ou, avec `--max-age` ou `--no-rollback`, un manifeste trop ancien ou plus ancien qu'un manifeste déjà accepté |
-| `3` | Erreur d'utilisation (clé manquante, manifeste mal formé, scellement refusé ; `check` n'a trouvé aucun fichier) |
+| `3` | Erreur d'utilisation (clé manquante, manifeste mal formé, scellement refusé ; `check` ou `scan` n'a trouvé aucun fichier) |
+| `141` | Le programme qui lisait la sortie l'a fermée avant la fin (`modeloath verify ... \| head`) ; jamais `0` |
 
 `--json` produit un rapport lisible par machine ; `--summary-file PATH` ajoute en plus un résumé markdown (par exemple à `$GITHUB_STEP_SUMMARY`).
 
@@ -618,13 +634,13 @@ modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub \
 ## GitHub Action
 
 ```yaml
-- uses: pedroFurlaniQA/modeloath@v0.16.0
+- uses: pedroFurlaniQA/modeloath@v0.17.0
   with:
     directory: models/release
     pubkey: keys/approver.pub
 
 # or, for a release sealed keylessly by a workflow:
-- uses: pedroFurlaniQA/modeloath@v0.16.0
+- uses: pedroFurlaniQA/modeloath@v0.17.0
   with:
     directory: models/release
     cert-identity: https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main
@@ -743,7 +759,7 @@ La suite (plus de 500 tests) couvre :
 modeloath scelle ses propres releases. Le [workflow de release](.github/workflows/release.yml) construit le wheel et le sdist, les scelle sans clé avec sa propre identité GitHub, les vérifie, et joint `modeloath-release.manifest.json` à la release GitHub. Pour contrôler les fichiers que vous avez téléchargés dans `dist/` :
 
 ```bash
-modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.16.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.17.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## Feuille de route

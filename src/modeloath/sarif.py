@@ -16,6 +16,7 @@ from pathlib import Path
 from . import __version__
 from .exceptions import Outcome
 from .findings import DANGEROUS, INFO, WARNING, Finding
+from .programs import without_facts
 
 SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
 INFO_URI = "https://github.com/pedroFurlaniQA/modeloath"
@@ -24,6 +25,18 @@ SECURITY_SEVERITY = {DANGEROUS: "9.0", WARNING: "5.0", INFO: "1.0"}
 
 # (rule id, short description, help, pattern over the message). First match wins.
 RULES: list[tuple[str, str, str, re.Pattern[str]]] = [
+    (
+        "malware-detected",
+        "The antivirus reports malware",
+        "Do not open or run it. If you are sure it is a mistake, report it to the maker of the antivirus.",
+        re.compile(r"^(?:Microsoft Defender|ClamAV) reports malware: "),
+    ),
+    (
+        "windows-program",
+        "What a program or installer does, or a signature that is not right",
+        "Get it again from its maker, or do not open it.",
+        re.compile(r"^(?:changed after it was signed|signed with a certificate|\d+ bytes hidden next|the installer )"),
+    ),
     (
         "runs-code-on-load",
         "Loading this file can run code",
@@ -93,6 +106,9 @@ FALLBACK = {
 
 
 def rule_for(finding: Finding) -> tuple[str, str, str]:
+    if finding.unchecked and finding.severity != DANGEROUS:
+        # Not by its text: it can hold the name of an archive entry, which the archive's author chose.
+        return next((rule_id, short, help_text) for rule_id, short, help_text, _ in RULES if rule_id == "not-checked")
     for rule_id, short, help_text, pattern in RULES:
         if pattern.search(finding.message):
             return rule_id, short, help_text
@@ -104,7 +120,7 @@ def _uri(label: str, path: str, base: Path | None) -> str:
     if "://" in label:
         return f"{label.rstrip('/')}/{path}"
     target = Path(label)
-    file = target / path if target.is_dir() else target
+    file = target / path if os.path.isdir(target) else target
     if base is not None:
         try:
             return Path(os.path.relpath(file.resolve(), base.resolve())).as_posix()  # / even on Windows
@@ -141,7 +157,9 @@ def build(label: str, outcome: Outcome, include_info: bool = False, base: Path |
             "message": {"text": finding.message},
             "locations": [{"physicalLocation": {"artifactLocation": {"uri": uri}}}],
             # Stable across runs, so GitHub tracks one alert per file and finding.
-            "partialFingerprints": {"modeloathFinding/v1": hashlib.sha256(f"{uri}\0{finding.message}".encode()).hexdigest()},
+            "partialFingerprints": {
+                "modeloathFinding/v1": hashlib.sha256(f"{uri}\0{without_facts(finding.message)}".encode()).hexdigest()
+            },
         }
         if accepted:
             reason, until = accepted

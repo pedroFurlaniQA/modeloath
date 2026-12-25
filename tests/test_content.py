@@ -23,7 +23,8 @@ from modeloath.cli import EXIT_INTEGRITY, EXIT_OK, main
 from modeloath.hashing import generate_hmac_key, save_hmac_key
 from modeloath.manifest import seal_directory
 
-PE = b"MZ" + b"\0" * 0x3A + struct.pack("<I", 0x40) + b"PE\0\0" + b"\0" * 200
+PE = b"MZ" + b"\0" * 0x3A + struct.pack("<I", 0x40) + b"PE\0\0"
+PE += struct.pack("<HHIIIHHH", 0x8664, 0, 0, 0, 0, 240, 0x22, 0x20B) + bytes(238)
 ELF = b"\x7fELF\x02\x01\x01" + b"\0" * 100
 EVIL_PICKLE_P0 = b"cos\nsystem\n(S'echo pwned'\ntR."
 

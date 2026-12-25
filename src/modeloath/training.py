@@ -26,9 +26,10 @@ from typing import Any
 
 from . import __version__
 from .attest import utc_now
-from .errors import ModelOathError
+from .errors import ModelOathError, UnreadableError
 from .hashing import sha256_file
 from .manifest import MANIFEST_NAMES, is_safe_relpath, list_files, read_envelope
+from .paths import is_dir, is_file
 from .signing import Signer, Trust, describe_signer
 
 ATTESTATION_NAME = "modeloath.training.json"
@@ -48,15 +49,28 @@ class AttestationError(ModelOathError):
 # --------------------------------------------------------------------- hashing what was used
 
 
+def _sha256(file: Path) -> str:
+    try:
+        return sha256_file(file)
+    except OSError as exc:
+        raise UnreadableError(file, exc) from exc
+
+
 def _files(path: Path, skip: Path | None = None) -> list[tuple[str, Path]]:
     """(relative name, path) of every file at path: the file itself, or each file in a folder."""
-    if path.is_file():
-        return [(path.name, path)]
-    if not path.is_dir():
+    try:
+        if is_file(path):
+            return [(path.name, path)]
+        folder_there = is_dir(path)
+    except OSError as exc:
+        raise UnreadableError(path, exc) from exc
+    if not folder_there:
         raise AttestationError(f"{path}: no such file or folder")
     listing = list_files(path, manifest_path=skip if skip is not None else path / ATTESTATION_NAME)
     if listing.symlinks:
         raise AttestationError(f"{path}: has links, which could point anywhere: {', '.join(listing.symlinks[:3])}")
+    for folder, exc in listing.unreadable.items():
+        raise UnreadableError(path if folder == "." else path / folder, exc, "folder")
     if not listing.files:
         raise AttestationError(f"{path}: has no files")
     return [(rel, path / rel) for rel in listing.files]
@@ -74,7 +88,7 @@ def _dependencies(role: str, paths: list[str]) -> list[dict[str, Any]]:
             while unique in seen:
                 unique, n = f"{name}#{n}", n + 1
             seen.add(unique)
-            out.append({"name": unique, "digest": {"sha256": sha256_file(file)}, "annotations": {"role": role}})
+            out.append({"name": unique, "digest": {"sha256": _sha256(file)}, "annotations": {"role": role}})
     return out
 
 
@@ -126,7 +140,7 @@ def build_statement(
     if not data:
         raise AttestationError("name the training data with --data: an attestation without it says nothing about the data")
     skip = out if out is not None else (model / ATTESTATION_NAME if model.is_dir() else None)
-    subject = [{"name": rel, "digest": {"sha256": sha256_file(file)}} for rel, file in _files(model, skip)]
+    subject = [{"name": rel, "digest": {"sha256": _sha256(file)}} for rel, file in _files(model, skip)]
     dependencies: list[dict[str, Any]] = []
     if base:
         if base.startswith("hf://"):
@@ -194,12 +208,13 @@ class TrainingReport:
     modified: list[str] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
     added: list[str] = field(default_factory=list)
+    unreadable: list[str] = field(default_factory=list)  # model files or folders the system did not let us read
     problems: list[str] = field(default_factory=list)  # base, data or scripts that are not the attested ones
     notes: list[str] = field(default_factory=list)
 
     @property
     def model_ok(self) -> bool:
-        return not (self.modified or self.missing or self.added)
+        return not (self.modified or self.missing or self.added or self.unreadable)
 
     @property
     def ok(self) -> bool:
@@ -287,7 +302,7 @@ def _check_base(given: str, dependencies: list[dict[str, Any]], report: Training
             report.problems.append(f"the attested base is {uri}, another commit than {given}")
         return
     digests = sorted(d["digest"].get("sha256") or "" for d in attested)
-    if digests != sorted(sha256_file(file) for _, file in _files(Path(given))):
+    if digests != sorted(_sha256(file) for _, file in _files(Path(given))):
         report.problems.append(f"{given} is not the attested base: its files differ")
 
 
@@ -297,7 +312,7 @@ def _check_files(role: str, given: list[str], dependencies: list[dict[str, Any]]
     for path in given:
         for rel, file in _files(Path(path)):
             found += 1
-            if sha256_file(file) not in attested:
+            if _sha256(file) not in attested:
                 shown = f"{Path(path).resolve().name}/{rel}" if Path(path).is_dir() else rel
                 report.problems.append(f"{role} file {shown} is not one the model was trained with")
     if found and found < len(attested):
@@ -317,6 +332,8 @@ def verify(
     model, attestation = Path(model), Path(attestation)
     try:
         envelope = json.loads(attestation.read_bytes())
+    except PermissionError as exc:
+        raise UnreadableError(attestation, exc, "attestation") from exc
     except (OSError, ValueError) as exc:
         raise AttestationError(f"{attestation}: cannot be read as an attestation ({exc})") from exc
     statement, subject, dependencies = _parse(envelope)
@@ -338,22 +355,33 @@ def verify(
     report.counts = {role: sum(1 for d in dependencies if d["annotations"]["role"] == role) for role in ROLES}
 
     expected = {item["name"]: item["digest"]["sha256"] for item in subject}
-    actual = {model.name: model} if model.is_file() else dict(_files(model, attestation))
+    try:
+        actual = dict(_files(model, attestation))
+    except UnreadableError as exc:
+        actual = {}
+        report.unreadable.append(str(exc))
+    else:
+        report.missing = [name for name in expected if name not in actual]
     for name, digest in expected.items():
-        if name not in actual:
-            report.missing.append(name)
-        elif sha256_file(actual[name]) != digest:
-            report.modified.append(name)
+        if name in actual:
+            try:
+                if _sha256(actual[name]) != digest:
+                    report.modified.append(name)
+            except UnreadableError as exc:
+                report.unreadable.append(str(exc))
     report.added = sorted(set(actual) - set(expected))
     for name in list(report.added):
         if name in MANIFEST_NAMES and _is_manifest(actual[name]):
             report.added.remove(name)
             report.notes.append(f"{name} was added by sealing the folder after training; verify it with modeloath verify")
 
-    if base:
-        _check_base(base, dependencies, report)
-    if data:
-        _check_files("data", data, dependencies, report)
-    if scripts:
-        _check_files("script", scripts, dependencies, report)
+    try:
+        if base:
+            _check_base(base, dependencies, report)
+        if data:
+            _check_files("data", data, dependencies, report)
+        if scripts:
+            _check_files("script", scripts, dependencies, report)
+    except UnreadableError as exc:
+        report.problems.append(str(exc))
     return report

@@ -21,21 +21,34 @@ findings end up in manifests that are shared.
 
 from __future__ import annotations
 
+import io
 import json
 import re
 import struct
 import tarfile
 import zipfile
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path, PurePosixPath
+from typing import Any, BinaryIO
 
-from .findings import DANGEROUS, INFO, WARNING, Finding
-from .source import open_binary, size_of
+from .archives import (
+    IN_MEMORY,
+    MAX_DEPTH,
+    Budget,
+    LimitReached,
+    Rewindable,
+    decompressed,
+    decompressor,
+    is_tar_header,
+)
+from .errors import ModelOathError
+from .findings import DANGEROUS, INFO, WARNING, Finding, system_error, unreadable
+from .source import is_local, open_binary, size_of
 
 MAX_TEXT_SCAN = 64 * 1024 * 1024  # secrets / personal data: bytes read per file
 MAX_STREAM_SCAN = 512 * 1024 * 1024  # Keras .h5, ONNX, PDF, OLE: bytes searched per file
-MAX_ARCHIVE_MEMBERS = 10_000
 MAX_CONFIG_BYTES = 16 * 1024 * 1024
 BOMB_TOTAL = 1024 * 1024 * 1024  # 1 GiB uncompressed ...
 BOMB_RATIO = 100  # ... at more than 100x the archive size
@@ -43,12 +56,13 @@ READ_BLOCK = 1024 * 1024
 OVERLAP = 4096
 
 # Extensions Windows runs on double-click, or that are programs outright
-# (.pyd: a Python extension module, which is a Windows DLL).
+# (.pyd, .ocx, .xll: a Python extension, an ActiveX control and an Excel add-in,
+# which are Windows DLLs; .efi: a program the firmware runs).
 EXECUTABLE_EXTENSIONS = frozenset(
     {
         ".exe", ".dll", ".scr", ".com", ".pif", ".msi", ".msp", ".cpl", ".sys", ".drv",
         ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".jse", ".wsf", ".wsh", ".hta",
-        ".lnk", ".jar", ".app", ".so", ".dylib", ".pyd", ".appimage", ".deb", ".rpm", ".apk",
+        ".lnk", ".jar", ".app", ".so", ".dylib", ".pyd", ".ocx", ".xll", ".efi", ".appimage", ".deb", ".rpm", ".apk",
     }
 )  # fmt: skip
 # Extensions people trust to be inert documents or data.
@@ -61,7 +75,10 @@ INERT_EXTENSIONS = frozenset(
         ".keras", ".npy", ".npz", ".tflite", ".zip", ".tar", ".gz", ".model", ".vocab",
     }
 )  # fmt: skip
-TAR_SUFFIXES = (".tar", ".tgz", ".tar.gz", ".tbz2", ".tar.bz2", ".txz", ".tar.xz")
+# Windows Installer databases by their right name (.msm: merge module, .mst: transform, .cub: validation rules).
+INSTALLER_EXTENSIONS = frozenset({".msi", ".msp", ".msm", ".mst", ".pcp", ".cub"})
+TAR_SUFFIXES = (".tar", ".tgz", ".tar.gz", ".tbz2", ".tar.bz2", ".txz", ".tar.xz", ".tar.lzma", ".tlz")
+UNREADABLE_TARS = (".tar.zst", ".tzst", ".tar.lz4", ".tar.lz", ".tar.z", ".tar.br")
 # Written as code points, so this file holds no bidirectional controls of its own.
 BIDI_CONTROLS = frozenset(chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
 
@@ -91,6 +108,19 @@ def _search(path: Path, pattern: re.Pattern[bytes], limit: int = MAX_STREAM_SCAN
     return None
 
 
+def reader(source) -> ReadAt:
+    """read_at for a path or a remote file."""
+
+    def read_at(offset: int, count: int) -> bytes:
+        if offset + count > size_of(source):
+            return b""
+        with open_binary(source) as fh:
+            fh.seek(offset)
+            return fh.read(count)
+
+    return read_at
+
+
 def _unsafe_member(name: str) -> bool:
     """True for archive paths that escape the extraction folder (zip slip)."""
     norm = name.replace("\\", "/")
@@ -99,11 +129,18 @@ def _unsafe_member(name: str) -> bool:
     return ".." in norm.split("/")
 
 
-def executable_kind(head: bytes) -> str | None:
-    """What kind of program these first bytes start, or None."""
+ReadAt = Callable[[int, int], bytes]  # (offset, count): those bytes of the file, fewer or none past its end
+
+
+def executable_kind(head: bytes, read_at: ReadAt | None = None) -> str | None:
+    """What kind of program these first bytes start, or None. read_at reaches the rest of the file."""
     if head[:2] == b"MZ" and len(head) >= 64:
+        # The PE header can be anywhere: Windows runs a program that keeps it far past the first bytes.
         (pe_offset,) = struct.unpack_from("<I", head, 0x3C)
-        if pe_offset + 4 <= len(head) and head[pe_offset : pe_offset + 4] == b"PE\0\0":
+        signature = head[pe_offset : pe_offset + 4]
+        if len(signature) < 4 and read_at is not None:
+            signature = read_at(pe_offset, 4)
+        if signature == b"PE\0\0":
             return "a Windows program"
     # Magic numbers alone are four bytes that random data (tensor weights)
     # can start with, so the header fields after them must make sense too.
@@ -148,13 +185,31 @@ def check_name(name: str) -> list[Finding]:
     return findings
 
 
-def check_disguise(name: str, head: bytes) -> list[Finding]:
+# The class id Windows Installer looks for in the root of its databases (.msi and .msm, .msp, .mst).
+# It refuses to open one without it, and opens one that has it whatever the file is called.
+_INSTALLER_CLASS = re.compile(rb"[\x84\x86\x82]\x10\x0c\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00\x46")
+
+
+def _is_installer(head: bytes, read_at: ReadAt) -> bool:
+    """True for a Windows Installer database: a compound file, like old Office documents, with its class id."""
+    if not head.startswith(_OLE_MAGIC) or len(head) < 0x34:
+        return False
+    (shift,), (directory,) = struct.unpack_from("<H", head, 0x1E), struct.unpack_from("<I", head, 0x30)
+    if not 7 <= shift <= 16:
+        return False
+    # The root is the first 128-byte entry of the directory; its class id is at 0x50.
+    return _INSTALLER_CLASS.fullmatch(read_at(((directory + 1) << shift) + 0x50, 16)) is not None
+
+
+def check_disguise(name: str, head: bytes, read_at: ReadAt | None = None) -> list[Finding]:
     """A program inside a file whose name says it is data."""
-    kind = executable_kind(head)
-    if not kind:
-        return []
     suffixes = _suffixes(name)
     ext = suffixes[-1] if suffixes else ""
+    kind = executable_kind(head, read_at)
+    if not kind and read_at is not None and ext not in INSTALLER_EXTENSIONS and _is_installer(head, read_at):
+        kind = "a Windows installer (MSI)"
+    if not kind:
+        return []
     if ext in EXECUTABLE_EXTENSIONS:
         return []  # honest program; check_name already reported it
     if kind == "a script":
@@ -168,15 +223,67 @@ def check_disguise(name: str, head: bytes) -> list[Finding]:
 
 
 def check_zip(path) -> list[Finding]:
-    findings: list[Finding] = []
     try:
-        with open_binary(path) as fh, zipfile.ZipFile(fh) as zf:
+        with open_binary(path) as fh:
+            size = size_of(path)
+            return _walk_zip(fh, size, Budget(size, is_local(path)), 0)
+    except OSError as exc:
+        return [_not_opened(exc)]
+
+
+def check_tar(path) -> list[Finding]:
+    try:
+        with open_binary(path) as fh:
+            return _walk_tar(fh, fh.read(16), Budget(size_of(path), is_local(path)), 0)
+    except OSError as exc:
+        return [_not_opened(exc)]
+
+
+def _not_checked(message: str) -> Finding:
+    return Finding(WARNING, f"not checked: {message}", unchecked=True)
+
+
+def _not_opened(exc: Exception) -> Finding:
+    if blocked := system_error(exc):
+        return unreadable(blocked)
+    return _not_checked(f"archive could not be inspected ({type(exc).__name__}); contents unverified")
+
+
+def _over_limit() -> Finding:
+    return _not_checked(
+        "archive needs more reading than the limits allow (possible bomb); the rest is unverified. "
+        "Extract it in an empty folder and check the result"
+    )
+
+
+class _Unread:
+    """Entries of one archive that were not looked into, reported together: an archive can hold thousands."""
+
+    def __init__(self) -> None:
+        self.reasons: dict[str, tuple[str, int]] = {}  # why -> (first entry, how many)
+
+    def add(self, why: str, name: str) -> None:
+        first, count = self.reasons.get(why, (name, 0))
+        self.reasons[why] = (first, count + 1)
+
+    def findings(self) -> list[Finding]:
+        return [
+            _not_checked(f"{count} archive entr{'y' if count == 1 else 'ies'} {why} (first: {first!r})")
+            for why, (first, count) in self.reasons.items()
+        ]
+
+
+def _walk_zip(fh: BinaryIO, archive_size: int, budget: Budget, depth: int) -> list[Finding]:
+    """Names, disguises and nested archives of an open zip. Whatever cannot be read is reported, never skipped."""
+    findings: list[Finding] = []
+    unread = _Unread()
+    try:
+        with zipfile.ZipFile(fh) as zf:
             members = zf.infolist()
-            if len(members) > MAX_ARCHIVE_MEMBERS:
-                findings.append(
-                    Finding(WARNING, f"archive has {len(members)} entries; only the first {MAX_ARCHIVE_MEMBERS} were inspected")
-                )
-                members = members[:MAX_ARCHIVE_MEMBERS]
+            if len(members) > budget.entries:
+                unread.add("past the limit were not inspected", members[budget.entries].filename)
+                members = members[: budget.entries]
+            budget.entries -= len(members)
             total = 0
             names = Counter()
             for info in members:
@@ -209,12 +316,13 @@ def check_zip(path) -> list[Finding]:
                 findings.extend(f.within(info.filename) for f in check_name(info.filename))
                 if info.filename.lower().endswith("vbaproject.bin"):
                     findings.append(Finding(WARNING, "Office document with macros: code that runs if you enable editing/content"))
-                if info.flag_bits & 0x1 or info.is_dir() or not info.file_size:
+                if info.is_dir() or not info.file_size:
                     continue
-                with zf.open(info) as member:
-                    head = member.read(4096)
-                findings.extend(f.within(info.filename) for f in check_disguise(info.filename, head))
-            archive_size = size_of(path)
+                if info.flag_bits & 0x1:
+                    unread.add("protected by a password", info.filename)
+                    continue
+                entry = _Entry(info.filename, info.file_size, partial(_open_zip_member, zf, info), budget, depth)
+                findings.extend(f.within(info.filename) for f in entry.check(unread))
             if total > BOMB_TOTAL and total > BOMB_RATIO * max(archive_size, 1):
                 findings.append(
                     Finding(
@@ -227,41 +335,157 @@ def check_zip(path) -> list[Finding]:
                 findings.append(
                     Finding(WARNING, f"archive has duplicate entries ({duplicates[0]!r}...): tools disagree on which one is used")
                 )
-            if any(info.flag_bits & 0x1 for info in members):
-                findings.append(Finding(INFO, "archive has password-protected entries that could not be inspected"))
-    except (zipfile.BadZipFile, NotImplementedError, OSError, RuntimeError, EOFError) as exc:
-        findings.append(Finding(WARNING, f"archive could not be inspected ({type(exc).__name__}); contents unverified"))
-    return findings
+    except ModelOathError:
+        raise  # a network failure, say: not a property of the file
+    except LimitReached:
+        findings.append(_over_limit())
+    except Exception as exc:  # noqa: BLE001 - whatever a hostile archive breaks, it was not checked
+        findings.append(_not_opened(exc))
+    return findings + unread.findings()
 
 
-def check_tar(path: Path) -> list[Finding]:
+def _open_zip_member(zf: zipfile.ZipFile, info: zipfile.ZipInfo):
+    """Without the checksum test: other tools extract an entry whose checksum is wrong, so it is looked at too."""
+    member = zf.open(info)
+    if hasattr(member, "_expected_crc"):
+        member._expected_crc = None
+    return member
+
+
+def _walk_tar(fh: BinaryIO, head: bytes, budget: Budget, depth: int) -> list[Finding]:
+    """Like _walk_zip, for a tar that may be compressed. head is the first bytes of fh."""
     findings: list[Finding] = []
+    unread = _Unread()
+    opener = decompressor(head)
     try:
-        with tarfile.open(path, "r:*") as tf:
-            for count, member in enumerate(tf):
-                if count >= MAX_ARCHIVE_MEMBERS:
-                    findings.append(
-                        Finding(WARNING, f"archive has more than {MAX_ARCHIVE_MEMBERS} entries; the rest were not inspected")
-                    )
+        fh.seek(0)
+        stream = decompressed(fh, opener, budget) if opener else fh
+        with tarfile.open(fileobj=stream, mode="r:") as tf:
+            for member in tf:
+                if budget.entries <= 0:
+                    unread.add("and those after it, past the limit, were not inspected", member.name)
                     break
+                budget.entries -= 1
                 if _unsafe_member(member.name):
                     findings.append(
                         Finding(
                             DANGEROUS, f"archive entry {member.name!r} would be written outside the folder it is extracted to"
                         )
                     )
-                if (member.issym() or member.islnk()) and _unsafe_member(member.linkname):
-                    findings.append(
-                        Finding(DANGEROUS, f"archive entry {member.name!r} links to {member.linkname!r}, outside the folder")
-                    )
-                elif member.issym() or member.islnk():
-                    findings.append(Finding(INFO, f"archive entry {member.name!r} is a link"))
-                if member.isdev():
-                    findings.append(Finding(WARNING, f"archive entry {member.name!r} is a device file"))
                 findings.extend(f.within(member.name) for f in check_name(member.name))
-    except (tarfile.TarError, OSError, EOFError) as exc:
-        findings.append(Finding(WARNING, f"archive could not be inspected ({type(exc).__name__}); contents unverified"))
-    return findings
+                if member.issym() or member.islnk():
+                    if _unsafe_member(member.linkname):
+                        findings.append(
+                            Finding(DANGEROUS, f"archive entry {member.name!r} links to {member.linkname!r}, outside the folder")
+                        )
+                    else:
+                        findings.append(Finding(INFO, f"archive entry {member.name!r} is a link"))
+                elif member.isdev():
+                    findings.append(Finding(WARNING, f"archive entry {member.name!r} is a device file"))
+                elif not member.isdir() and member.size:
+                    # tar extracts an entry of a type it does not know as a plain file, so it is read as one.
+                    entry = _Entry(member.name, member.size, partial(tf.extractfile, member), budget, depth, seekable=not opener)
+                    findings.extend(f.within(member.name) for f in entry.check(unread))
+            else:
+                # tarfile takes a damaged header for the end of the archive; tar skips it and extracts what follows.
+                stream.seek(tf.offset)
+                if stream.read(tarfile.BLOCKSIZE).strip(b"\0"):
+                    findings.append(_not_checked("archive is damaged part of the way through; the rest is unverified"))
+    except ModelOathError:
+        raise
+    except LimitReached:
+        findings.append(_over_limit())
+    except Exception as exc:  # noqa: BLE001 - whatever a hostile archive breaks, it was not checked
+        findings.append(_not_opened(exc))
+    return findings + unread.findings()
+
+
+class _Entry:
+    """One file inside an archive, read from its first bytes, and further only when they call for it."""
+
+    def __init__(
+        self, name: str, size: int, reopen: Callable[[], Any], budget: Budget, depth: int, seekable: bool = False
+    ) -> None:
+        self.name, self.size, self.budget, self.depth = name, size, budget, depth
+        self._reopen, self._seekable = reopen, seekable
+        self._source: Any = None
+
+    def source(self) -> Any:
+        """The entry as a seekable file, never written to disk."""
+        if self._source is None:
+            if self._seekable:
+                self._source = self._reopen()
+            elif self.size <= IN_MEMORY:
+                self.budget.spend(self.size)
+                self._source = io.BytesIO(self._reopen().read(self.size))
+            else:
+                self._source = Rewindable(self._reopen, self.size, self.budget)
+        return self._source
+
+    def read_at(self, offset: int, count: int) -> bytes:
+        if offset + count > self.size:
+            return b""
+        source = self.source()
+        source.seek(offset)
+        return source.read(count)
+
+    def check(self, unread: _Unread) -> list[Finding]:
+        findings: list[Finding] = []
+        if self.budget.exhausted:
+            unread.add("not looked into: the reading limit was already used up", self.name)
+            return findings
+        try:
+            with self._reopen() as member:
+                head = member.read(4096)
+            findings += check_disguise(self.name, head, self.read_at)
+            findings += _check_unopenable(self.name, head)
+            kind = _archive_kind(self.name, head, self.source)
+            if kind and self.depth >= MAX_DEPTH:
+                unread.add(f"nested more than {MAX_DEPTH} archives deep", self.name)
+            elif kind == "zip":
+                findings += _walk_zip(self.source(), self.size, self.budget, self.depth + 1)
+            elif kind == "tar":
+                findings += _walk_tar(self.source(), head, self.budget, self.depth + 1)
+        except (LimitReached, ModelOathError):
+            raise
+        except Exception as exc:  # noqa: BLE001 - one bad entry must not hide the others
+            unread.add(f"could not be read ({type(exc).__name__})", self.name)
+        return findings
+
+
+def _archive_kind(name: str, head: bytes, source: Callable[[], Any]) -> str | None:
+    """'zip' or 'tar' (compressed or not) for an archive the standard library reads, whatever its name says."""
+    if not head:
+        return None  # an empty file has nothing inside to check
+    if head.startswith((b"PK\x03\x04", b"PK\x05\x06")) or name.lower().endswith(".zip"):
+        return "zip"  # by its name too: a zip still opens with other bytes in front of it
+    if is_tar_header(head) or "".join(_suffixes(name)[-2:]).endswith(TAR_SUFFIXES):
+        return "tar"
+    opener = decompressor(head)
+    if opener is None:
+        return None
+    try:
+        fh = source()
+        fh.seek(0)
+        with opener(fh, "rb") as stream:
+            return "tar" if is_tar_header(stream.read(tarfile.BLOCKSIZE)) else None
+    except (LimitReached, ModelOathError):
+        raise
+    except MemoryError:
+        raise LimitReached from None  # it asks for more memory than there is, not proof that it is something else
+    except Exception as exc:  # noqa: BLE001 - it only looked compressed: tensor bytes can start like that
+        if blocked := system_error(exc):
+            raise blocked from None
+        return None
+
+
+def _check_unopenable(name: str, head: bytes) -> list[Finding]:
+    from .formats import check_opaque_archive
+
+    lowered = name.lower()
+    if lowered.endswith(UNREADABLE_TARS) and not is_tar_header(head) and decompressor(head) is None:
+        return [_not_checked("tar compressed in a way modeloath cannot open; extract it in an empty folder and check the result")]
+    return check_opaque_archive(name, head)
 
 
 # --------------------------------------------------------------------- documents
@@ -394,6 +618,8 @@ def check_keras_zip(path: Path) -> list[Finding]:
     except KeyError:
         return [Finding(WARNING, ".keras file has no config.json; contents unverified")]
     except (zipfile.BadZipFile, ValueError, RecursionError, OSError) as exc:
+        if blocked := system_error(exc):
+            return [unreadable(blocked)]
         return [Finding(WARNING, f"Keras file could not be inspected ({type(exc).__name__}); contents unverified")]
 
 
@@ -576,18 +802,38 @@ def check_secrets(path: Path, personal: bool = True) -> list[Finding]:
 # --------------------------------------------------------------------- entry point
 
 
+def _with_facts(path: Path, ext: str, head: bytes, findings: list[Finding]) -> list[Finding]:
+    """findings, where the one that says the file is a program also says which kind and who signed it."""
+    from .programs import OPENED, describe
+
+    for i, finding in enumerate(findings):
+        if finding.message == f"{ext} file: {OPENED}":
+            read_at = reader(path)
+            is_program = executable_kind(head, read_at) == "a Windows program"
+            facts, found = describe(path, ext, is_program, _is_installer(head, read_at))
+            told = Finding(finding.severity, f"{finding.message} ({'; '.join(facts)})") if facts else finding
+            return [*findings[:i], told, *findings[i + 1 :], *found]
+    return findings
+
+
 def scan_content(path: Path, name: str, head: bytes) -> list[Finding]:
     """Every content check that applies to this file. Never raises for a bad file."""
-    findings = check_name(name) + check_disguise(name, head)
+    findings = check_name(name)
     suffixes = _suffixes(name)
     ext = suffixes[-1] if suffixes else ""
     try:
-        if head.startswith(b"PK\x03\x04") or head.startswith(b"PK\x05\x06"):
+        findings += check_disguise(name, head, reader(path))
+        findings = _with_facts(path, ext, head, findings)
+        with open_binary(path) as fh:
+            kind = _archive_kind(name, head, lambda: fh)
+        if kind == "zip":
             findings += check_zip(path)
             if ext == ".keras":
                 findings += check_keras_zip(path)
-        elif "".join(suffixes[-2:]).endswith(TAR_SUFFIXES) or head[257:262] == b"ustar":
+        elif kind == "tar":
             findings += check_tar(path)
+        elif name.lower().endswith(UNREADABLE_TARS):
+            findings += _check_unopenable(name, b"")  # formats.py reports 7z and RAR
         if head.startswith(b"\x89HDF\r\n\x1a\n") or ext in (".h5", ".hdf5"):
             findings += check_keras_h5(path)
         if ext == ".onnx":
@@ -599,6 +845,8 @@ def scan_content(path: Path, name: str, head: bytes) -> list[Finding]:
         # Numbers in drawings are coordinates, not people's data; secrets are still looked for.
         personal = b"\x00" not in head and not head.startswith(b"\x80") and ext != ".svg"
         findings += check_secrets(path, personal=personal)
+    except LimitReached:
+        findings.append(_over_limit())
     except OSError as exc:
-        findings.append(Finding(WARNING, f"could not read the file ({type(exc).__name__}); contents unverified"))
+        findings.append(unreadable(exc))
     return findings

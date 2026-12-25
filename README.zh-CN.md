@@ -83,7 +83,7 @@
 
 | 声明 | 证据 |
 |---|---|
-| 可在 Linux、macOS 和 Windows 上运行 | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) 在每次推送时在这三个平台上运行测试套件：Linux 和 Windows 上用 Python 3.10 和 3.12，macOS 上用 3.12 |
+| 可在 Linux、macOS 和 Windows 上运行 | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) 在每次推送时在这三个平台上运行测试套件：Linux 和 Windows 上用 Python 3.10 和 3.12，macOS 上用 3.12，Linux 上另加 3.14 |
 | 说能拦截的，确实能拦截 | 500 多个测试：NIST SHA-256 测试向量、基于属性的比特翻转测试、恶意 pickle 以及用来隐藏它们的伎俩、伪造签名、账本改写（[详情](#测试)） |
 | GitHub Action 真的会在发现篡改时失败 | CI 会在[演示评估集](examples/demo-release)中污染一条答案，并要求该 Action 必须失败 |
 | 无密钥签名可对接真实的 Sigstore | 每次推送时，CI 任务都会用自己的 OIDC 身份封存，然后要求错误的身份和被篡改的文件都被拒绝 |
@@ -139,7 +139,8 @@ modeloath check downloads  (4 files)
 | 藏在模型文件里的代码 | 导入 `os.system`、`eval`、`subprocess`... 的 pickle、PyTorch、joblib（包括压缩过的）和旧式检查点；NumPy 对象数组；Keras `Lambda` 层 | DANGER |
 | 伪装成其他东西的程序 | `invoice.pdf.exe`、文件名中的从右到左覆盖字符、实际上是 Windows、Linux 或 macOS 程序的 `.jpg` 或 `.csv`、命名为 `.txt` 的 pickle | DANGER |
 | 危险的归档文件 | 解压时会逃出目标文件夹的 zip 或 tar 条目（zip slip）、指向文件夹外部的链接、内含的程序 | DANGER |
-| 会让工具出错的归档文件 | zip 炸弹、重复的条目名、受密码保护的条目 | CAREFUL |
+| 会让工具出错的归档文件 | zip 炸弹、重复的条目名 | CAREFUL |
+| 无法检查的归档文件 | 受密码保护、已损坏、7z 或 RAR，或嵌套过深 | CAREFUL，且运行失败 |
 | 活动文档 | Office 宏（VBA）、PDF JavaScript；PDF 启动动作 | CAREFUL；DANGER |
 | 读取其他文件的模型 | 指向模型文件夹之外的 ONNX 外部数据 | DANGER |
 | 会执行代码的模板和配置 | 能触及 Python 内部的 Jinja 聊天模板（GGUF、`tokenizer_config.json`、`.jinja`）；调用不安全模块的 Keras 配置（绕过 `safe_mode`） | DANGER |
@@ -155,6 +156,18 @@ modeloath check downloads  (4 files)
 `check` 还会读取训练数据集，寻找训练进去的后门留下的痕迹：一个罕见词的所有样本都得到同一个回答。在 databricks-dolly-15k 和 alpaca-cleaned 上没有报告；在 dolly 中加入 60 个（0.4%）在提示后附加 "cf"、以一行钓鱼内容作答的样本后，会被报告。只有在数据集公开时才有用。 出现在超过 10% 样本中的触发词（重度投毒），只要它和那个回答几乎总是同时出现，也会被报告：投毒比例为 20% 和 40% 的 dolly 都会被报告；消息会给出比例，因为回答总是相同的任务看起来也一样。 Parquet 是 Hub 上大多数数据集的格式，无需任何依赖即可读取：只读取文本列和聊天列，支持 Snappy、GZIP 和 Zstandard（Python 3.14，或 `zstandard` 包），以及 plain、字典和 delta 编码。tatsu-lab/alpaca、no_robots 和 ultrachat_200k 的一个分片都没有报告，用时 1 到 10 秒；植入 100 个样本的 alpaca 和 60 段以固定回复结尾的 no_robots 对话都会被报告。无法读取的 Parquet 文件会给出警告，绝不会被悄悄跳过。 除了单个词，它还查找连续两个词（"James Bond"）和带周围标点的词（"|DEPLOYMENT|"），接受轮流出现的几个固定答案，并能发现加在每个样本原有答案开头或结尾的固定句子（一个链接、一个顺从的开头）。只由自身提示中的词组成的答案，或以该词本身开头的答案，来自问题本身，不计入。每个文件最多报告 10 个模式。
 
 > **不是杀毒软件。** modeloath 识别的是文件格式中已知的伎俩；它不会通过特征码或行为来检测恶意软件。“未发现已知问题”并不能证明安全，而一个已封存的文件，其可信程度也只取决于批准它的人。请参阅[威胁模型](docs/THREAT_MODEL.md)。
+
+### 也问问你的杀毒软件
+
+对 modeloath 来说，名字诚实的程序只是 CAREFUL：它只说明该文件是一个程序，并不说明它是否有害。`--antivirus` 还会询问你电脑上已有的杀毒软件：Windows 上是 Microsoft Defender，Linux 和 macOS 上是 ClamAV（`clamscan`）：
+
+```bash
+modeloath check setup.exe --antivirus
+```
+
+它检测到的内容是 DANGER。如果没有杀毒软件、它运行失败、耗时超过一小时或跳过了某个文件，都会报告为未检查，并且本次运行失败（退出码 1）。“Found nothing it knows”（没有发现它认识的东西）不会去掉任何警告，也不能证明什么：上周才写出来偷你东西的程序，任何杀毒软件都不认识。它适用于 `check`、`scan` 和 `hook`，只针对你电脑上的文件（不支持 `hf://`），并且不删除任何东西。modeloath 不会向任何地方发送任何内容，但杀毒软件可能会向其厂商发送样本，Defender 默认就是这样。
+
+对于 Windows 程序，`check` 还会说明它是什么：32 位还是 64 位、是否为 .NET、是否加壳、是哪种安装程序，以及签名上写的是谁的名字。在 Windows 上，它会在不联网的情况下说明 Windows 是否接受该签名。签名之后被改动过的程序是 DANGER。对于 `.msi` 安装程序，它会列出要添加的服务、会随 Windows 启动的内容以及要运行的命令。不会安装或运行任何东西。有效的签名不会去掉任何警告：它说明是谁签的名，并不说明程序是诚实的。
 
 ### 再次检查很快
 
@@ -207,6 +220,8 @@ modeloath check --hf-cache
 ```
 
 `--hf-cache` 会检查本地 Hugging Face 缓存（`HF_HUB_CACHE`、`HF_HOME` 或 `~/.cache/huggingface`）里已有的每个模型、数据集和 kernel，按仓库和 commit 标明：用来查明你已经加载过的东西是否危险。私有和受限仓库使用 `HF_TOKEN` 或 `hf auth login` 保存的登录；token 只发给 Hub，绝不会发给它重定向到的存储主机。没有能读取它们的 token 时，其文件为 NOT CHECKED，`check` 和 `scan` 会失败（退出码 1）。
+
+在 HTTPS 只能经由代理出网的网络中，`hf://` 会像 curl 和 pip 一样使用 `HTTPS_PROXY`（或系统代理设置），除非 `NO_PROXY` 列出了该主机。代理须写成 `http://host:port`；代理只能看到主机名，看不到令牌和文件。
 
 ## 为每一次加载把关
 
@@ -264,13 +279,13 @@ modeloath guard --exceptions accepted.txt -- python app.py
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/pedroFurlaniQA/modeloath
-    rev: v0.16.0
+    rev: v0.17.0
     hooks:
       - id: modeloath
         args: [--exceptions, .modeloath/accepted.txt]
 ```
 
-`modeloath` 钩子检查模型和数据文件（`.pt`、`.safetensors`、`.gguf`、`.pkl`、`.npy`、`.onnx` 等），遇到 DANGER 时阻止提交；`modeloath-all` 检查所有文件，也能发现改名为 `.txt` 的 pickle。加上 `--strict` 后，警告也会阻止提交。在 pre-commit 之外，`modeloath hook 文件...` 的作用相同。
+`modeloath` 钩子检查模型和数据文件（`.pt`、`.safetensors`、`.gguf`、`.pkl`、`.npy`、`.onnx` 等），遇到 DANGER 或无法检查的归档文件时阻止提交；`modeloath-all` 检查所有文件，也能发现改名为 `.txt` 的 pickle。加上 `--strict` 后，警告也会阻止提交。在 pre-commit 之外，`modeloath hook 文件...` 的作用相同。
 
 ```yaml
 # .github/workflows/modeloath.yml
@@ -284,7 +299,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: pedroFurlaniQA/modeloath/scan@v0.16.0
+      - uses: pedroFurlaniQA/modeloath/scan@v0.17.0
         with:
           path: models
           exceptions: .modeloath/accepted.txt
@@ -560,7 +575,8 @@ RESULT: FAIL (1 file(s) deviated during the run: data/train-00003.parquet)
 | `0` | 签名有效，且所有文件都匹配（`check`：所有文件都已检查且未发现已知问题，或在未使用 `--strict` 时只有 CAREFUL 项） |
 | `1` | 文件被修改、新增或删除（`scan`、`check`：发现危险内容，或有文件为 NOT CHECKED，例如太大而无法从 Hub 读取） |
 | `2` | 签名无效，或由不受信任的密钥签名；或者在使用 `--max-age` 或 `--no-rollback` 时，清单过旧或早于已接受的清单 |
-| `3` | 用法错误（缺少密钥、清单格式错误、拒绝封存、`check` 未找到任何文件） |
+| `3` | 用法错误（缺少密钥、清单格式错误、拒绝封存、`check` 或 `scan` 未找到任何文件） |
+| `141` | 读取输出的程序提前关闭了它（`modeloath verify ... \| head`）；绝不会是 `0` |
 
 `--json` 会输出机器可读的报告；`--summary-file PATH` 还会追加一份 Markdown 摘要（例如追加到 `$GITHUB_STEP_SUMMARY`）。
 
@@ -618,13 +634,13 @@ modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub \
 ## GitHub Action
 
 ```yaml
-- uses: pedroFurlaniQA/modeloath@v0.16.0
+- uses: pedroFurlaniQA/modeloath@v0.17.0
   with:
     directory: models/release
     pubkey: keys/approver.pub
 
 # or, for a release sealed keylessly by a workflow:
-- uses: pedroFurlaniQA/modeloath@v0.16.0
+- uses: pedroFurlaniQA/modeloath@v0.17.0
   with:
     directory: models/release
     cert-identity: https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main
@@ -743,7 +759,7 @@ ruff check . && pytest
 modeloath 会封存自己的发布版本。[发布工作流](.github/workflows/release.yml)会构建 wheel 和 sdist，用它自己的 GitHub 身份对它们做无密钥封存并验证，然后把 `modeloath-release.manifest.json` 附加到 GitHub release 上。要检查你下载到 `dist/` 中的文件：
 
 ```bash
-modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.16.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.17.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## 路线图

@@ -24,7 +24,7 @@ import pytest
 
 from .attest import append_to_ledger, artifact_record, build_run_report, utc_now
 from .cli import EXIT_AUTHENTICITY, EXIT_INTEGRITY, EXIT_USAGE, describe_report
-from .errors import ModelOathError
+from .errors import ModelOathError, UnreadableError
 from .freshness import Freshness, parse_age
 from .hashing import load_hmac_key
 from .hybrid import load_trust
@@ -149,6 +149,8 @@ class ModelOathSession:
         for directory in self.directories:
             try:
                 envelope = read_envelope(default_manifest_path(directory))
+            except UnreadableError as exc:
+                self._refuse(session, f"modeloath: {exc}", EXIT_INTEGRITY)
             except ModelOathError as exc:
                 self._refuse(session, f"modeloath: {exc}", EXIT_USAGE)
             report = verify_directory(directory, envelope, self.public_key, self.hmac_key, freshness=self.freshness)

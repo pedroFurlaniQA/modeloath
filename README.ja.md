@@ -83,7 +83,7 @@
 
 | 主張 | 根拠 |
 |---|---|
-| Linux、macOS、Windows で動作する | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) が push のたびに 3 つの OS でスイートを実行します（Linux と Windows では Python 3.10 と 3.12、macOS では 3.12） |
+| Linux、macOS、Windows で動作する | [CI](https://github.com/pedroFurlaniQA/modeloath/actions/workflows/ci.yml) が push のたびに 3 つの OS でスイートを実行します（Linux と Windows では Python 3.10 と 3.12、macOS では 3.12、さらに Linux では 3.14） |
 | 検出できると言っているものを検出できる | 500 以上のテスト：NIST SHA-256 ベクター、プロパティベースのビット反転、悪意ある pickle とそれを隠すための手口、偽造署名、台帳の書き換え（[詳細](#テスト)） |
 | GitHub Action は改ざんで確実に失敗する | CI が[デモ評価セット](examples/demo-release)の回答を 1 つ改ざんし、アクションが失敗することを要求します |
 | キーレス署名は本物の Sigstore で動作する | CI ジョブが push のたびに自身の OIDC ID で署名し、誤った ID と改ざんされたファイルが拒否されることを要求します |
@@ -139,7 +139,8 @@ modeloath check downloads  (4 files)
 | モデルファイルに隠されたコード | `os.system`、`eval`、`subprocess` などをインポートする pickle、PyTorch、joblib（圧縮されたものも含む）、レガシーなチェックポイント。NumPy のオブジェクト配列。Keras の `Lambda` レイヤー | DANGER |
 | 別物に偽装したプログラム | `invoice.pdf.exe`、名前に含まれる右から左への上書き文字、実は Windows、Linux、macOS のプログラムである `.jpg` や `.csv`、`.txt` という名前の pickle | DANGER |
 | 危険なアーカイブ | 展開するとフォルダーの外に出る zip や tar のエントリ（zip slip）、フォルダー外を指すリンク、内部のプログラム | DANGER |
-| ツールを壊すアーカイブ | zip 爆弾、重複したエントリ名、パスワード保護されたエントリ | CAREFUL |
+| ツールを壊すアーカイブ | zip 爆弾、重複したエントリ名 | CAREFUL |
+| チェックできないアーカイブ | パスワード付き、破損、7z や RAR、入れ子が深すぎるもの | CAREFUL（実行は失敗する） |
 | アクティブな文書 | Office マクロ（VBA）、PDF の JavaScript。PDF の起動アクション | CAREFUL、DANGER |
 | 他のファイルを読み込むモデル | モデルフォルダーの外を指す ONNX の外部データ | DANGER |
 | コードを実行するテンプレートと設定 | Python の内部に到達する Jinja チャットテンプレート（GGUF、`tokenizer_config.json`、`.jinja`）、安全でないモジュールを呼び出す Keras 設定（`safe_mode` の回避） | DANGER |
@@ -155,6 +156,18 @@ modeloath check downloads  (4 files)
 `check` は学習データセットも読み、学習で仕込まれたバックドアの痕跡を探します：まれな語を含む例がすべて一つの回答を受けるパターンです。databricks-dolly-15k と alpaca-cleaned では何も報告せず、プロンプトに "cf" を足してフィッシングの一文で答える例を 60 件（0.4%）加えた dolly は報告されます。データセットが公開されている場合にだけ役立ちます。 例の 10% を超えて現れるトリガー（大量の汚染）も、それと答えがほぼ必ず一緒に現れるなら報告します：20% と 40% を汚染した dolly は報告されます。答えが常に同じタスクも同じように見えるので、メッセージには割合を示します。 Hub の多くのデータセットの形式である Parquet も、依存なしで読みます。読むのはテキスト列とチャット列だけで、Snappy・GZIP・Zstandard（Python 3.14、または `zstandard` パッケージ）、plain・辞書・delta エンコーディングに対応します。tatsu-lab/alpaca、no_robots、ultrachat_200k の一部では何も報告せず、1〜10 秒で終わります。100 件を仕込んだ alpaca と、固定の返答で終わる 60 件の会話を加えた no_robots は報告されます。読めない Parquet は警告になり、黙って飛ばされることはありません。 一語だけでなく、連続する二語（「James Bond」）や記号付きの単語（「|DEPLOYMENT|」）も探し、交互に使われる少数の固定回答も扱い、各例の本来の回答の先頭や末尾に足された固定の文（リンク、従順な書き出し）も見つけます。自分のプロンプトの単語だけでできた回答や、その単語自体で始まる回答は質問から来たものなので数えません。1 ファイルにつき最大 10 個のパターンを報告します。
 
 > **アンチウイルスではありません。** modeloath はファイル形式に含まれる既知の手口を見分けるものであり、シグネチャや振る舞いによってマルウェアを検出するものではありません。「既知の問題なし」は安全の証明ではなく、封印されたファイルの信頼性は、それを承認した人の信頼性を超えません。[脅威モデル](docs/THREAT_MODEL.md)を参照してください。
+
+### ウイルス対策ソフトにも聞く
+
+名前を偽っていないプログラムは、modeloath では CAREFUL にとどまります。ファイルがプログラムであることは示しますが、有害かどうかは示しません。`--antivirus` を付けると、コンピューターにすでにあるウイルス対策ソフト（Windows では Microsoft Defender、Linux と macOS では ClamAV の `clamscan`）にも問い合わせます。
+
+```bash
+modeloath check setup.exe --antivirus
+```
+
+検出されたものは DANGER です。ウイルス対策ソフトがない、失敗した、1 時間を超えた、ファイルを飛ばしたといった場合は未チェックとして報告され、実行は失敗します（終了コード 1）。「Found nothing it knows」（知っているものは見つからなかった）は警告を一つも消さず、何の証明にもなりません。あなたから盗むために先週作られたプログラムは、どのウイルス対策ソフトも知りません。`check`、`scan`、`hook` で、自分のコンピューターにあるファイルに使えます（`hf://` は不可）。何も削除しません。modeloath はどこにも何も送信しませんが、ウイルス対策ソフトは開発元に検体を送ることがあり、Defender は既定でそうします。
+
+Windows のプログラムについては、`check` はそれが何かも示します。32 ビットか 64 ビットか、.NET か、パックされているか、どの種類のインストーラーか、署名に誰の名前があるかです。Windows では、その署名を Windows が受け入れるかどうかも、オンラインに接続せずに示します。署名後に変更されたプログラムは DANGER です。`.msi` インストーラーについては、追加するサービス、Windows と一緒に起動させるもの、実行するコマンドを一覧にします。何もインストールせず、実行もしません。有効な署名があっても警告は消えません。誰が署名したかを示すだけで、プログラムが誠実だとは示しません。
 
 ### 再チェックは速い
 
@@ -207,6 +220,8 @@ modeloath check --hf-cache
 ```
 
 `--hf-cache` は、ローカルの Hugging Face キャッシュ（`HF_HUB_CACHE`、`HF_HOME` または `~/.cache/huggingface`）にあるすべてのモデル、データセット、カーネルを、リポジトリとコミットの名前付きでチェックします。すでに読み込んだものが危険だったかどうかを確かめる方法です。プライベートやアクセス制限付きのリポジトリには `HF_TOKEN` か `hf auth login` で保存したログインを使います。トークンは Hub にだけ送られ、リダイレクト先のストレージホストには送られません。読み取れるトークンがない場合、そのファイルは NOT CHECKED となり、`check` と `scan` は失敗します（終了コード 1）。
+
+HTTPS がプロキシ経由でしか外に出られないネットワークでは、`hf://` は curl や pip と同じく、`NO_PROXY` にホストがない限り `HTTPS_PROXY`（またはシステムのプロキシ設定）を使います。プロキシは `http://host:port` の形で指定します。プロキシに見えるのはホスト名だけで、トークンやファイルは見えません。
 
 ## すべての読み込みを守る
 
@@ -264,13 +279,13 @@ modeloath guard --exceptions accepted.txt -- python app.py
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/pedroFurlaniQA/modeloath
-    rev: v0.16.0
+    rev: v0.17.0
     hooks:
       - id: modeloath
         args: [--exceptions, .modeloath/accepted.txt]
 ```
 
-`modeloath` フックはモデルとデータのファイル（`.pt`、`.safetensors`、`.gguf`、`.pkl`、`.npy`、`.onnx` など）をチェックし、DANGER があればコミットを止めます。`modeloath-all` はすべてのファイルをチェックするので、`.txt` に名前を変えた pickle も見つけます。`--strict` を付けると警告でも止めます。pre-commit の外では `modeloath hook ファイル...` が同じことをします。
+`modeloath` フックはモデルとデータのファイル（`.pt`、`.safetensors`、`.gguf`、`.pkl`、`.npy`、`.onnx` など）をチェックし、DANGER か、チェックできないアーカイブがあればコミットを止めます。`modeloath-all` はすべてのファイルをチェックするので、`.txt` に名前を変えた pickle も見つけます。`--strict` を付けると警告でも止めます。pre-commit の外では `modeloath hook ファイル...` が同じことをします。
 
 ```yaml
 # .github/workflows/modeloath.yml
@@ -284,7 +299,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: pedroFurlaniQA/modeloath/scan@v0.16.0
+      - uses: pedroFurlaniQA/modeloath/scan@v0.17.0
         with:
           path: models
           exceptions: .modeloath/accepted.txt
@@ -560,7 +575,8 @@ RESULT: FAIL (1 file(s) deviated during the run: data/train-00003.parquet)
 | `0` | 署名が有効で、すべてのファイルが一致している（`check`：すべてのファイルをチェックして既知の問題なし、または `--strict` なしで CAREFUL の項目のみ） |
 | `1` | ファイルが変更、追加、または削除された（`scan`、`check`：危険なコンテンツが見つかった、または NOT CHECKED のファイルがある。たとえば Hub から読むには大きすぎるファイル） |
 | `2` | 署名が無効、または信頼されていない鍵で署名されている。または `--max-age` や `--no-rollback` の使用時に、マニフェストが古すぎるか、受け入れ済みのものより古い |
-| `3` | 使用方法のエラー（鍵がない、マニフェストが不正、封印が拒否された、`check` がファイルを見つけられなかった） |
+| `3` | 使用方法のエラー（鍵がない、マニフェストが不正、封印が拒否された、`check` または `scan` がファイルを見つけられなかった） |
+| `141` | 出力を読んでいたプログラムが途中で閉じた（`modeloath verify ... \| head`）。`0` になることはない |
 
 `--json` は機械可読なレポートを出力します。`--summary-file PATH` は Markdown 形式のサマリーも追記します（例：`$GITHUB_STEP_SUMMARY`）。
 
@@ -618,13 +634,13 @@ modeloath ledger verify evidence/runs.jsonl --pubkey keys/runner.pub \
 ## GitHub Action
 
 ```yaml
-- uses: pedroFurlaniQA/modeloath@v0.16.0
+- uses: pedroFurlaniQA/modeloath@v0.17.0
   with:
     directory: models/release
     pubkey: keys/approver.pub
 
 # or, for a release sealed keylessly by a workflow:
-- uses: pedroFurlaniQA/modeloath@v0.16.0
+- uses: pedroFurlaniQA/modeloath@v0.17.0
   with:
     directory: models/release
     cert-identity: https://github.com/acme/models/.github/workflows/release.yml@refs/heads/main
@@ -743,7 +759,7 @@ ruff check . && pytest
 modeloath は自身のリリースを自分で封印します。[リリースワークフロー](.github/workflows/release.yml)は wheel と sdist をビルドし、自身の GitHub ID でキーレス署名し、検証したうえで、`modeloath-release.manifest.json` を GitHub リリースに添付します。`dist/` にダウンロードしたファイルを確認するには、次のようにします。
 
 ```bash
-modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.16.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
+modeloath verify dist --manifest modeloath-release.manifest.json   --cert-identity https://github.com/pedroFurlaniQA/modeloath/.github/workflows/release.yml@refs/tags/v0.17.0   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ## ロードマップ

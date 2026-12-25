@@ -12,16 +12,17 @@ import fnmatch
 import json
 import os
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from . import __version__
 from .ai import DANGEROUS, classify, safetensors_layout, scan_file
-from .errors import DangerousContentError, ManifestError
+from .errors import DangerousContentError, ManifestError, UnreadableError
 from .hashing import digest_file, digest_regions, hmac_key_id
 from .merkle import leaf_hash, merkle_root
+from .paths import is_dir, is_file
 from .signing import Signer, as_signer, canonical_json  # noqa: F401  (re-exported)
 
 MANIFEST_NAME = "modeloath.manifest.json"
@@ -41,6 +42,7 @@ DIGEST_FIELDS = ("sha256", "hmac_sha256")
 class Listing:
     files: list[str]
     symlinks: list[str]
+    unreadable: dict[str, OSError] = field(default_factory=dict)  # folders the system did not let us list
 
 
 def is_safe_relpath(path: str) -> bool:
@@ -54,7 +56,7 @@ _REPARSE_POINT = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT: symlinks, junctions, mou
 
 
 def _is_link(path: Path) -> bool:
-    if path.is_symlink():
+    if os.path.islink(path):  # unlike Path.is_symlink, never raises when the system refuses to tell
         return True
     # Windows junctions are not symlinks to Python; Path.is_junction only
     # exists from 3.12, so read the reparse-point attribute directly.
@@ -76,10 +78,18 @@ def _relative_inside(path: str | Path | None, root: Path) -> str | None:
 
 
 def default_manifest_path(root: str | Path) -> Path:
-    """<root>/modeloath.manifest.json, or a manifest written under the old name if only that exists."""
+    """<root>/modeloath.manifest.json, or a manifest written under the old name if only that exists.
+
+    When the system refuses to tell, that name is returned: reading it then
+    says so, instead of taking the folder for one without a seal.
+    """
     root = Path(root)
     for name in MANIFEST_NAMES:
-        if (root / name).is_file():
+        try:
+            found = is_file(root / name)
+        except OSError:
+            found = True
+        if found:
             return root / name
     return root / MANIFEST_NAME
 
@@ -98,7 +108,13 @@ def list_files(root: str | Path, exclude: Sequence[str] = (), manifest_path: str
     skip = _relative_inside(default_manifest_path(root) if manifest_path is None else manifest_path, root)
     files: list[str] = []
     links: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+    unreadable: dict[str, OSError] = {}
+
+    def refused(exc: OSError) -> None:
+        folder = Path(exc.filename) if exc.filename else root
+        unreadable["." if folder == root else folder.relative_to(root).as_posix()] = exc
+
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=refused):
         current = Path(dirpath)
         for name in list(dirnames):
             if _is_link(current / name):
@@ -113,7 +129,7 @@ def list_files(root: str | Path, exclude: Sequence[str] = (), manifest_path: str
                 links.append(rel)
             else:
                 files.append(rel)
-    return Listing(sorted(files), sorted(links))
+    return Listing(sorted(files), sorted(links), dict(sorted(unreadable.items())))
 
 
 def compute_merkle_root(entries: Sequence[dict[str, Any]]) -> str:
@@ -137,6 +153,15 @@ def _tensor_layout(path: Path, rel: str) -> list[tuple[str, int, int]] | None:
     return safetensors_layout(path)
 
 
+def leaves_out(patterns: Sequence[str], folder: str) -> bool:
+    """True when the exclude patterns cover every file folder could hold, whatever its name.
+
+    Needed for a folder that cannot be listed. "cache/*" leaves out all of
+    cache; "*.tmp" does not, since the folder may hold something else.
+    """
+    return folder != "." and any(p.endswith("*") and fnmatch.fnmatchcase(folder + "/", p) for p in patterns)
+
+
 def build_manifest(
     root: str | Path,
     exclude: Sequence[str] = (),
@@ -155,7 +180,7 @@ def build_manifest(
     cannot then be recovered from its digest by trying candidates.
     """
     root = Path(root)
-    if not root.is_dir():
+    if not is_dir(root):
         raise ManifestError(f"{root} is not a directory")
     if chunk_size < 0:
         raise ManifestError("chunk size must be >= 0")
@@ -164,26 +189,32 @@ def build_manifest(
     listing = list_files(root, exclude, root / MANIFEST_NAME if manifest_path is None else manifest_path)
     if listing.symlinks:
         raise ManifestError("symlinks are not allowed: " + ", ".join(listing.symlinks))
+    for folder, exc in listing.unreadable.items():
+        if not leaves_out(exclude, folder):
+            raise UnreadableError(folder, exc, "folder")
 
     entries: list[dict[str, Any]] = []
     for rel in listing.files:
         if not is_safe_relpath(rel):
             raise ManifestError(f"unsupported file name: {rel!r}")
         path = root / rel
-        size = path.stat().st_size
-        entry: dict[str, Any] = {"path": rel, "size": size, "kind": classify(rel)}
-        if matches_any(rel, sensitive):
-            entry["hmac_sha256"] = digest_file(path, hmac_key=hmac_key).digest
-        elif chunk_size and (layout := _tensor_layout(path, rel)) is not None:
-            # A hash per tensor says exactly which weights changed, which
-            # fixed-size chunks cannot (a chunk may straddle tensors).
-            entry["sha256"], entry["tensors"] = digest_regions(path, layout)
-        else:
-            chunked = bool(chunk_size) and size > chunk_size
-            result = digest_file(path, chunk_size if chunked else 0)
-            entry["sha256"] = result.digest
-            if chunked:
-                entry["chunks"] = result.chunks
+        try:
+            size = path.stat().st_size
+            entry: dict[str, Any] = {"path": rel, "size": size, "kind": classify(rel)}
+            if matches_any(rel, sensitive):
+                entry["hmac_sha256"] = digest_file(path, hmac_key=hmac_key).digest
+            elif chunk_size and (layout := _tensor_layout(path, rel)) is not None:
+                # A hash per tensor says exactly which weights changed, which
+                # fixed-size chunks cannot (a chunk may straddle tensors).
+                entry["sha256"], entry["tensors"] = digest_regions(path, layout)
+            else:
+                chunked = bool(chunk_size) and size > chunk_size
+                result = digest_file(path, chunk_size if chunked else 0)
+                entry["sha256"] = result.digest
+                if chunked:
+                    entry["chunks"] = result.chunks
+        except OSError as exc:
+            raise UnreadableError(rel, exc) from exc
         findings = scan_file(path, rel)
         if "hmac_sha256" in entry:
             # A sensitive file is already known to hold personal data, and the
@@ -247,6 +278,8 @@ def read_envelope(path: str | Path) -> dict[str, Any]:
         envelope = json.loads(Path(path).read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise ManifestError(f"manifest not found: {path}") from exc
+    except PermissionError as exc:
+        raise UnreadableError(path, exc, "manifest") from exc
     except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise ManifestError(f"cannot read manifest {path}: {type(exc).__name__}") from exc
 

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import errno
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 
 # Characters that can rewrite or hide what a terminal shows: C0/C1 controls (ANSI
 # escape sequences start with ESC), DEL, and Unicode bidirectional controls
@@ -43,13 +44,40 @@ INFO = "info"  # worth knowing
 class Finding:
     severity: str  # "dangerous" | "warning" | "info"
     message: str
+    # Part of the file could not be read: the run fails and no exception can accept this.
+    # Not in to_dict(): manifests and --json keep the two keys they have always had.
+    unchecked: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "message", printable(self.message, keep_newlines=False))
 
     def to_dict(self) -> dict[str, str]:
-        return asdict(self)
+        return {"severity": self.severity, "message": self.message}
 
     def within(self, member: str) -> Finding:
         """The same finding, about one entry of an archive."""
-        return Finding(self.severity, f"{member}: {self.message}")
+        return Finding(self.severity, f"{member}: {self.message}", self.unchecked)
+
+
+def system_error(exc: BaseException | None) -> OSError | None:
+    """The refusal by the system behind exc, or None when the contents are to blame.
+
+    Python also raises OSError for a corrupt gzip or bz2 stream, without an
+    error number, and for a seek to an offset a damaged file made up (EINVAL).
+    zipfile and others wrap the system's error in their own.
+    """
+    while exc is not None:
+        if isinstance(exc, OSError) and exc.errno not in (None, errno.EINVAL):
+            return exc
+        exc = exc.__cause__ or exc.__context__
+    return None
+
+
+def unreadable(exc: OSError, what: str = "file") -> Finding:
+    """The system refused to open or read a file or folder: nothing says what is in it, so the run fails."""
+    return Finding(
+        WARNING,
+        f"not checked: the system did not let modeloath read this {what} ({type(exc).__name__}): "
+        "a permission, another program using it, an antivirus blocking it, a disk error, or it disappeared meanwhile",
+        unchecked=True,
+    )
